@@ -1,34 +1,21 @@
-# LICENCE — PLACEHOLDER, NO LICENCE GRANTED
+MIT License
 
-**This file is not a licence. It grants no permission of any kind.**
+Copyright (c) 2026 Mg554
 
-CLAYOS's licence has not been decided yet. Until the supervisor answers the question
-recorded in `/mnt/WD/clayos-supervision/c0/NOTES.md`, this project is
-**all rights reserved** by default: no one may copy, modify, redistribute or sublicense
-this code.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-## Why this placeholder exists
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-Rather than shipping a real licence file and quietly picking a licence, CLAYOS ships this
-notice so that the gap is impossible to miss, and so that nobody reads a licence into the
-repository that was never chosen. A wrong licence committed "just for now" is a legal
-commitment that a later commit does not undo.
-
-## The decision is required before
-
-- C7 (releasing `clayos v0.1`), and
-- any third party vendoring CLAYOS code, which the current file forbids.
-
-## What has been proposed
-
-Five options were put to the supervisor (GPL-3.0-or-later, MIT, MPL-2.0, AGPL-3.0-or-later,
-proprietary), each with its consequences for this project, in
-`/mnt/WD/clayos-supervision/c0/NOTES.md`. The licence used by CLAYOS must also be
-compatible with the way it is built: it distributes no Debian source, only its own small
-layer, so the base distribution's licence does not constrain the choice — but the
-server profile does ship service code, which is why AGPL was raised.
-
-## Copyright
-
-To be filled in with the supervisor's chosen licence. Git history is currently authored as
-`Mg554 <mohammadmg554@gmail.com>`.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
