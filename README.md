@@ -72,8 +72,7 @@ scripts/verify-c0.sh          # the C0 gate
 The gate does two kinds of work: it proves the **build toolchain** (lintian, mmdebstrap,
 live-build, dpkg-buildpackage) actually runs, and it proves it did so **without touching the
 containers this host is serving**. See [docs/decisions/0001-blend-not-distro.md](docs/decisions/0001-blend-not-distro.md)
-for why the project is shaped this way, and `NOTES.md` in the supervisor's directory for the
-open questions (the licence is still an unanswered placeholder).
+for why the project is shaped this way.
 
 ## Requirements for developers
 
@@ -85,5 +84,10 @@ open questions (the licence is still an unanswered placeholder).
 
 ## Licence
 
-Undecided. [LICENSE](LICENSE) is a deliberate placeholder that grants nothing; see the
-question in the supervisor's `NOTES.md`. Do not vendor CLAYOS code until this is settled.
+**MIT**, Copyright (c) 2026 Mg554 — see [LICENSE](LICENSE).
+
+Chosen by the user at C0. It is the permissive end of the options considered: anyone may
+reuse the CLAYOS layer with attribution, and a closed-source fork of the layer is not
+prevented. That is the accepted trade for being easy to contribute to. It does not change
+the "blend" premise: CLAYOS ships no Debian source and patches nothing, so Debian's licence
+never constrains this one.
