@@ -1,0 +1,34 @@
+# LICENCE — PLACEHOLDER, NO LICENCE GRANTED
+
+**This file is not a licence. It grants no permission of any kind.**
+
+CLAYOS's licence has not been decided yet. Until the supervisor answers the question
+recorded in `/mnt/WD/clayos-supervision/c0/NOTES.md`, this project is
+**all rights reserved** by default: no one may copy, modify, redistribute or sublicense
+this code.
+
+## Why this placeholder exists
+
+Rather than shipping a real licence file and quietly picking a licence, CLAYOS ships this
+notice so that the gap is impossible to miss, and so that nobody reads a licence into the
+repository that was never chosen. A wrong licence committed "just for now" is a legal
+commitment that a later commit does not undo.
+
+## The decision is required before
+
+- C7 (releasing `clayos v0.1`), and
+- any third party vendoring CLAYOS code, which the current file forbids.
+
+## What has been proposed
+
+Five options were put to the supervisor (GPL-3.0-or-later, MIT, MPL-2.0, AGPL-3.0-or-later,
+proprietary), each with its consequences for this project, in
+`/mnt/WD/clayos-supervision/c0/NOTES.md`. The licence used by CLAYOS must also be
+compatible with the way it is built: it distributes no Debian source, only its own small
+layer, so the base distribution's licence does not constrain the choice — but the
+server profile does ship service code, which is why AGPL was raised.
+
+## Copyright
+
+To be filled in with the supervisor's chosen licence. Git history is currently authored as
+`Mg554 <mohammadmg554@gmail.com>`.
