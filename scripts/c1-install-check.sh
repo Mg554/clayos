@@ -464,7 +464,10 @@ else
 	echo "--- every file that appeared and that no dpkg manifest claims ---"
 	cat "$tmp_files_unowned"
 	echo "--- end of list ---"
-	bad "$n_unowned file(s) appeared and belong to no package"
+	# The FILES go IN the failing line, not only into the dump above. Supervisor note 5 asks
+	# for the proof log to show the failing line naming /etc/clayos-mutation-marker, and the
+	# gate quotes this line as the check's detail — a dump nobody reads would not be that.
+	bad "$n_unowned file(s) appeared and belong to no package: $(head -3 "$tmp_files_unowned" | tr '\n' ' ')"
 fi
 
 printf 'DONE %s fail=%s\n' "$profile" "$fail"
