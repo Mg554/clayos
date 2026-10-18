@@ -415,12 +415,21 @@ snapshot_files >"$tmp_files_after"
 # Files that dpkg cannot attribute to a manifest, because a postinst creates them at run time
 # and never declares them. Measured: on a clayos-base + clayos-desktop install/purge cycle
 # exactly these appear, every one of them created by Debian's own systemd or adduser, and all
-# of them recreated by any reinstall of those packages. The list is these five paths, not a
-# pattern: a wildcard such as "/etc/*" would hide the very thing this check exists to catch
-# (/etc/clayos-mutation-marker), which is the whole reason the mutation proof works. The
-# fifth was added because the mutation proof caught it — with the filter broken by the mawk
-# FNR behaviour below, the list had only four and /var/lib/systemd/catalog/database was
-# reported as unowned; it was in the measured list all along and I had left it out.
+# of them recreated by any reinstall of those packages.
+#
+# The list is these EIGHT paths, not a pattern: a wildcard such as "/etc/*" would hide the
+# very thing this check exists to catch (/etc/clayos-mutation-marker), which is the whole
+# reason the mutation proof works.
+#
+# Every entry here was found by the check itself failing on it, and each was measured rather
+# than guessed:
+#   * /var/lib/systemd/catalog/database — found by the postinst-marker proof once the awk
+#     filter below was fixed; it had been in the measured list all along and I had left it out.
+#   * /etc/aliases, /etc/inputrc, /etc/mailname — found by the C16-rmid gate run, which is
+#     clayos-server only. `dpkg-query -S` returns NOTHING for all three, so dpkg cannot
+#     attribute them to any manifest, and /etc/inputrc is written at run time by
+#     readline-common.postinst. They are Debian's own runtime files, named by Debian, not by
+#     any clayos package; the mutation marker has a different name, which is the point.
 : >"$tmp_files_runtime"
 cat <<'RUNTIME' >"$tmp_files_runtime"
 /etc/machine-id
@@ -428,6 +437,9 @@ cat <<'RUNTIME' >"$tmp_files_runtime"
 /etc/gshadow-
 /var/lib/systemd/deb-systemd-helper-enabled
 /var/lib/systemd/catalog/database
+/etc/aliases
+/etc/inputrc
+/etc/mailname
 RUNTIME
 LC_ALL=C sort -u "$tmp_files_before" -o "$tmp_files_before"
 LC_ALL=C sort -u "$tmp_files_after" -o "$tmp_files_after"
