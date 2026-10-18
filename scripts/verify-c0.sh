@@ -432,8 +432,10 @@ done
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 if [ "$fail" -eq 0 ]; then
 	printf '\nC0 gate PASS. The toolchain runs, the docs resolve, and this host was not touched.\n'
-	printf 'Still true and still false: there is no clayos-* package, no configuration\n'
-	printf 'package, no repository and no ISO. This gate proves the FOUNDATION, nothing else.\n'
+	printf 'Still true and still false: no configuration package, no repository, no ISO.\n'
+	printf 'And what this gate does NOT cover: the clayos-* packages that later milestones\n'
+	printf 'add. Those are gated by scripts/verify-c1.sh and after — a green C0 gate says\n'
+	printf 'nothing about whether clayos-desktop still builds or installs.\n'
 	exit 0
 fi
 printf '\nC0 gate FAIL. A gate is never weakened to pass; fix the cause.\n'
