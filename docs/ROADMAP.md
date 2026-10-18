@@ -1,7 +1,8 @@
 # CLAYOS roadmap
 
-Milestones C0 → C7, in order, each with the gate that decides whether it is done. The
-milestone list is the project; C0 is the current one.
+Milestones C0 → C7 plus the learning track L1 → L7, in the order the user approved:
+C0 → C1 → C2 → L1..L6 → C3 → C4 → C5 (+L7) → C7. Each milestone has the gate that decides
+whether it is done.
 
 A milestone is done when its gate command runs **on the build host** and exits 0. A gate is
 never weakened to make a milestone pass — if a gate is wrong, the gate is fixed or replaced
@@ -11,25 +12,54 @@ in its own commit, and the replacement must be at least as strict.
 milestone is agreed before it is built, and it is **not** a claim that anything has been
 verified.
 
+## Two standing requirements
+
+These came from the user and apply to every milestone from now on. Neither is negotiable by a
+build agent, and neither may be designed around for convenience.
+
+1. **CLAYOS runs on ANY PC or laptop.** Intel or AMD CPUs; Intel, AMD or NVIDIA graphics;
+   desktops and laptops; UEFI and legacy BIOS where Debian supports it. The build host is an
+   i7-3610QM with no GPU — **its limits are a TEST limit, not a product limit.** See
+   [decisions/0002-hardware-agnostic.md](decisions/0002-hardware-agnostic.md).
+2. **Local AI is obligatory** (L6): always installed, works offline, auto-sized to the
+   hardware. Never plan around "remote only". See [LEARNING-PLAN.md](LEARNING-PLAN.md).
+
+## The milestones, in approved order
+
 | # | Milestone | Gate command | Status |
 |---|---|---|---|
-| C0 | Foundation | `scripts/verify-c0.sh` | **the gate exists; see C0 below** |
-| C1 | meta-packages `clayos-base`, `clayos-desktop`, `clayos-server` | `TBD` — planned `scripts/verify-c1.sh` | not started |
+| C0 | Foundation | `scripts/verify-c0.sh` | **done — 12/12, accepted by the supervisor 2026-10-17** |
+| C1 | meta-packages `clayos-base`, `clayos-desktop`, `clayos-server`, `clayos-learn` | `scripts/verify-c1.sh` | in progress |
 | C2 | desktop profile (sway, waybar, foot, greetd, PipeWire, NetworkManager; Wi-Fi tested in QEMU with `mac80211_hwsim` + `hostapd`) | `TBD` — planned `scripts/verify-c2.sh` | not started |
-| C3 | server profile (Immich compose under systemd, restic backup **and a restore test**, Netdata, nftables, unattended-upgrades, SSH hardening) | `TBD` — planned `scripts/verify-c3.sh` | not started |
+| L1 | Learn hub: bilingual launcher by age group, Arabic fonts, RTL, per-user progress store | `TBD` — planned `scripts/verify-l1.sh` | not started |
+| L2 | Family app (GUI, then TUI): kid accounts, per-child toggles | `TBD` — planned `scripts/verify-l2.sh` | not started |
+| L3 | Best existing apps, age-grouped, Arabic/RTL gaps fixed | `TBD` — planned `scripts/verify-l3.sh` | not started |
+| L4 | Linux Quest (story) + Linux lessons (course) | `TBD` — planned `scripts/verify-l4.sh` | not started |
+| L5 | Islamic suite: Quran, prayer times, Hijri, kids' games | `TBD` — planned `scripts/verify-l5.sh` | not started |
+| L6 | AI tutor + AI games, **local backend obligatory** | `TBD` — planned `scripts/verify-l6.sh` | not started |
+| C3 | server profile (Immich compose under systemd, restic backup **and a restore test**, monitoring, nftables, unattended-upgrades, SSH hardening) | `TBD` — planned `scripts/verify-c3.sh` | not started |
 | C4 | signed apt repository for `clayos-*` | `TBD` — planned `scripts/verify-c4.sh` | not started |
 | C5 | preseeded live-build ISO with profile choice | `TBD` — planned `scripts/verify-c5.sh` | not started |
+| L7 | CLAYOS Family ISO (second ISO, `clayos-learn` preinstalled, first-boot wizard) | `TBD` — planned `scripts/verify-l7.sh` | not started, inside C5 |
 | C6 | migrating the real server — **OPTIONAL, only with the user's explicit approval** | `TBD` — planned `scripts/verify-c6.sh` | not started, not approved |
 | C7 | release `clayos v0.1` | `TBD` — planned `scripts/verify-c7.sh` | not started |
 
 ## Why this order
 
 C1 before C2 and C3, because a profile is a meta-package and there is nothing to install
-until the packages exist. C2 and C3 in either order, because they share `clayos-base` and
-nothing else. C4 before C5, because an ISO that installs packages from a repository the
-project does not yet have would be an ISO that cannot install. C5 before C6, because the
-migration must be rehearsable from the ISO before it touches the live server. C6 is optional
-and must never be inferred from progress: it needs a human saying yes.
+until the packages exist. **L1..L6 immediately after C2**, because the learning track needs a
+working desktop profile to launch from and a `clayos-learn` meta-package to fill in — putting
+it later would mean either building the track against nothing or reworking C2 when it lands.
+C3 after L6, because the server profile is the next independent product surface and the
+learning track is a larger consumer of attention than one more profile. C4 before C5, because
+an ISO that installs packages from a repository the project does not yet have would be an ISO
+that cannot install. C5 before C6, because the migration must be rehearsable from the ISO
+before it touches the live server. L7 rides inside C5 as the second ISO rather than a separate
+build. C6 is optional and must never be inferred from progress: it needs a human saying yes.
+
+The cost of this order is stated rather than hidden: the learning track is larger than C1..C5
+together, so `clayos v0.1` takes noticeably longer than the C-milestones alone would suggest.
+That is the user's trade and it was made knowingly.
 
 ## C0 — Foundation, in detail
 
@@ -54,6 +84,25 @@ The gate performs six checks, each of which can fail on its own:
 C0.6 is the check that matters most on this host: it is the user's 24/7 home server, running
 Immich and Nextcloud, and the build must be provably harmless to it.
 
+## C1 — Meta-packages, in detail
+
+What it delivers: `packages/clayos-base`, `packages/clayos-desktop`, `packages/clayos-server`
+and `packages/clayos-learn`, each a meta-package that only Depends and Recommends and ships
+nothing but `/usr/share/doc`.
+
+```sh
+scripts/verify-c1.sh
+```
+
+| # | Check | What fails it |
+|---|---|---|
+| C1.1 | working tree clean; all four packages build with `dpkg-buildpackage` from a clean clone | a package that does not build, or a change that was never committed |
+| C1.2 | every package name in every `Depends`/`Recommends` exists in the trixie index | a name that does not resolve — a guess is a failure, not a warning |
+| C1.3 | lintian: zero errors and zero warnings | any tag, unless a `debian/*.lintian-overrides` file states why it is suppressed |
+| C1.4 | each profile installs into a fresh `debian:trixie` container with every dependency resolved from the real archive | an unresolvable dependency, a dependency policy that has to be worked around, or a size that grows without being noticed |
+| C1.5 | `apt-get autoremove --purge` restores the container's dpkg state exactly | a meta-package that took a package with it, or left one behind |
+| C1.6 | docker safety, unchanged from C0 | the user's own containers being touched |
+
 ## Ground rules for every milestone
 
 - Free model only.
@@ -65,3 +114,6 @@ Immich and Nextcloud, and the build must be provably harmless to it.
   `-p`. `docker system|image|volume|network prune` are forbidden outright.
 - If a milestone's hardware test cannot run on the build host, the gate reports it as a
   **SKIP with the measurement that proves it is a host limit** — never as a PASS.
+- **Never design to the build host.** It is an i7-3610QM with no GPU. Where a feature cannot
+  be exercised on it, the gate tests the decision logic against simulated hardware profiles
+  and says which real-hardware confirmation is still owed — see ADR 0002.
