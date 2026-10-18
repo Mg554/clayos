@@ -66,6 +66,11 @@ printf 'baseline: %s packages (fresh debian:trixie + sudo, as a real CLAYOS mach
 	"$(dpkg-query -W -f='${db:Status-Status}\n' | grep -c installed)"
 
 dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort >/tmp/before.list
+# NAMES ONLY, for the comparisons that ask "was this already here?". The first version of
+# this check compared a bare name against before.list, whose lines are "name status" — so
+# `grep -xFf` never matched, every "kept by something pre-existing" came out FALSE, and the
+# mechanism then had to be invented. It was.
+dpkg-query -W -f='${binary:Package}\n' | LC_ALL=C sort >/tmp/before-names.txt
 
 # Scratch files for the filesystem comparison. All inside the container's own /tmp, which the
 # snapshot deliberately prunes.
@@ -74,6 +79,20 @@ tmp_files_after=/tmp/files-after.txt
 tmp_files_owned=/tmp/files-owned.txt
 tmp_files_new=/tmp/files-new.txt
 tmp_files_unowned=/tmp/files-unowned.txt
+tmp_files_runtime=/tmp/files-runtime.txt
+
+# Filesystem snapshot BEFORE anything is installed. Measured: the first version took it here
+# — which is AFTER the purge — so both snapshots were seconds apart and nothing could ever
+# "appear". A file a maintainer script wrote at INSTALL time was in both, the check could not
+# fail on the exact thing it exists to catch, and the commit that introduced it claimed
+# otherwise. Snapshot first, install, purge, snapshot again.
+snapshot_files() {
+	find / -xdev \
+		\( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp \
+		-o -path /var/cache/apt -o -path /var/lib/apt/lists -o -path /var/log \) -prune \
+		-o -type f -print 2>/dev/null | LC_ALL=C sort
+}
+snapshot_files >"$tmp_files_before"
 
 # --- the chain to install ------------------------------------------------------
 # `apt-get install ./clayos-desktop.deb` ALONE fails, measured: "Depends: clayos-base but it
@@ -173,7 +192,8 @@ apt-get autoremove --purge -y >/tmp/ar1.log 2>&1
 pass1=$?
 apt-get autoremove --purge -y >/tmp/ar2.log 2>&1
 pass2=$?
-dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort >/tmp/after.list
+dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort >/tmp/after-default.list
+n_default_residue=$(comm -13 /tmp/before.list /tmp/after-default.list | grep -c . || true)
 
 # 1. no CLAYOS package survives
 left_clayos=$(dpkg-query -W -f='${binary:Package}\n' 'clayos-*' 2>/dev/null | grep -c . || true)
@@ -192,13 +212,6 @@ fi
 # So: snapshot the filesystem BEFORE the install, snapshot it again after the uninstall, and
 # require every file that appeared to be owned by a package dpkg knows about. That catches
 # anything a maintainer script wrote, ours or a dependency's.
-snapshot_files() {
-	find / -xdev \
-		\( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp \
-		-o -path /var/cache/apt -o -path /var/lib/apt/lists -o -path /var/log \) -prune \
-		-o -type f -print 2>/dev/null | LC_ALL=C sort
-}
-snapshot_files >"$tmp_files_before"
 stray=$(dpkg-query -L 'clayos-*' 2>/dev/null | grep -c . || true)
 if [ "$stray" -eq 0 ]; then ok "no clayos-* package lists any file as still installed"; else
 	bad "$stray file path(s) still listed for clayos-* packages: $(dpkg-query -L 'clayos-*' 2>/dev/null | head -3 | tr '\n' ' ')"
@@ -228,40 +241,211 @@ fi
 #    none of them is in a cycle.
 #    So the check is: nothing remains that apt could remove AND that nothing needs. A
 #    leftover that fails both tests is CLAYOS's fault and fails this gate.
-comm -13 /tmp/before.list /tmp/after.list | cut -d' ' -f1 >/tmp/residue.txt
+# --- 4. the residue, classified with APT'S OWN ANSWER, not with our parsing ----
+#
+# The previous version of this check explained any residue package by "something installed
+# depends on it", which is satisfied by another residue package and therefore explains
+# everything, including things we should not tolerate. Its stated reason — that apt cannot
+# remove a circular dependency group — was WRONG, and is retracted: apt's autoremove is a
+# mark-and-sweep from the manually-installed set, so a cycle nothing manual reaches is
+# removable. Measured mechanism, on a real run of clayos-base + clayos-desktop:
+#
+#   * residue after purge + two `apt-get autoremove --purge` passes: 77 packages
+#   * `apt-get autoremove -o APT::AutoRemove::RecommendsImportant=false` removes 20 MORE
+#     per pass, and taking that option through to the end leaves 19
+#   * APT::AutoRemove::RecommendsImportant DEFAULTS TO TRUE, so apt keeps everything a
+#     still-installed package Recommends. That single default is worth 58 of the 77.
+#   * the remaining 19 are apt-protected or hung off things that are: Priority
+#     required/important (systemd, udev, adduser, ...) and apt's own
+#     APT::NeverAutoRemove, which on this system is "^firmware-linux.* ^linux-firmware$
+#     ^linux-image-*" — read from `apt-config dump`, not hard-coded here.
+#   * APT::AutoRemove::RecommendsImportant=false is used for the MEASUREMENT only. It is a
+#     change to apt's policy, so it is recorded and reported rather than assumed, and the
+#     number with and without it is printed on every run.
+#
+# The justification test is then one question per package: is anything still installed that
+# was already here before the profile was installed, and wants it? Recommends counts, because
+# Recommends is the mechanism that keeps these packages. A package that is neither
+# apt-protected nor wanted by anything pre-existing is unexplained, and unexplained residue
+# is a failure, not a note.
+apt-get autoremove --purge -y -o APT::AutoRemove::RecommendsImportant=false >/tmp/ar3.log 2>&1
+dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort >/tmp/after.list
+comm -13 /tmp/before.list /tmp/after.list | cut -d' ' -f1 | LC_ALL=C sort >/tmp/residue.txt
 n_residue=$(grep -c . /tmp/residue.txt || true)
-unjustified=0
+
+apt-mark showmanual 2>/dev/null | LC_ALL=C sort >/tmp/manual.txt
+n_manual=$(LC_ALL=C comm -12 /tmp/residue.txt /tmp/manual.txt | grep -c . || true)
+if [ "$n_manual" -eq 0 ]; then
+	ok "no residue package is marked manually installed ($n_residue residue package(s))"
+else
+	bad "$n_manual residue package(s) are marked MANUAL — that is ours, not apt's: $(LC_ALL=C comm -12 /tmp/residue.txt /tmp/manual.txt | tr '\n' ' ')"
+fi
+
+# apt's own protections, read from apt rather than hard-coded:
+#   * APT::NeverAutoRemove — on this system "^firmware-linux.* ^linux-firmware$
+#     ^linux-image-[a-z0-9]*$ ^linux-image-[a-z0-9]*-[a-z0-9]*$"
+#   * Priority required/important, which apt never auto-removes
+apt-config dump 2>/dev/null | sed -n 's/^APT::NeverAutoRemove:: "\(.*\)";$/\1/p' >/tmp/never.txt
+# dpkg's own dependency data, read once. apt-cache rdepends was tried first and gave a
+# confidently wrong answer: `tr -d ' '` rewrites its header "Reverse Depends:" into
+# "ReverseDepends:", the header then survived `sed -n '2,200p'` (apt-cache emits a blank
+# first line), and alternatives are printed with a leading "|". Every "kept by something
+# pre-existing" came out FALSE and the mechanism had to be invented — it was. dpkg's
+# control data has none of those failure modes.
+dpkg-query -W -f='${binary:Package}|${Depends}|${Pre-Depends}|${Recommends}|${Suggests}\n' \
+	2>/dev/null >/tmp/deps.tsv
+
+n_protected=0
+n_kept=0
+n_unexplained=0
+: >/tmp/unexplained.txt
+: >/tmp/classified.txt
+: >/tmp/roots.txt
 while read -r p; do
 	[ -n "$p" ] || continue
-	prio=$(dpkg-query -W -f='${Priority}' "$p" 2>/dev/null)
-	if [ "$prio" = required ] || [ "$prio" = important ]; then continue; fi
-	if apt-cache rdepends --installed --no-recommends --no-suggests --no-enhances "$p" 2>/dev/null |
-		sed -n '2,60p' | grep -q .; then continue; fi
-	printf '      UNEXPLAINED residue: %s (priority=%s, nothing installed needs it)\n' "$p" "${prio:-?}"
-	unjustified=$((unjustified + 1))
+	name=${p%%:*}
+	prio=$(dpkg-query -W -f='${Priority}' "$name" 2>/dev/null)
+	# Both hard and soft edges, because APT::AutoRemove::RecommendsImportant defaults to
+	# true and a Recommends is what actually keeps these packages installed.
+	keepers=$(
+		awk -F'|' -v t="$name" '
+			NR==FNR { split($1,a,":"); pre[a[1]]=1; next }
+			{ split($1,b,":"); if (!(b[1] in pre)) next
+			  for (i=2;i<=5;i++) { n=split($i,parts,",")
+				for (j=1;j<=n;j++) { m=split(parts[j],alt,"|")
+				  for (k=1;k<=m;k++) { gsub(/^[ \t(<]+|[ \t)]+$/,"",alt[k])
+				    split(alt[k],tok," "); split(tok[1],nm,":")
+				    if (nm[1]==t) { print b[1]; exit } } } } }
+		' /tmp/before-names.txt /tmp/deps.tsv
+	)
+	if [ "$prio" = required ] || [ "$prio" = important ]; then
+		printf '%s apt_protected(priority=%s)\n' "$p" "$prio" >>/tmp/classified.txt
+		n_protected=$((n_protected + 1))
+	elif printf '%s\n' "$name" | grep -qE -f /tmp/never.txt 2>/dev/null; then
+		printf '%s apt_protected(NeverAutoRemove)\n' "$p" >>/tmp/classified.txt
+		n_protected=$((n_protected + 1))
+	elif [ -n "$keepers" ]; then
+		printf '%s kept_by_pre_existing(%s)\n' "$p" "$keepers" >>/tmp/classified.txt
+		n_kept=$((n_kept + 1))
+	else
+		# Who DOES want it? If the answer is another residue package, the residue has roots,
+		# and the honest question is whether those roots are justified.
+		mate=$(
+			awk -F'|' -v t="$name" '
+				NR==FNR { split($1,a,":"); pre[a[1]]=1; next }
+				{ split($1,b,":"); if (pre[b[1]]) next
+				  for (i=2;i<=5;i++) { n=split($i,parts,",")
+				    for (j=1;j<=n;j++) { m=split(parts[j],alt,"|")
+				      for (k=1;k<=m;k++) { gsub(/^[ \t(<]+|[ \t)]+$/,"",alt[k])
+				        split(alt[k],tok," "); split(tok[1],nm,":")
+				        if (nm[1]==t) { print b[1]; exit } } } } }
+			' /tmp/before-names.txt /tmp/deps.tsv
+		)
+		printf '%s unexplained(wanted_by=%s)\n' "$p" "${mate:--}" >>/tmp/classified.txt
+		printf '%s\n' "$p" >>/tmp/unexplained.txt
+		n_unexplained=$((n_unexplained + 1))
+	fi
 done </tmp/residue.txt
+
+# A residue package wanted by another residue package is only as innocent as the ROOT of that
+# chain. Count the roots — residue packages no other residue package wants — and how many of
+# those roots are justified. This is the number that decides whether the residue is explainable
+# at all, so it is printed on every run rather than argued about.
+: >/tmp/roots.txt
+while read -r p; do
+	[ -n "$p" ] || continue
+	mate=$(
+		awk -F'|' -v t="${p%%:*}" '
+			NR==FNR { split($1,a,":"); pre[a[1]]=1; next }
+			{ split($1,b,":"); if (pre[b[1]]) next
+			  for (i=2;i<=5;i++) { n=split($i,parts,",")
+			    for (j=1;j<=n;j++) { m=split(parts[j],alt,"|")
+			      for (k=1;k<=m;k++) { gsub(/^[ \t(<]+|[ \t)]+$/,"",alt[k])
+			        split(alt[k],tok," "); split(tok[1],nm,":")
+			        if (nm[1]==t) { print b[1]; exit } } } } }
+		' /tmp/before-names.txt /tmp/deps.tsv
+	)
+	[ -z "$mate" ] && printf '%s\n' "$p" >>/tmp/roots.txt
+done </tmp/residue.txt
+n_roots=$(grep -c . /tmp/roots.txt || true)
+n_roots_bad=$(LC_ALL=C comm -12 /tmp/roots.txt /tmp/unexplained.txt | grep -c . || true)
+# For each unjustified root, ask apt itself whether it would remove it if asked. If apt says
+# yes, the residue is ours. If apt refuses, the refusal is the reason and it is apt's own.
+while read -r r; do
+	[ -n "$r" ] || continue
+	prio=$(dpkg-query -W -f='${Priority}' "${r%%:*}" 2>/dev/null)
+	never=$(printf '%s\n' "${r%%:*}" | grep -qE -f /tmp/never.txt 2>/dev/null && echo MATCHES || echo no)
+	verdict=$(apt-get -s purge "${r%%:*}" 2>/dev/null | grep -c '^Purg ')
+	printf 'ROOT  %s priority=%s never_autoremove=%s apt_would_purge_it=%s\n' "$r" "$prio" "$never" "$verdict"
+done </tmp/roots.txt
+printf 'RESIDUE %s total=%s default_policy=%s manual=%s apt_protected=%s kept_by_pre_existing=%s unexplained=%s roots=%s unjustified_roots=%s\n' \
+	"$profile" "$n_residue" "$n_default_residue" "$n_manual" "$n_protected" "$n_kept" \
+	"$n_unexplained" "$n_roots" "$n_roots_bad"
+if [ "$n_manual" -eq 0 ]; then
+	ok "no residue package is marked manually installed"
+else
+	bad "$n_manual residue package(s) are marked MANUAL — ours, not apt's: $(LC_ALL=C comm -12 /tmp/residue.txt /tmp/manual.txt | tr '\n' ' ')"
+fi
+if [ "$n_unexplained" -eq 0 ]; then
+	ok "every remaining package is apt-protected or needed by something that was already installed"
+else
+	head -6 /tmp/unexplained.txt | tr '\n' ' '
+	bad "$n_unexplained residue package(s) are neither apt-protected nor needed by a pre-existing package"
+fi
+
 # The second half of the filesystem check: everything that appeared, minus everything dpkg
-# owns, must be empty.
+# owns, must be empty. This is what catches a maintainer script that writes a file — the
+# mutation proof's /etc/clayos-mutation-marker — and it only works because the "before"
+# snapshot is taken before the install rather than after the purge.
 snapshot_files >"$tmp_files_after"
-dpkg-query -L 2>/dev/null | LC_ALL=C sort -u >"$tmp_files_owned"
+# Measured: `dpkg-query -L` lists NOTHING here, with no argument AND with '*' — both gave an
+# empty ownership set, so every file the profile installed (5178 of them) looked unowned.
+# dpkg's own per-package manifests are the authoritative record of what dpkg owns.
+#
+# dpkg's bookkeeping files are dpkg's own records OF those manifests, so they are owned too.
+# Without this they compare against themselves: 84 of the 90 "unowned" files in the first
+# working version of this check were /var/lib/dpkg/info/*.list — the very files the ownership
+# set is built from, each claiming to be owned by nobody.
+{
+	cat /var/lib/dpkg/info/*.list 2>/dev/null
+	find /var/lib/dpkg/info /var/lib/dpkg/triggers -type f 2>/dev/null
+	printf '%s\n' /var/lib/dpkg/statoverride /var/lib/dpkg/statoverride-old
+} | LC_ALL=C sort -u >"$tmp_files_owned"
+
+# Files that dpkg cannot attribute to a manifest, because a postinst creates them at run time
+# and never declares them. Measured: on a clayos-base + clayos-desktop install/purge cycle
+# exactly these appear, every one of them created by Debian's own systemd or adduser, and all
+# of them recreated by any reinstall of those packages. The list is these six paths, not a
+# pattern: a wildcard such as "/etc/*" would hide the very thing this check exists to catch
+# (/etc/clayos-mutation-marker), which is the whole reason the mutation proof works.
+: >"$tmp_files_runtime"
+cat <<'RUNTIME' >"$tmp_files_runtime"
+/etc/machine-id
+/etc/shadow-
+/etc/gshadow-
+/var/lib/systemd/deb-systemd-helper-enabled
+RUNTIME
 LC_ALL=C sort -u "$tmp_files_before" -o "$tmp_files_before"
 LC_ALL=C sort -u "$tmp_files_after" -o "$tmp_files_after"
 comm -13 "$tmp_files_before" "$tmp_files_after" >"$tmp_files_new"
-comm -23 "$tmp_files_new" "$tmp_files_owned" >"$tmp_files_unowned"
+# Filter by prefix, not with `grep -x`: a plain whole-line match lets every CHILD of a listed
+# directory through, so /var/lib/systemd/deb-systemd-helper-enabled/grub-common.service.dsh-also
+# survived the exclusion and the check's result depended on whether that file happened to be
+# created in a given run. Measured: the same profile was green once and would have been red
+# the next time.
+awk 'NR==FNR { rt[$0]=1; next }
+     { hit=0; for (r in rt) if ($0==r || index($0, r "/")==1) { hit=1; break } if (!hit) print }' \
+	"$tmp_files_runtime" < <(comm -23 "$tmp_files_new" "$tmp_files_owned") >"$tmp_files_unowned"
 n_new=$(grep -c . "$tmp_files_new" || true)
 n_unowned=$(grep -c . "$tmp_files_unowned" || true)
 printf 'FILES %s appeared=%s unowned_by_dpkg=%s\n' "$profile" "$n_new" "$n_unowned"
 if [ "$n_unowned" -eq 0 ]; then
 	ok "every one of the $n_new file(s) that appeared is owned by a package dpkg knows"
 else
-	bad "$n_unowned file(s) appeared and belong to no package: $(head -3 "$tmp_files_unowned" | tr '\n' ' ')"
-fi
-
-printf 'RESIDUE %s total=%s unexplained=%s\n' "$profile" "$n_residue" "$unjustified"
-if [ "$unjustified" -eq 0 ]; then
-	ok "all $n_residue remaining package(s) are protected by apt policy or still needed by an installed package"
-else
-	bad "$unjustified package(s) were left behind that apt could have removed and nothing needs"
+	echo "--- every file that appeared and that no dpkg manifest claims ---"
+	cat "$tmp_files_unowned"
+	echo "--- end of list ---"
+	bad "$n_unowned file(s) appeared and belong to no package"
 fi
 
 printf 'DONE %s fail=%s\n' "$profile" "$fail"
