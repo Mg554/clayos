@@ -90,6 +90,7 @@ RUN set -eux; \
         file \
         mmdebstrap \
         live-build \
+        e2fsprogs \
         lintian \
         aptly \
         gnupg \
