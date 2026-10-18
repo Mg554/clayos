@@ -137,6 +137,29 @@ handover() {
 trap handover EXIT
 handover
 
+# --- the gate's own self-test, run once at boot ----------------------------------
+# It lives in the image, not in the product: it is gate tooling, and the guest is the only
+# place from which "greetd is active and tuigreet is on tty1" can be read.
+install -D -m 0755 "$clone/scripts/clayos-c2-selftest.sh" "$work/usr/local/sbin/clayos-c2-selftest"
+cat >"$work/etc/systemd/system/clayos-c2-selftest.service" <<'UNIT'
+[Unit]
+Description=CLAYOS C2 gate self-test
+# After the display manager, and on its own terminal: the test logs in through greetd on tty1,
+# so it must not be sitting on tty1 itself.
+After=greetd.service systemd-user-sessions.service
+Conflicts=getty@tty2.service
+
+[Service]
+Type=oneshot
+StandardOutput=journal
+TTYPath=/dev/tty2
+ExecStart=/usr/local/sbin/clayos-c2-selftest
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chroot_run systemctl enable clayos-c2-selftest.service >/dev/null 2>&1 || true
+
 printf '== c2-make-rootfs: done, %s files staged\n' "$(find "$stage" | wc -l)"
 ls -l "$image"
 du -sh "$stage"

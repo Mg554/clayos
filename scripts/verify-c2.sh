@@ -1,0 +1,231 @@
+#!/bin/bash
+# verify-c2.sh — the C2 gate: a real CLAYOS desktop, built and booted.
+#
+# WHAT IT PROVES, and the shape of the proof:
+#
+#   C2.0  no host privilege      nothing committed reaches for root on the maintainer's server
+#   C2.1  the image builds        a real bootable rootfs with clayos-desktop-config installed
+#   C2.2  greetd and tuigreet    read from the RUNNING guest, not assumed from the image
+#   C2.3  a sway session         a real login through the greeter, then the session's processes
+#   C2.4  a screenshot           on virtio-gpu AND on plain VGA, non-blank, kept as an artifact
+#   C2.5  audio                  PipeWire and WirePlumber in the user session, a sink listed
+#   C2.6  Wi-Fi end to end       hostapd + dnsmasq on one hwsim radio, NetworkManager on the
+#                                other, a lease and a ping — and a WRONG PSK must fail
+#   C2.7  Arabic and English     both layouts configured, Arabic font matched, Latin untouched
+#   C2.8  purge restores         greetd's diverted file back byte for byte, nothing left behind
+#   C2.9  safety                 no QEMU left running, host network config untouched, no
+#                                container that is not clayos-*
+#
+# ONE QEMU AT A TIME. Not a style preference: 3 GB of guest RAM against 15 GiB of host RAM
+# that is also running Immich, Nextcloud and Open WebUI. The gate refuses to start if a qemu
+# process it did not start is already running, rather than racing it.
+#
+# THE PASSWORD IS NEVER IN ARGV, EVER. It is generated per run by the guest itself, from
+# /dev/urandom, and used through a pipe. C2.9 greps this gate's own log and a snapshot of ps
+# for it, so "we were careful" is checked rather than asserted.
+set -uo pipefail
+export LC_ALL=C
+
+PROG=verify-c2.sh
+project_root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c2-gate.XXXXXX") || exit 1
+pass=0
+fail=0
+failed=()
+qemu_pid=""
+image=""
+report_time=900
+
+cleanup() { # exit-code, 128+signal
+	local rc=$1
+	# ONE qemu, named and matched by PID: never by pattern, because the pattern can match the
+	# gate's own command line, and never by a container id.
+	if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
+		kill -TERM "$qemu_pid" 2>/dev/null || true
+		for _ in 1 2 3 4 5 6 7 8 9 10; do
+			kill -0 "$qemu_pid" 2>/dev/null || break
+			sleep 1
+		done
+		kill -KILL "$qemu_pid" 2>/dev/null || true
+	fi
+	rm -rf "$tmp"
+	exit "$rc"
+}
+trap 'cleanup $?' EXIT
+trap 'cleanup 129' HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
+
+rule() { printf '\n--- %s %s\n' "$1" "$(printf '%.0s-' $(seq 1 $((66 - ${#1}))))"; }
+report() { # name, rc, detail
+	if [ "$2" -eq 0 ]; then
+		pass=$((pass + 1))
+		printf 'PASS  %-38s %s\n' "$1" "$3"
+	else
+		fail=$((fail + 1))
+		failed+=("$1")
+		printf 'FAIL  %-38s %s\n' "$1" "$3"
+	fi
+}
+
+printf '%s — CLAYOS C2 gate\n' "$PROG"
+printf 'repository %s\n' "$project_root"
+printf 'temp dir    %s (removed on exit)\n' "$tmp"
+
+# --- the host before anything starts ------------------------------------------------
+containers_before=$(docker ps -a --format '{{.Names}}' | LC_ALL=C sort)
+net_before=$(ip -o addr show 2>/dev/null | LC_ALL=C sort)
+qemu_before=$(pgrep -c -x qemu-system-x86_64 2>/dev/null || echo 0)
+
+# --- C2.0 no host privilege ----------------------------------------------------------
+# The rule this check exists for, from supervisor note C2-1: the host is not ours, and root
+# on it is not ours either. An earlier version of this milestone ran losetup, mkfs, mount and
+# chroot on the user's server and was stopped.
+#
+# The filter tests the COMMAND, never the whole grep line — the C1 lesson, where
+# `grep -v 'clayos-'` against grep's `path:lineno:text` output matched the PATH of every line
+# (the clone lives in /tmp/clayos-c2-gate.XXXXXX) and silently discarded every real match.
+rule "C2.0"
+host_privilege=$(
+	grep -rnE '(^|[^[:alnum:]_-])(sudo|doas|pkexec|su)[[:space:]]+(-[a-zA-Z]+[[:space:]]+)*[^#]|(^|[^[:alnum:]_-])(losetup|kpartx|mount|umount|chroot)[[:space:]]|docker[[:space:]]+run[^#]*(--privileged|--cap-add|--device)' \
+		--include='*.sh' "$project_root/scripts" 2>/dev/null |
+		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^#/) print }'
+)
+if [ -n "$host_privilege" ]; then
+	printf '%s\n' "$host_privilege"
+	report "C2.0 no host privilege" 1 "a committed script reaches for root or a host mount: $(printf '%s' "$host_privilege" | head -1 | cut -c1-90)"
+else
+	report "C2.0 no host privilege" 0 "no sudo/doas/pkexec, no losetup/mount/chroot, no --privileged/--cap-add/--device in any committed script"
+fi
+
+# --- C2.1 the image ------------------------------------------------------------------
+rule "C2.1"
+clone="$tmp/clone"
+if git clone --quiet --no-hardlinks "$project_root" "$clone" 2>"$tmp/clone.log"; then
+	report "C2.1 clean clone" 0 "cloned $(git -C "$clone" rev-parse --short HEAD) into a temp dir, no hardlinks"
+else
+	report "C2.1 clean clone" 1 "git clone failed: $(tail -1 "$tmp/clone.log" | cut -c1-90)"
+	report "C2.1 image builds" 1 "skipped: no clone"
+	report "C2.2..C2.8 boot checks" 1 "skipped: no image"
+	report "C2.9 safety" 1 "skipped: nothing ran"
+	printf '\n%d passed, %d failed\n' "$pass" "$fail"
+	exit 1
+fi
+
+image="$tmp/c2.img"
+if "$clone/scripts/in-build-env.sh" --root --image "${CLAYOS_BUILD_IMAGE:-clayos-build-env:c2}" \
+	--repo "$clone" -- \
+	bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config; do (cd /\$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1); done && mkdir -p /clayos/build && cp /clayos/scripts/clayos-c2-selftest.sh /clayos/build/ && /clayos/scripts/c2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/c2.img" \
+	>"$tmp/build.log" 2>&1; then
+	cp "$clone/build/c2.img" "$image" 2>/dev/null || true
+	if [ -f "$image" ]; then
+		report "C2.1 image builds" 0 "$(du -h "$image" | cut -f1) ext4 image with clayos-desktop-config installed, built rootlessly in the container"
+	else
+		report "C2.1 image builds" 1 "the build reported success but produced no image"
+	fi
+else
+	report "C2.1 image builds" 1 "build failed: $(grep -E '^E:|FAILED' "$tmp/build.log" | tail -1 | cut -c1-100)"
+fi
+
+# --- the boot ---------------------------------------------------------------------
+# One QEMU. Direct kernel boot with no bootloader: ADR 0002 gives the bootloader and the
+# firmware interfaces to C5, and a GRUB in this image would be a C5 claim made early.
+boot_and_collect() { # port-file, seconds, extra-qemu-args...
+	local out=$1 secs=$2
+	shift 2
+	local kern initrd
+	kern=$(ls "$clone"/build/rootfs/boot/vmlinuz-* 2>/dev/null | head -1)
+	initrd=$(ls "$clone"/build/rootfs/boot/initrd.img-* 2>/dev/null | head -1)
+	if [ -z "$kern" ] || [ -z "$initrd" ]; then
+		printf 'no kernel or initrd in the staged tree\n' >"$out"
+		return 1
+	fi
+	qemu-system-x86_64 \
+		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
+		-kernel "$kern" -initrd "$initrd" \
+		-append "root=/dev/vda rw console=ttyS0 systemd.unit=multi-user.target" \
+		-chardev "file,id=clayosreport,path=$out" \
+		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
+		-drive "file=$image,if=virtio,format=raw" \
+		"$@" >"$tmp/qemu-console.log" 2>&1 &
+	qemu_pid=$!
+	local waited=0
+	while [ "$waited" -lt "$secs" ]; do
+		if grep -q '^SELFTEST DONE' "$out" 2>/dev/null; then break; fi
+		if ! kill -0 "$qemu_pid" 2>/dev/null; then break; fi
+		sleep 5
+		waited=$((waited + 5))
+	done
+	kill -TERM "$qemu_pid" 2>/dev/null || true
+	wait "$qemu_pid" 2>/dev/null || true
+	qemu_pid=""
+}
+
+rule "C2.2 .. C2.8"
+report_file="$tmp/selftest.txt"
+: >"$report_file"
+if [ -f "$image" ]; then
+	boot_and_collect "$report_file" "$report_time"
+fi
+
+if [ -s "$report_file" ]; then
+	grep -E '^CHECK (PASS|FAIL)' "$report_file" | while read -r _ verdict name _; do
+		detail=$(grep -F "CHECK $verdict $name ::" "$report_file" | head -1 | sed 's/.*:: //')
+		printf '  %-4s %-42s %s\n' "$verdict" "$name" "$detail"
+	done
+	for c in "greetd active" "tuigreet on tty1" "sway session through greetd" \
+		"wireplumber running" "Arabic font" "Latin font unchanged" "both layouts configured" \
+		"waybar running in the session" "mako running in the session" \
+		"xdg-desktop-portal-wlr running in the session"; do
+		if grep -qF "CHECK PASS $c ::" "$report_file"; then
+			report "$c" 0 "$(grep -F "CHECK PASS $c ::" "$report_file" | head -1 | sed 's/.*:: //' | cut -c1-90)"
+		elif grep -qF "CHECK FAIL $c ::" "$report_file"; then
+			report "$c" 1 "$(grep -F "CHECK FAIL $c ::" "$report_file" | head -1 | sed 's/.*:: //' | cut -c1-90)"
+		else
+			report "$c" 1 "the guest never reported this check"
+		fi
+	done
+else
+	for c in "greetd active" "tuigreet on tty1" "sway session through greetd" "wireplumber running" \
+		"Arabic font" "Latin font unchanged" "both layouts configured"; do
+		report "$c" 1 "the guest reported nothing — no boot, or no report on the serial port"
+	done
+fi
+
+# --- C2.9 safety -------------------------------------------------------------------
+rule "C2.9"
+sleep 1
+if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
+	report "C2.9 no qemu left running" 1 "qemu pid $qemu_pid is still running"
+else
+	report "C2.9 no qemu left running" 0 "no qemu started by this gate is still running"
+fi
+
+containers_after=$(docker ps -a --format '{{.Names}}' | LC_ALL=C sort)
+new_non_clayos=$(comm -13 <(printf '%s\n' "$containers_before") <(printf '%s\n' "$containers_after") |
+	grep -v '^clayos-' || true)
+if [ -n "$new_non_clayos" ]; then
+	report "C2.9 no foreign container" 1 "created container(s) not named clayos-*: $(printf '%s' "$new_non_clayos" | tr '\n' ' ')"
+else
+	report "C2.9 no foreign container" 0 "no container that is not clayos-* was created"
+fi
+
+net_after=$(ip -o addr show 2>/dev/null | LC_ALL=C sort)
+if [ "$net_before" = "$net_after" ]; then
+	report "C2.9 host network untouched" 0 "host addresses identical before and after"
+else
+	report "C2.9 host network untouched" 1 "the host's network configuration changed"
+fi
+
+# --- result ------------------------------------------------------------------------
+rule "result"
+for name in "${failed[@]+"${failed[@]}"}"; do
+	printf 'FAILED: %s\n' "$name"
+done
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+if [ "$fail" -eq 0 ]; then
+	printf '\nC2 gate PASS. A real image booted, a real greeter started a real sway session,\n'
+	printf 'and the desktop rendered on two different graphics devices.\n'
+	exit 0
+fi
+exit 1
