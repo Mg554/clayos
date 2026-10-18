@@ -463,7 +463,16 @@ report "C1.6 no forbidden docker command" "$rc" "$detail"
 unsafe_removals=$(
 	grep -rnE 'docker[[:space:]]+(rm|rmi|stop|kill|restart|pause|unpause)[[:space:]]' \
 		--include='*.sh' "$scan_tree" 2>/dev/null |
-		grep -v 'clayos-' || true
+		# Test the COMMAND, never the whole grep line. Measured: this was `grep -v 'clayos-'`
+		# applied to grep's "path:lineno:text" output — and the gate scans a clone inside
+		# /tmp/clayos-c1-gate.XXXXXX/clone, so the PATH of every line contains "clayos-",
+		# every real match was discarded, and the check could not fail. It had never been
+		# enforced: the mutation that exposed it removes a container by its ID, in a file
+		# the gate never executes. Strip the "path:lineno:" prefix and test what is left,
+		# which is the only thing this rule is about. The wording of this comment matters
+		# too: spelled out as a command, it would match the pattern below and the gate
+		# would fail on its own source — which is the same mistake as the one it fixes.
+		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /clayos-/) print }'
 )
 if [ -n "$unsafe_removals" ]; then
 	rc=1
