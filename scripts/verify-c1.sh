@@ -383,8 +383,14 @@ for p in $PROFILES; do
 	if [ -n "$size" ] && grep -q '^RESULT ok   apt-get install exited 0' "$tmp/install-$p.log" 2>/dev/null; then
 		report "C1.4 install $p" 0 "${size#SIZE }"
 	else
+		# Quote the reason the INSTALL stopped, which is not always apt: an unresolvable
+		# dependency fails in the chain-resolution step, before apt is ever run, so grepping for
+		# "apt-get install" alone leaves the detail empty. Measured: the C14-install proof
+		# failed C1.4 correctly and said nothing about why. The first RESULT fail before any
+		# SIZE or DONE line is the install's own verdict; a failure after SIZE belongs to
+		# C1.5 and must not be reported here.
 		report "C1.4 install $p" 1 \
-			"$(grep -m1 '^RESULT fail  apt-get install' "$tmp/install-$p.log" 2>/dev/null | cut -c1-110)$(grep -m1 '^E:' "$tmp/install-$p.log" 2>/dev/null | cut -c1-90)"
+			"$(awk '/^(SIZE|DONE)/ { exit } /^RESULT fail/ { print; exit }' "$tmp/install-$p.log" 2>/dev/null | cut -c1-110)$(grep -m1 '^E:' "$tmp/install-$p.log" 2>/dev/null | cut -c1-90)"
 	fi
 	if grep -q '^RESULT fail' "$tmp/install-$p.log" 2>/dev/null; then
 		report "C1.5 remove $p" 1 \
