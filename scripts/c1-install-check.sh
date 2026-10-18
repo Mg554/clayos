@@ -29,6 +29,7 @@ export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 PROG=${0##*/}
 profile=${1:?usage: c1-install-check.sh <profile>}
 fail=0
+printf '%s: checking %s in a fresh debian:trixie container\n' "$PROG" "$profile"
 ok() { printf 'RESULT ok   %s\n' "$*"; }
 bad() {
 	printf 'RESULT fail %s\n' "$*"
