@@ -86,7 +86,12 @@ cleanup() {
 	exit "$rc"
 }
 trap 'cleanup $?' EXIT
-trap 'cleanup 130' INT TERM
+# One code per signal, and they are the conventional 128+signal values, so a
+# caller can tell an interruption from a failure: 129 SIGHUP, 130 SIGINT
+# (which is what Ctrl-C sends), 143 SIGTERM.
+trap 'cleanup 129' HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
 clone="$tmp/clone"
 image=${CLAYOS_GATE_IMAGE:-clayos-build-env:c0}
 

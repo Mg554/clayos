@@ -83,18 +83,43 @@ command -v git >/dev/null 2>&1 || {
 # TMPDIR, so the gate never assumes /tmp is writable.
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c0-gate.XXXXXX") || exit 1
 # shellcheck disable=SC2317
-# SC2317 is a false positive here and ONLY here: shellcheck cannot see that this function
-# is invoked by `trap cleanup EXIT INT TERM` three lines below, so it reports the body as
-# unreachable. The alternative — removing the trap — would leave a clone, a 755 MB image
-# build context and the whole temp tree on the host whenever the gate is interrupted,
-# which is a real cost on a 24/7 server. Two lines are suppressed, the gate is not
-# relaxed, and the reason is recorded here so it can be revisited.
+# SC2317 is a false positive here and ONLY here: shellcheck cannot see that this function is
+# invoked by the traps three lines below, so it reports the body as unreachable. The
+# alternative — removing the trap — would leave a clone, a 755 MB image build context and the
+# whole temp tree on the host whenever the gate is interrupted, which is a real cost on a
+# 24/7 server. Two lines are suppressed, the gate is not relaxed, and the reason is recorded
+# here so it can be revisited.
+#
+# cleanup EXITS, and it exits with the status it was handed — both parts matter, and getting
+# both right is the subject of supervisor note C1-2.
+#
+# Measured twice in this repository, in opposite directions:
+#   * THIS FILE previously had ONE trap for EXIT, INT and TERM, with a cleanup that only
+#     deleted the tree and returned. On SIGINT/SIGTERM that deleted $tmp and then RETURNED,
+#     so the gate carried on reading logs and taking snapshots from a directory that no
+#     longer existed. The same shape in verify-c1.sh produced a cascade of meaningless
+#     failures: "install failed: " with an empty reason, and "THE HOST CHANGED during the
+#     gate: 0 difference(s)".
+#   * the first fix in verify-c1.sh then used a single EXIT trap that called cleanup with a
+#     constant 0. That is worse in the other direction: an EXIT trap REPLACES the exit
+#     status, so a failing gate printed FAIL and exited 0 — a gate a pipeline accepts.
+# Hence two traps: EXIT preserves whatever status the script was exiting with, and a signal
+# exits 130 (128 + SIGINT) rather than continuing on a missing directory.
 cleanup() {
+	local rc=${1:-0}
 	# rm of our own temp directory only. Not a docker volume, not a container.
 	chmod -R u+rwX "$tmp" 2>/dev/null
 	rm -rf "$tmp"
+	exit "$rc"
 }
-trap cleanup EXIT INT TERM
+trap 'cleanup $?' EXIT
+# One code per signal, and they are the conventional 128+signal values, so a
+# caller can tell an interruption from a failure: 129 SIGHUP, 130 SIGINT
+# (which is what Ctrl-C sends), 143 SIGTERM.
+trap 'cleanup 129' HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
+
 clone="$tmp/clone"
 image=${CLAYOS_GATE_IMAGE:-clayos-build-env:c0}
 
