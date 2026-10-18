@@ -26,25 +26,34 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 clone=${1:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir>}
 stage=${2:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir>}
 
-printf '== c2-make-rootfs: mmdebstrap, tar mode (no privilege needed)\n'
-rm -rf "$stage"
-mkdir -p "$stage"
+# Stage into the CONTAINER'S OWN filesystem, never onto the bind mount. Measured:
+# with the target on /clayos/build (a bind mount of the repo) mmdebstrap tries to unshare the
+# mount namespace and fails with "E: unable to unshare the mount namespace" — no CAP_SYS_ADMIN
+# in the container. A plain container-local directory works.
+work=/clayos-build/rootfs
+printf '== c2-make-rootfs: mmdebstrap into %s\n' "$work"
+rm -rf "$work" "$stage"
+mkdir -p "$work" "$(dirname "$stage")"
 
+# No --mode: the default is right. Measured, both alternatives in this container:
+#   --mode=unshare  -> "E: unshare syscall failed: Operation not permitted" (no user
+#                      namespaces, and /etc/subuid is empty)
+#   default, as root -> chroot mode, "I: success in 42.3322 seconds"
+# So the gate runs this with in-build-env.sh --root and hands the tree back at the end.
 mmdebstrap \
-	--mode=unshare \
 	--variant=essential \
 	--components=main,contrib,non-free,non-free-firmware \
-	trixie "$stage" \
+	trixie "$work" \
 	"deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
 	"deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware"
 
 chroot_run() {
-	chroot "$stage" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
+	chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 		PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@"
 }
 
 printf '== c2-make-rootfs: kernel, bootloader, CLAYOS packages\n'
-cp /etc/resolv.conf "$stage/etc/resolv.conf"
+cp /etc/resolv.conf "$work/etc/resolv.conf"
 chroot_run apt-get update -qq
 chroot_run apt-get install -y --no-install-recommends \
 	linux-image-amd64 \
@@ -64,10 +73,19 @@ chroot_run update-initramfs -u -k all
 # A machine with no user is not a desktop. The PASSWORD IS NEVER SET HERE: the gate's
 # self-test generates one per run inside the guest, so no password is ever committed, ever
 # printed, and never on a command line.
-printf 'clayos:x:1000:1000:CLAYOS desktop user:/home/clayos:/bin/bash\n' >>"$stage/etc/passwd"
-printf 'clayos:x:1000:\n' >>"$stage/etc/group"
-mkdir -p "$stage/home/clayos"
-chown 1000:1000 "$stage/home/clayos"
+printf 'clayos:x:1000:1000:CLAYOS desktop user:/home/clayos:/bin/bash\n' >>"$work/etc/passwd"
+printf 'clayos:x:1000:\n' >>"$work/etc/group"
+mkdir -p "$work/home/clayos"
+chown 1000:1000 "$work/home/clayos"
+
+# Run as root, so everything mmdebstrap and dpkg wrote is root's. The gate reads this tree
+# as the host user, and root-owned files under the maintainer's working tree are exactly the
+# mess C0's ownership check exists to catch -- so hand it back and let that check verify it.
+rsync -aHAX --delete "$work"/ "$stage"/
+
+if [ -n "${CLAYOS_HOST_UID:-}" ]; then
+	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage"
+fi
 
 printf '== c2-make-rootfs: done, %s files staged\n' "$(find "$stage" | wc -l)"
 du -sh "$stage"
