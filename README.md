@@ -28,35 +28,40 @@ different and much larger project:
 | **Not an appliance image.** | The server profile is Debian packages and systemd units on a normal Debian host, not an appliance with its own update mechanism. |
 | **Not a fork of CLAY.** | CLAY (v0.3.0, frozen at `/mnt/WD/testproject` on the maintainer's machine) built everything from source. CLAYOS deliberately does the opposite: it reuses Debian's work. The only things carried over are ideas — a gate-per-milestone style and some desktop configuration taste. |
 
-## The three profiles
+## The profiles
 
-A profile is a meta-package. Installing one is the whole configuration story.
+A profile is a meta-package: it installs no files of its own, it requires other packages.
 
 | Profile | Meta-package | What it is for | State |
 |---|---|---|---|
-| **desktop** | `clayos-desktop` | An ordinary workstation: sway, waybar, foot, greetd, PipeWire, NetworkManager. | **planned (C2)** |
-| **server** | `clayos-server` | A small home server: Immich (official compose, wrapped in systemd), restic backups with a tested restore, Netdata, nftables, unattended-upgrades, hardened SSH. | **planned (C3)** |
-| **full** | *(desktop + server on one host)* | Both profiles at once, for a single machine that is both. | **planned (C1)** |
+| **base** | `clayos-base` | What every CLAYOS machine needs: firmware and CPU microcode for any PC, unattended security updates, core tools. Every other profile depends on it. | **built, lint clean, install-tested** |
+| **desktop** | `clayos-desktop` | An ordinary workstation: sway, waybar, foot, greetd, PipeWire, NetworkManager, Arabic and Latin fonts, GPU userspace for Intel, AMD and (opt-in) NVIDIA. | **built; configuration is C2** |
+| **server** | `clayos-server` | A small home server: Docker with compose v2, restic, nftables, unattended-upgrades, cockpit/atop monitoring. Immich under systemd arrives in C3. | **built; configuration is C3** |
+| **learn** | `clayos-learn` | The learning track: bilingual (Arabic/English), for learners of all ages. **A placeholder today** — it requires only `clayos-desktop`. Filled in by L1..L6. See [docs/LEARNING-PLAN.md](docs/LEARNING-PLAN.md). | **placeholder** |
+| **full** | *(desktop + server on one host)* | Both at once, for a single machine that is both. | **works: it is just both** |
 
-Both profiles depend on `clayos-base`, which carries only what every CLAYOS machine needs:
-the repository client configuration, the apt pinning policy and the CLAYOS defaults.
+**Two things every profile inherits.** CLAYOS runs on **any PC or laptop** — Intel or AMD,
+Intel/AMD/NVIDIA graphics, desktop or laptop, UEFI or legacy BIOS — see
+[decisions/0002-hardware-agnostic.md](docs/decisions/0002-hardware-agnostic.md). And **local
+AI is obligatory**: always installed, always working offline, sized to the machine (L6).
 
 ## Status
 
-**Milestone C0 (foundation) — in progress. Nothing in this repository installs onto a
-machine yet.** The honest list of what exists:
+**Milestones C0 (foundation) and C1 (meta-packages) are done and gated. Nothing here is
+configured, released or installable from an official source yet.** The honest list:
 
 | Exists and is verified | Planned, does not exist yet |
 |---|---|
-| This README, the decisions record and the roadmap | Any `clayos-*` package (C1) |
-| A pinned, reproducible build container (`build-env/Dockerfile`) | Any configuration package (C1) |
-| A gate, `scripts/verify-c0.sh`, that proves the toolchain works and that the gate protects the host's containers | The desktop profile (C2) |
-| | The server profile (C3) |
-| | The signed apt repository (C4) |
-| | The installer ISO (C5) |
+| This README, three decision records, the roadmap and the learning plan | Any **configuration** package — so a profile installs packages but configures nothing (C2, C3) |
+| A pinned, reproducible build container (`build-env/Dockerfile`) | Desktop configuration (C2): greetd/PipeWire/Wi-Fi setup, the NVIDIA opt-in |
+| `scripts/verify-c0.sh` — toolchain proven, host protected (12 checks) | The learning track's content (L1..L6), including the **local AI** backend |
+| `scripts/verify-c1.sh` — the four meta-packages build, lint clean, install from the real archive and uninstall cleanly (29 checks) | Server configuration (C3): Immich under systemd, restic backup **and a proven restore** |
+| Four real packages: `clayos-base`, `clayos-desktop`, `clayos-server`, `clayos-learn` | The signed apt repository (C4) — until then these are only installable from a local file |
+| | The installer ISO (C5) and the CLAYOS Family ISO (L7) |
 
-No feature is claimed here that the code in this repository does not back. When a profile is
-marked "planned" above, it is not built, not tested and not installable.
+No feature is claimed here that the code in this repository does not back. A profile listed as
+"built" builds, lints and installs; it does not yet *do* anything until its configuration
+milestone lands, and nothing is served from a repository until C4.
 
 ### What "verified" means in this repository
 
@@ -66,13 +71,20 @@ is only made in this README once its gate command has been run and passed on thi
 ```sh
 git clone https://github.com/Mg554/clayos.git
 cd clayos
-scripts/verify-c0.sh          # the C0 gate
+scripts/verify-c0.sh          # foundation: toolchain + host safety   (12 checks)
+scripts/verify-c1.sh          # meta-packages: build, lint, install, uninstall (29 checks)
 ```
 
-The gate does two kinds of work: it proves the **build toolchain** (lintian, mmdebstrap,
-live-build, dpkg-buildpackage) actually runs, and it proves it did so **without touching the
-containers this host is serving**. See [docs/decisions/0001-blend-not-distro.md](docs/decisions/0001-blend-not-distro.md)
-for why the project is shaped this way.
+The gates do three kinds of work: they prove the **build toolchain** runs (lintian, mmdebstrap,
+live-build, dpkg-buildpackage), that the **packages are real** (every dependency name resolves
+in the trixie index, lintian finds nothing, each profile installs from the real archive and
+uninstalls cleanly), and that all of it happened **without touching the containers this host is
+serving**.
+
+See [docs/decisions/0001-blend-not-distro.md](docs/decisions/0001-blend-not-distro.md) for why
+the project is shaped this way, and
+[docs/decisions/0002-hardware-agnostic.md](docs/decisions/0002-hardware-agnostic.md) for the
+hardware it must run on.
 
 ## Requirements for developers
 
