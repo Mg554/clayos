@@ -6,8 +6,14 @@
 # ("mount: permission denied" on /proc) and anything needing a loop mount cannot be done
 # inside it at all. Measured. So the split is by what each half can actually do:
 #
-#   this script   mmdebstrap, and apt INSIDE the staged tree — no mounts of its own
-#   c2-make-disk.sh  partition, loop-mount, GRUB — privileged, run on the host with sudo
+#   this script   mmdebstrap, apt inside the staged tree, and mkfs.ext4 -d — ALL of it here,
+#                 in a --rm container as container-root, which is not root on the host
+#
+# There is no privileged half. An earlier version had a second script that ran on the HOST
+# with sudo (losetup, mkfs, mount --rbind, grub-install) and it was stopped and deleted: this
+# is the user's 24/7 server and root on it is not ours. See c2/NOTES.md for the full record.
+# GRUB is gone with it — ADR 0002 assigns the bootloader to C5 — and the image is a
+# whole-disk ext4 that QEMU boots with a direct kernel boot as the normal user.
 #
 # WHAT IT STAGES, and the two decisions that are not obvious:
 #
@@ -23,8 +29,8 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 
-clone=${1:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir>}
-stage=${2:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir>}
+clone=${1:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir> <image>}
+stage=${2:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir> <image>}
 
 # Stage into the CONTAINER'S OWN filesystem, never onto the bind mount. Measured:
 # with the target on /clayos/build (a bind mount of the repo) mmdebstrap tries to unshare the
@@ -102,9 +108,22 @@ chown 1000:1000 "$work/home/clayos"
 # copy tool every Debian system already has. -x keeps pseudo-filesystems out.
 tar -C "$work" -cf - --xattrs --acls --one-file-system . | tar -C "$stage" -xf -
 
+# --- the image, rootless ------------------------------------------------------
+# `mkfs.ext4 -d <dir> <file> <size>` populates the filesystem FROM A DIRECTORY: no mount, no
+# loop device, no partition table, no privilege on the host. Whole-disk ext4, so QEMU sees it
+# as /dev/vda and the kernel is told root=/dev/vda.
+printf '== c2-make-rootfs: the image\n'
+image=${3:?}
+mb=${CLAYOS_IMAGE_MB:-4096}
+rm -f "$image"
+mkfs.ext4 -q -F -L clayos -d "$work" "$image" "${mb}M"
+# The guest needs to write to /: ext4 is mounted read-only for everyone but root by default,
+# which is correct, and the gate's checks run as root in the guest except the desktop ones.
+
 if [ -n "${CLAYOS_HOST_UID:-}" ]; then
 	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage"
 fi
 
 printf '== c2-make-rootfs: done, %s files staged\n' "$(find "$stage" | wc -l)"
+ls -l "$image"
 du -sh "$stage"
