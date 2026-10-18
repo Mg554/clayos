@@ -126,10 +126,26 @@ snapshot() { # file
 before="$tmp/docker-before.txt"
 after="$tmp/docker-after.txt"
 snapshot "$before"
+# Counted per section. The label has to say what it counts: an earlier version printed
+# "non-clayos containers: 99" where 99 was every entry in the file — 14 containers, 20
+# image tags, 55 volumes, 15 networks. A wrong number in a gate's own output is how a
+# reader stops trusting the numbers that matter.
+snap_count() { # file section
+	awk -v want="## $2" '
+		$0 == want { on = 1; next }
+		/^## / { on = 0 }
+		on && NF { n++ }
+		END { print n + 0 }
+	' "$1"
+}
+snap_running() { # file
+	awk '/^## containers/{on=1; next} /^## /{on=0} on && $3=="running"{n++} END{print n+0}' "$1"
+}
 rule "host state before"
-printf 'non-clayos containers: %s (running %s)\n' \
-	"$(grep -c '^[^#]' "$before" 2>/dev/null || echo '?')" \
-	"$(awk '/^## containers/{c=1;next} /^## /{c=0} c && $3=="running"' "$before" | wc -l)"
+printf 'containers %s (%s running) | images %s | volumes %s | networks %s   [all excluding clayos-*]\n' \
+	"$(snap_count "$before" containers)" "$(snap_running "$before")" \
+	"$(snap_count "$before" images)" "$(snap_count "$before" volumes)" \
+	"$(snap_count "$before" networks)"
 
 # --- C0.1 -------------------------------------------------------------------------
 rule "C0.1"
@@ -330,7 +346,7 @@ snapshot "$after"
 diff_out=$(diff "$before" "$after" 2>&1)
 if [ -z "$diff_out" ]; then
 	rc=0
-	safety_detail="containers, images, volumes and networks identical before and after ($(grep -c '^[^#]' "$before") entries)"
+	safety_detail="containers, images, volumes and networks identical before and after ($(grep -c '^[^#]' "$before") entries compared)"
 else
 	rc=1
 	safety_detail="THE HOST CHANGED during the gate: $(printf '%s' "$diff_out" | grep -c '^[<>]') difference(s)"
@@ -355,7 +371,7 @@ while read -r cid cname cstate; do
 	fi
 done <"$before"
 report "C0.6 live containers still up" "$([ "$not_running" -eq 0 ] && printf 0 || printf 1)" \
-	"$not_running of $(awk '/^## containers/{c=1;next} /^## /{c=0} c && $3=="running"' "$before" | wc -l) running container(s) disturbed"
+	"$not_running of $(snap_running "$before") running container(s) disturbed"
 
 leftover=$(docker ps -a --filter 'name=^clayos-' --format '{{.Names}}' 2>/dev/null | wc -l)
 report "C0.6 no clayos-* container left" "$([ "$leftover" -eq 0 ] && printf 0 || printf 1)" \
