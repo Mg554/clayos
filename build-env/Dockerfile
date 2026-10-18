@@ -53,6 +53,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   file                                     lintian reads file types from it
 # --- rootfs building (C0, C5) ----------------------------------------------------
 #   mmdebstrap, live-build                   rootfs and installer ISO
+#   e2fsprogs                                mkfs.ext4, for the C2 gate's whole-disk image
+#                                           (mkfs.ext4 -d builds a filesystem from a
+#                                           directory with no mount, no loop device and no
+#                                           privilege on the host, which is the only way
+#                                           left to build a disk image rootlessly)
 # --- image quality gate ----------------------------------------------------------
 #   lintian                                  the package quality gate
 # --- the CLAYOS signed apt repository (C4) --------------------------------------
