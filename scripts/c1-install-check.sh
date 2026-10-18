@@ -392,6 +392,7 @@ n_seeds=$(grep -c . /tmp/seeds.txt || true)
 # Each reached package records the edge that reached it, one line each, into the container
 # log (NOT the gate detail — the gate quotes the RESIDUE line, and a hundred lines of
 # provenance would bury it).
+# CLOSURE-AWK-START
 awk -F'\t' '
 	FILENAME==ARGV[1] { r[$0]=1; next }
 	FILENAME==ARGV[2] { split($0, a, "\t"); j[a[1]]=1; seedwhy[a[1]]=a[2]; next }
@@ -412,6 +413,7 @@ awk -F'\t' '
 		for (x in r) if (!(x in j)) print "UNEXPLAINED " x
 	}
 ' /tmp/residue-names.txt /tmp/seeds.txt /tmp/edges.txt | LC_ALL=C sort >/tmp/closure.txt
+# CLOSURE-AWK-END
 
 # One line per package, into the container log — NOT the gate detail, which quotes the
 # RESIDUE line and would be buried by a hundred lines of provenance.
