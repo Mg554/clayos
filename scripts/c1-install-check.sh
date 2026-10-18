@@ -69,13 +69,41 @@ dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort >/tmp
 # --- the chain to install ------------------------------------------------------
 # `apt-get install ./clayos-desktop.deb` ALONE fails, measured: "Depends: clayos-base but it
 # is not installable", because a package named on the command line as a file is the only
-# CLAYOS package apt can see. So the profile and its base are given together, which is also
-# what happens once C4 serves them from a repository and the dependency resolves normally.
+# CLAYOS package apt can see. So the whole chain of CLAYOS packages a profile needs has to be
+# given in one command — which is exactly what apt resolves by itself once C4 serves them
+# from a repository.
+#
+# The chain is resolved from the packages' own Depends, not hard-coded. Measured: a first
+# version took "clayos-base plus the profile", which installed three of the four profiles
+# cleanly and then failed clayos-learn with "held broken packages", because clayos-learn
+# depends on clayos-**desktop**. Hard-coding the pairs would have left that trap for
+# whoever adds the next profile.
+resolve_chain() { # profile
+	local resolved="" todo next p deps
+	todo="$1"
+	while [ -n "$(printf '%s' "$todo" | tr -d '[:space:]')" ]; do
+		next=""
+		for p in $todo; do
+			case " $resolved " in
+			*" $p "*) continue ;;
+			esac
+			resolved="$resolved $p"
+			deps=$(dpkg-deb -f /clayos-packages/"$p"_*.deb Depends 2>/dev/null |
+				sed 's/^Depends: *//' | tr ',|' '\n\n' | tr -s ' ' '\n' |
+				sed 's/ (.*//' | grep '^clayos-' | LC_ALL=C sort -u)
+			next="$next $deps"
+		done
+		todo="$next
+"
+	done
+	printf '%s\n' "$resolved"
+}
+chain=$(resolve_chain "$profile")
 debs=""
-for p in clayos-base "$profile"; do
+for p in $chain; do
 	f=$(ls /clayos-packages/"$p"_*.deb 2>/dev/null | head -1)
 	[ -n "$f" ] || {
-		printf 'RESULT fail no .deb for %s\n' "$p"
+		printf 'RESULT fail no .deb for %s (resolved chain: %s)\n' "$p" "$chain"
 		exit 1
 	}
 	debs="$debs ./$(basename "$f")"
@@ -105,7 +133,7 @@ printf 'SIZE %s download=%s disk=%s packages=%s\n' "$profile" \
 # every declared dependency really arrived
 missing=0
 declared=$(
-	for p in clayos-base "$profile"; do
+	for p in $chain; do
 		dpkg-deb -f /clayos-packages/"$p"_*.deb Depends 2>/dev/null | sed 's/^Depends: *//'
 		dpkg-deb -f /clayos-packages/"$p"_*.deb Recommends 2>/dev/null | sed 's/^Recommends: *//'
 	done |
@@ -122,7 +150,7 @@ printf 'DECLARED %s count=%s missing=%s\n' "$profile" "$(printf '%s\n' "$declare
 [ "$missing" -eq 0 ] || bad "$missing declared dependencies were not installed"
 
 # --- C1.5 remove ----------------------------------------------------------------
-apt-get purge -y clayos-base "$profile" >/tmp/purge.log 2>&1
+apt-get purge -y $chain >/tmp/purge.log 2>&1
 # Two passes. Measured: the first pass removes what it can reach, and a package that
 # becomes removable as a result is only collected on the next one.
 apt-get autoremove --purge -y >/tmp/ar1.log 2>&1
