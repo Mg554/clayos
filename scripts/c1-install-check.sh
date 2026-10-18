@@ -362,11 +362,16 @@ while read -r p; do
 	[ -n "$p" ] || continue
 	name=${p%%:*}
 	prio=$(dpkg-query -W -f='${Priority}' "$name" 2>/dev/null)
+	# "$name", never "$p": dpkg calls a multiarch package `pkg:amd64` while the residue graph
+	# is keyed on arch-stripped names. A seed written as `pkg:amd64` never matches r["pkg"],
+	# propagates nothing, and is itself printed UNEXPLAINED. That fails closed, so nothing
+	# slipped through — but it is the same name mismatch as libsystemd-shared, one step
+	# earlier in the same commit.
 	if [ "$prio" = required ] || [ "$prio" = important ]; then
-		printf '%s\tapt_protected(priority=%s)\n' "$p" "$prio" >>/tmp/seeds.txt
+		printf '%s\tapt_protected(priority=%s)\n' "$name" "$prio" >>/tmp/seeds.txt
 		n_protected=$((n_protected + 1))
 	elif printf '%s\n' "$name" | grep -qE -f /tmp/never.txt 2>/dev/null; then
-		printf '%s\tapt_protected(NeverAutoRemove)\n' "$p" >>/tmp/seeds.txt
+		printf '%s\tapt_protected(NeverAutoRemove)\n' "$name" >>/tmp/seeds.txt
 		n_protected=$((n_protected + 1))
 	elif awk -F'|' -v t="$name" '
 		NR==FNR { split($1,a,":"); pre[a[1]]=1; next }
@@ -377,7 +382,7 @@ while read -r p; do
 		        split(alt[k],tok," "); split(tok[1],nm,":")
 		        if (nm[1]==t) { print b[1]; exit } } } } }
 	' /tmp/before-names.txt /tmp/deps.tsv | grep -q .; then
-		printf '%s\twanted_by_pre_existing\n' "$p" >>/tmp/seeds.txt
+		printf '%s\twanted_by_pre_existing\n' "$name" >>/tmp/seeds.txt
 		n_kept=$((n_kept + 1))
 	fi
 done </tmp/residue.txt
