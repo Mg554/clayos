@@ -108,6 +108,11 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c0-gate.XXXXXX") || exit 1
 cleanup() {
 	local rc=${1:-0}
 	# rm of our own temp directory only. Not a docker volume, not a container.
+	#
+	# C0 starts no long-lived container of its own: every container here is a build or a
+	# smoke test created by scripts/in-build-env.sh, which names it clayos-build-<random> and
+	# always passes --rm. C1 is the gate that starts containers it must be able to clean up,
+	# and its cleanup is in verify-c1.sh.
 	chmod -R u+rwX "$tmp" 2>/dev/null
 	rm -rf "$tmp"
 	exit "$rc"
@@ -448,6 +453,26 @@ else
 	detail="no prune, no container removal, no compose down, no exec, no port publishing, in any committed script"
 fi
 report "C0.6 no forbidden docker command" "$rc" "$detail"
+
+# Supervisor note C1-4: a container removal that passes an ID, or a variable with nothing to
+# prove what it holds, cannot be told apart from the user's containers by anyone reading the
+# process list. The rule is deliberately simple so it cannot be argued with: every
+# docker rm/rmi/stop/kill/restart in any script must name a clayos-* container ON THE SAME
+# LINE. This pattern cannot match its own source, because it is written with [[:space:]]+.
+unsafe_removals=$(
+	grep -rnE 'docker[[:space:]]+(rm|rmi|stop|kill|restart|pause|unpause)[[:space:]]' \
+		--include='*.sh' "$scan_tree" 2>/dev/null |
+		grep -v 'clayos-' || true
+)
+if [ -n "$unsafe_removals" ]; then
+	rc=1
+	printf '%s\n' "$unsafe_removals"
+	detail="a container removal does not name a clayos-* container on the line that does it"
+else
+	rc=0
+	detail="every container removal names its clayos-* target where the command is"
+fi
+report "C0.6 container removal by name" "$rc" "$detail"
 
 # --- result ----------------------------------------------------------------------
 rule "result"

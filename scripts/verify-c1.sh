@@ -63,6 +63,10 @@ command -v git >/dev/null 2>&1 || {
 }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c1-gate.XXXXXX") || exit 1
+# The names of containers THIS gate started, filled in as the install tests run. Nothing else
+# is ever touched, and nothing is matched by pattern: cleanup uses the exact names constructed
+# here, each of which carries this run's PID.
+gate_containers=()
 # shellcheck disable=SC2317
 # SC2317 is a false positive here for the same reason as in verify-c0.sh: shellcheck cannot
 # see that cleanup is invoked by `trap cleanup EXIT INT TERM`.
@@ -80,7 +84,24 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c1-gate.XXXXXX") || exit 1
 #     as well as on the failed list, which is the only reason that harness checks twice.
 #     trap-cleanup-DOLLAR-EXIT preserves whatever status the script was exiting with.
 cleanup() {
-	local rc=${1:-0}
+	local rc=${1:-0} c
+	# Remove what THIS gate started, by name, before removing the temp tree.
+	#
+	# Measured, and it is why this is here: interrupting the gate while `docker run --rm` was
+	# in flight left a clayos-c1-* container running. Killing the CLI stops it from forwarding
+	# the stop to the container, and --rm only removes a container that exits — so the gate
+	# was leaving its own debris on the user's server. An interrupted gate is exactly when
+	# cleanup matters most.
+	#
+	# The case pattern IS the guard, and it is on the same line as the removal deliberately:
+	# the static check at the end of this file requires every container removal to name a
+	# clayos-* container ON THE LINE THAT REMOVES IT, because an ID or a bare variable is
+	# indistinguishable from the user's containers to anyone reading `ps` (note C1-4).
+	for c in ${gate_containers[@]+"${gate_containers[@]}"}; do
+		case $c in
+		clayos-c1-*-$$) docker rm -f "$c" >/dev/null 2>&1 || : ;;
+		esac
+	done
 	chmod -R u+rwX "$tmp" 2>/dev/null
 	rm -rf "$tmp"
 	exit "$rc"
@@ -337,8 +358,10 @@ for p in $PROFILES; do
 	fi
 	# A FRESH debian:trixie container, not the build image. Named clayos-*, always --rm,
 	# 4g/2cpu, no -p, and the clone's packages directory mounted read-only.
+	own_container="clayos-c1-$p-$$"
+	gate_containers+=("$own_container")
 	if docker run --rm \
-		--name "clayos-c1-$p-$$" \
+		--name "$own_container" \
 		--memory 4g --cpus 2 \
 		--volume "$clone/packages:/clayos-packages:ro" \
 		--volume "$clone/scripts/c1-install-check.sh:/check.sh:ro" \
@@ -430,6 +453,27 @@ else
 	detail="no prune, no container removal, no compose down, no exec, no port publishing, in any committed script"
 fi
 report "C1.6 no forbidden docker command" "$rc" "$detail"
+
+# Supervisor note C1-4: a container removal that passes an ID, or a variable with nothing to
+# prove what it holds, cannot be told apart from the user's containers by anyone reading the
+# process list — and the C1 gate had exactly this shape during an interruption. The rule is
+# deliberately simple so it cannot be argued with: every docker rm/rmi/stop/kill/restart in any
+# script must name a clayos-* container ON THE SAME LINE. This pattern cannot match its own
+# source, because it is written with [[:space:]]+.
+unsafe_removals=$(
+	grep -rnE 'docker[[:space:]]+(rm|rmi|stop|kill|restart|pause|unpause)[[:space:]]' \
+		--include='*.sh' "$scan_tree" 2>/dev/null |
+		grep -v 'clayos-' || true
+)
+if [ -n "$unsafe_removals" ]; then
+	rc=1
+	printf '%s\n' "$unsafe_removals"
+	detail="a container removal does not name a clayos-* container on the line that does it"
+else
+	rc=0
+	detail="every container removal names its clayos-* target where the command is"
+fi
+report "C1.6 container removal by name" "$rc" "$detail"
 
 # --- result ----------------------------------------------------------------------
 rule "result"
