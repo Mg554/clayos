@@ -160,9 +160,13 @@ smoke_packaging() {
 	# -us -uc: no signing; this .deb is never published.
 	(cd "$pkgdir" && dpkg-buildpackage -us -uc -b) >"$scratch/dpkg-buildpackage.log" 2>&1 ||
 		{ cat "$scratch/dpkg-buildpackage.log" >&2; die "dpkg-buildpackage failed (log: $scratch/dpkg-buildpackage.log)"; }
-	local deb
-	deb=$(ls "$scratch/pkg/"*.deb 2>/dev/null | head -1)
-	[ -n "$deb" ] || { cat "$scratch/dpkg-buildpackage.log" >&2; die "dpkg-buildpackage produced no .deb"; }
+	# Glob into an array rather than `ls | head -1`: the array keeps a filename with a
+	# space or a bracket in it intact, and -f on the unexpanded pattern fails cleanly when
+	# dpkg-buildpackage produced nothing at all.
+	local debs
+	debs=("$scratch/pkg/"*.deb)
+	[ -f "${debs[0]}" ] || { cat "$scratch/dpkg-buildpackage.log" >&2; die "dpkg-buildpackage produced no .deb"; }
+	local deb=${debs[0]}
 	printf 'built %s\n' "$deb"
 	dpkg-deb --info "$deb" | sed -n '1,12p'
 
@@ -226,8 +230,10 @@ smoke_rootfs() {
 	[ -f "$osrel" ] || die "mmdebstrap produced no /etc/os-release"
 	grep -q '^VERSION_CODENAME=trixie$' "$osrel" ||
 		{ cat "$osrel" >&2; die "the rootfs is not trixie"; }
-	printf 'rootfs really is: %s\n' "$(. "$osrel" && printf '%s' "$PRETTY_NAME")"
-	printf 'packages unpacked: %s\n' "$(ls "$scratch/rootfs" | tr '\n' ' ')"
+	# shellcheck source=/dev/null
+	. "$osrel"
+	printf 'rootfs really is: %s\n' "$PRETTY_NAME"
+	printf 'rootfs top level: %s\n' "$(find "$scratch/rootfs" -mindepth 1 -maxdepth 1 -printf '%f ')"
 
 	step "lb — live-build writes a configuration"
 	rm -rf "$scratch/lb"
@@ -245,9 +251,9 @@ smoke_rootfs() {
 	[ -d "$scratch/lb/config" ] || die "lb config wrote no config/ tree"
 	[ -s "$scratch/lb/config/common" ] || die "lb config wrote no usable config/common"
 	[ -d "$scratch/lb/local/bin" ] || die "lb config wrote no local/bin"
-	printf 'lb wrote: %s\n' "$(ls "$scratch/lb" | tr '\n' ' ')"
+	printf 'lb wrote: %s\n' "$(find "$scratch/lb" -mindepth 1 -maxdepth 1 -printf '%f ')"
 	printf 'lb config/: %s entries, config/common is %s bytes\n' \
-		"$(ls "$scratch/lb/config" | wc -l)" "$(wc -c <"$scratch/lb/config/common")"
+		"$(find "$scratch/lb/config" -mindepth 1 -maxdepth 1 | wc -l)" "$(wc -c <"$scratch/lb/config/common")"
 	# And the log itself must show live-build ran to its first step, not exited silently.
 	grep -q 'Creating config tree' "$scratch/lb-config.log" ||
 		{ cat "$scratch/lb-config.log" >&2; die "lb config did not report creating a config tree"; }
@@ -259,7 +265,9 @@ smoke_rootfs() {
 	# ids in-build-env.sh passes in, because inside the container `id -u` is 0 and is
 	# therefore useless for this.
 	local uid=${CLAYOS_HOST_UID:-} gid=${CLAYOS_HOST_GID:-}
-	[ -n "$uid" ] && [ -n "$gid" ] || die "CLAYOS_HOST_UID/CLAYOS_HOST_GID not passed in; cannot hand files back"
+	if [ -z "$uid" ] || [ -z "$gid" ]; then
+		die "CLAYOS_HOST_UID/CLAYOS_HOST_GID not passed in; cannot hand files back"
+	fi
 	chown -R "$uid:$gid" "$scratch"
 	# The PARENT too. `mkdir -p $scratch` as root also creates $scratch's parent (the
 	# .clayos-tmp directory inside the bind mount) as root, so chowning only $scratch left
