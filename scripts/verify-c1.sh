@@ -67,18 +67,25 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c1-gate.XXXXXX") || exit 1
 # SC2317 is a false positive here for the same reason as in verify-c0.sh: shellcheck cannot
 # see that cleanup is invoked by `trap cleanup EXIT INT TERM`.
 #
-# cleanup EXITS after removing the tree, and that is not cosmetic. Measured: an earlier
-# version of this file trapped INT and TERM with a cleanup that only deleted the tree, so a
-# signal during a long `docker run` deleted the temp directory and then let the script carry
-# on reading logs from a directory that no longer existed. The gate reported a cascade of
-# meaningless failures ("install failed: ", "THE HOST CHANGED: 0 differences") and the real
-# cause was invisible. A cleanup that does not exit turns any interruption into a lie.
+# cleanup EXITS, and it exits with the status it was handed — both parts matter.
+#
+# Measured, twice, the hard way:
+#   * a version that only deleted the tree, and did not exit, let an interrupted script carry
+#     on reading logs from a directory that no longer existed, reporting a cascade of
+#     meaningless failures. An interruption turned into a plausible-looking failure list.
+#   * the first fix then used trap-cleanup-0-EXIT, which is worse in the other direction: an
+#     EXIT trap REPLACES the exit status, so the gate printed "C1 gate FAIL ... 4 failed"
+#     and then exited 0. A gate that reports failure and exits 0 is a gate a pipeline
+#     accepts. It was caught only because the mutation-proof harness asserts on the exit code
+#     as well as on the failed list, which is the only reason that harness checks twice.
+#     trap-cleanup-DOLLAR-EXIT preserves whatever status the script was exiting with.
 cleanup() {
+	local rc=${1:-0}
 	chmod -R u+rwX "$tmp" 2>/dev/null
 	rm -rf "$tmp"
-	exit "${1:-0}"
+	exit "$rc"
 }
-trap 'cleanup 0' EXIT
+trap 'cleanup $?' EXIT
 trap 'cleanup 130' INT TERM
 clone="$tmp/clone"
 image=${CLAYOS_GATE_IMAGE:-clayos-build-env:c0}
