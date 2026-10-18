@@ -1,0 +1,30 @@
+clayos-learn for Debian
+=======================
+
+What this package is: a placeholder.
+
+It exists now, requiring only `clayos-desktop`, for three reasons:
+
+1. **The profile name is fixed.** Nothing downstream can invent `clayos-education` or
+   `clayos-kids` later, and the CLAYOS Family ISO (L7) has a name to refer to.
+2. **The relationship to the desktop is settled.** The learning track runs *on* the desktop
+   profile rather than shipping a second one. Anything L1..L6 needs in order to launch,
+   render text or be seen is something `clayos-desktop` should already provide.
+3. **It is testable now.** Installing it on a bare machine gives a working desktop, so each
+   learning milestone can be measured by what this package *adds* instead of rebuilding the
+   desktop every time.
+
+What is NOT in this release
+--------------------------
+
+The Learn hub, the Family app, the curated applications, Linux Quest, the Islamic suite and
+the AI tutor. Those are L1 through L6, and they land before `clayos v0.1`. The package
+description says exactly this rather than implying the track is present.
+
+The local AI backend in particular is obligatory (ADR and LEARNING-PLAN), always installed
+and always working offline. It is not in this package yet because it does not exist yet.
+
+Licence
+-------
+
+MIT, Copyright (c) 2026 Mg554. See debian/copyright and /LICENSE in the source repository.

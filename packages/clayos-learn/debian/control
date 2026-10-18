@@ -1,0 +1,58 @@
+# clayos-learn — the learning profile. A PLACEHOLDER, deliberately.
+#
+# This package exists NOW, empty, so that the set of profile names is fixed before anything
+# is built on top of them. docs/LEARNING-PLAN.md fills it in across L1..L6, and each of
+# those milestones adds its own packages and its own Depends entries here.
+#
+# What makes this more than an empty shell:
+#   * the name is now `clayos-learn`, so nothing downstream can invent a different one;
+#   * the profile's relationship to the desktop is settled — it is clayos-desktop plus
+#     learning content, not a parallel desktop;
+#   * installing it on a bare machine today gives a working desktop, which means the
+#     L-milestones can be tested by watching what this package adds, rather than by
+#     rebuilding the desktop each time.
+#
+# It does NOT yet contain: the Learn hub, the Family app, the curated apps, Linux Quest,
+# the Islamic suite, or the local AI. Those are L1..L6. This package claiming otherwise
+# would be a lie in a file that ships to users' machines, so its description says exactly
+# what it is.
+#
+# NOTE ON COMMENTS: a `#` comment inside a multi-line field ends that field (measured in C1).
+# Every comment here sits between fields.
+#
+# See docs/LEARNING-PLAN.md, docs/decisions/0001-blend-not-distro.md and
+# docs/decisions/0002-hardware-agnostic.md.
+
+Source: clayos-learn
+Section: education
+Priority: optional
+Maintainer: CLAYOS contributors <clayos@clayos.example>
+Uploaders: CLAYOS contributors <clayos@clayos.example>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/Mg554/clayos
+
+Package: clayos-learn
+Architecture: amd64
+License: MIT
+# One dependency, and it is the whole design: the learning track runs ON the desktop
+# profile rather than shipping a second desktop. Anything L1..L6 needs to launch, render or
+# be seen is something clayos-desktop should already provide.
+Depends: ${misc:Depends},
+ clayos-desktop
+Description: learning profile for CLAYOS (placeholder)
+ The learning track for CLAYOS: bilingual, Arabic and English, for
+ learners of all ages. A PLACEHOLDER in this release.
+ .
+ This package currently requires only clayos-desktop. Installing it
+ today gives a working CLAYOS desktop and no learning content yet.
+ .
+ The learning track is built in six milestones and shipped inside clayos
+ v0.1: the bilingual Learn hub; the Family app that creates kid accounts
+ and controls what each child may do; curated learning applications for
+ each age group; Linux Quest and the Linux lessons; the Islamic suite;
+ and the AI tutor with its obligatory local, offline backend.
+ .
+ Until those land, this package says so rather than implying otherwise.
+ See docs/LEARNING-PLAN.md.

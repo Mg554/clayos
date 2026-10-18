@@ -1,0 +1,11 @@
+clayos-learn (0.1.0) trixie; urgency=medium
+
+  * First release of the CLAYOS learning profile: a placeholder.
+  * Requires only clayos-desktop, so the profile name is fixed before
+    anything is built on it and each learning milestone can be measured
+    by what this package adds.
+  * The Learn hub, the Family app, the curated applications, Linux
+    Quest, the Islamic suite and the local AI tutor are L1..L6 and are
+    deliberately not claimed here.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Sat, 17 Oct 2026 00:00:00 +0000
