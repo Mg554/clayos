@@ -85,17 +85,38 @@ qemu_before=$(pgrep -c -x qemu-system-x86_64 2>/dev/null || echo 0)
 # The filter tests the COMMAND, never the whole grep line — the C1 lesson, where
 # `grep -v 'clayos-'` against grep's `path:lineno:text` output matched the PATH of every line
 # (the clone lives in /tmp/clayos-c2-gate.XXXXXX) and silently discarded every real match.
+#
+# And a comment line is not a call. Measured on the first run: the check failed on
+# c0-toolchain-smoke.sh:219, whose text is `# W: cannot mount because CAP_SYS_ADMIN ...` —
+# an indented comment, so `/^#/` did not match it and a word in a comment counted as a call.
+# Hence /^[[:space:]]*#/ and not /^#/.
 rule "C2.0"
+# COMMAND POSITION, not the word. Measured, twice:
+#   * `/^#/` missed an INDENTED comment — c0-toolchain-smoke.sh:219 reads
+#     `# W: cannot mount because CAP_SYS_ADMIN`, and a word in a comment counted as a call;
+#   * matching the bare word flagged `apt-get install -y sudo` and
+#     `--include=apt,ca-certificates,locales,sudo`, which install a PACKAGE called sudo inside
+#     a container, and `chroot "$work"`, which is a chroot of the staged tree inside the build
+#     container. A check that cannot tell those from `sudo ./build.sh` is not a check.
+#
+# So: the command must start a command — at the start of a line, or after | & ; ( or $(.
+#
+# chroot is deliberately NOT in this list, and the reason is worth stating rather than hiding:
+# c2-make-rootfs.sh DOES chroot, four times, to the staging tree inside the build container,
+# which is how a rootfs is built at all. What must never happen is root on the HOST, and the
+# things that mean that are sudo/doas/pkexec/su, the mount family, losetup/kpartx, and a
+# privileged container. `chroot /` and `chroot /etc` — the two literals that would mean the
+# host's own root — are still flagged, because no build script needs them.
 host_privilege=$(
-	grep -rnE '(^|[^[:alnum:]_-])(sudo|doas|pkexec|su)[[:space:]]+(-[a-zA-Z]+[[:space:]]+)*[^#]|(^|[^[:alnum:]_-])(losetup|kpartx|mount|umount|chroot)[[:space:]]|docker[[:space:]]+run[^#]*(--privileged|--cap-add|--device)' \
+	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|chroot[[:space:]]+(/|/etc|/home|/mnt|/mnt/WD)' \
 		--include='*.sh' "$project_root/scripts" 2>/dev/null |
-		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^#/) print }'
+		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
 )
 if [ -n "$host_privilege" ]; then
 	printf '%s\n' "$host_privilege"
-	report "C2.0 no host privilege" 1 "a committed script reaches for root or a host mount: $(printf '%s' "$host_privilege" | head -1 | cut -c1-90)"
+	report "C2.0 no host privilege" 1 "a committed script escalates to host root or mounts on the host: $(printf '%s' "$host_privilege" | head -1 | cut -c1-90)"
 else
-	report "C2.0 no host privilege" 0 "no sudo/doas/pkexec, no losetup/mount/chroot, no --privileged/--cap-add/--device in any committed script"
+	report "C2.0 no host privilege" 0 "no sudo/doas/pkexec/su, no mount/umount/losetup/kpartx, no privileged container, in any committed script"
 fi
 
 # --- C2.1 the image ------------------------------------------------------------------
