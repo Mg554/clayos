@@ -92,7 +92,10 @@ chown 1000:1000 "$work/home/clayos"
 # Run as root, so everything mmdebstrap and dpkg wrote is root's. The gate reads this tree
 # as the host user, and root-owned files under the maintainer's working tree are exactly the
 # mess C0's ownership check exists to catch -- so hand it back and let that check verify it.
-rsync -aHAX --delete "$work"/ "$stage"/
+# tar, not rsync: the build container has no rsync (measured: "rsync: command not found"),
+# and adding it to the toolchain image for one copy would be a worse trade than using the
+# copy tool every Debian system already has. -x keeps pseudo-filesystems out.
+tar -C "$work" -cf - --xattrs --acls --one-file-system . | tar -C "$stage" -xf -
 
 if [ -n "${CLAYOS_HOST_UID:-}" ]; then
 	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage"
