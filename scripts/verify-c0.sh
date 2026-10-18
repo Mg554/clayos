@@ -82,6 +82,13 @@ command -v git >/dev/null 2>&1 || {
 # A fresh temp dir per run, cleaned up on any exit including Ctrl-C. mktemp -d honours
 # TMPDIR, so the gate never assumes /tmp is writable.
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c0-gate.XXXXXX") || exit 1
+# shellcheck disable=SC2317
+# SC2317 is a false positive here and ONLY here: shellcheck cannot see that this function
+# is invoked by `trap cleanup EXIT INT TERM` three lines below, so it reports the body as
+# unreachable. The alternative — removing the trap — would leave a clone, a 755 MB image
+# build context and the whole temp tree on the host whenever the gate is interrupted,
+# which is a real cost on a 24/7 server. Two lines are suppressed, the gate is not
+# relaxed, and the reason is recorded here so it can be revisited.
 cleanup() {
 	# rm of our own temp directory only. Not a docker volume, not a container.
 	chmod -R u+rwX "$tmp" 2>/dev/null
