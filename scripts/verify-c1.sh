@@ -66,11 +66,20 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c1-gate.XXXXXX") || exit 1
 # shellcheck disable=SC2317
 # SC2317 is a false positive here for the same reason as in verify-c0.sh: shellcheck cannot
 # see that cleanup is invoked by `trap cleanup EXIT INT TERM`.
+#
+# cleanup EXITS after removing the tree, and that is not cosmetic. Measured: an earlier
+# version of this file trapped INT and TERM with a cleanup that only deleted the tree, so a
+# signal during a long `docker run` deleted the temp directory and then let the script carry
+# on reading logs from a directory that no longer existed. The gate reported a cascade of
+# meaningless failures ("install failed: ", "THE HOST CHANGED: 0 differences") and the real
+# cause was invisible. A cleanup that does not exit turns any interruption into a lie.
 cleanup() {
 	chmod -R u+rwX "$tmp" 2>/dev/null
 	rm -rf "$tmp"
+	exit "${1:-0}"
 }
-trap cleanup EXIT INT TERM
+trap 'cleanup 0' EXIT
+trap 'cleanup 130' INT TERM
 clone="$tmp/clone"
 image=${CLAYOS_GATE_IMAGE:-clayos-build-env:c0}
 
@@ -174,25 +183,52 @@ rule "C1.2"
 # Collect every name from every Depends and Recommends, strip versions and alternatives,
 # drop ${misc:Depends}. The gate asserts each one resolves in trixie with all four
 # components enabled — which is what ADR 0002 says CLAYOS enables.
+#
+# The field is read with awk, not a `sed` range. Measured: `sed -n '/^Depends:/,/^[A-Z]/p'`
+# does not stop at the comment block that follows the field — a comment line starts with `#`,
+# not with an upper-case letter — so it ran on and reported "MISSING \"hardened", "MISSING
+# C2", 185 names that were never dependencies of anything.
 : >"$tmp/deps.txt"
 for p in $PROFILES; do
-	sed -n '/^Depends:/,/^[A-Z]/p' "$clone/packages/$p/debian/control" |
-		tr ',|' '\n\n' | sed 's/(.*//' | tr -s ' \t' '\n' |
-		grep -vE '^$|^\$\{|^\\' >>"$tmp/deps.txt"
-	sed -n '/^Recommends:/,/^[A-Z]/p' "$clone/packages/$p/debian/control" |
-		tr ',|' '\n\n' | sed 's/(.*//' | tr -s ' \t' '\n' |
-		grep -vE '^$|^\$\{|^\\' >>"$tmp/deps.txt"
+	awk '
+		/^Depends:/ || /^Recommends:/ { in_field = 1; sub(/^[A-Za-z-]+:[ \t]*/, "") }
+		/^[A-Za-z-]+:/ && !/^Depends:/ && !/^Recommends:/ { in_field = 0 }
+		in_field {
+			line = $0
+			gsub(/\([^)]*\)/, "", line)          # drop version constraints
+			gsub(/\[[^]]*\]/, "", line)
+			gsub(/\$\{[^}]*\}/, "", line)        # drop ${misc:Depends}
+			n = split(line, parts, /[ \t,]+/)
+			for (i = 1; i <= n; i++)
+				if (parts[i] != "") print parts[i]
+		}
+	' "$clone/packages/$p/debian/control" >>"$tmp/deps.txt"
 done
 LC_ALL=C sort -u "$tmp/deps.txt" -o "$tmp/deps.txt"
 n_deps=$(grep -c . "$tmp/deps.txt")
 printf 'checking %s distinct package name(s) from the four control files\n' "$n_deps"
 cp "$tmp/deps.txt" "$clone/.c1-deps.txt"
+# PROFILES is passed in rather than hard-coded in the container script, and clayos-* names
+# are resolved against it: they are OURS, not Debian's. Looking them up in the trixie index
+# reports them missing, which is true and useless; what matters is that clayos-desktop's
+# dependency on "clayos-deskop" (a typo) fails here rather than on a user's machine.
+printf '%s\n' $PROFILES >"$clone/.c1-profiles.txt"
 if env_run --root -- bash -c '
 	printf "Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie trixie-updates\nComponents: main contrib non-free non-free-firmware\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n" >/etc/apt/sources.list.d/c1.sources
 	rm -f /etc/apt/sources.list.d/debian.sources
 	apt-get update -qq >/dev/null 2>&1
+	profiles=$(tr "\n" " " < /clayos/.c1-profiles.txt)
 	missing=0
 	while read -r n; do
+		case $n in
+		clayos-*)
+			case " $profiles " in
+			*" $n "*) ;;
+			*) echo "MISSING $n (not one of our profiles: $profiles)"; missing=$((missing+1)) ;;
+			esac
+			continue
+			;;
+		esac
 		c=$(apt-cache policy "$n" 2>/dev/null | sed -n "s/^  Candidate: //p")
 		[ -n "$c" ] || { echo "MISSING $n"; missing=$((missing+1)); }
 	done < /clayos/.c1-deps.txt
@@ -201,11 +237,11 @@ if env_run --root -- bash -c '
 	missing_n=$(sed -n 's/^MISSING_COUNT //p' "$tmp/names.log" | head -1)
 	grep '^MISSING ' "$tmp/names.log" | head -10
 	report "C1.2 names resolve in trixie" "$([ "${missing_n:-1}" = 0 ] && printf 0 || printf 1)" \
-		"$n_deps names checked against the real index, ${missing_n:-?} missing"
+		"$n_deps names checked against the real index (clayos-* against our own profile list), ${missing_n:-?} missing"
 else
 	report "C1.2 names resolve in trixie" 1 "the name check itself failed to run"
 fi
-rm -f "$clone/.c1-deps.txt"
+rm -f "$clone/.c1-deps.txt" "$clone/.c1-profiles.txt"
 
 # --- C1.3 lintian ----------------------------------------------------------------
 rule "C1.3"
@@ -215,23 +251,30 @@ for p in $PROFILES; do
 		report "C1.3 lintian $p" 1 "no .deb to lint (C1.1 failed)"
 		continue
 	fi
+	# Count lintian TAGS, never the file's emptiness. Measured: in-build-env.sh writes its
+	# own banner line ("in-build-env.sh: lintian … in clayos-build-xxxx") to stderr, which
+	# lands in this log, so `[ -s logfile ]` was true for a perfectly clean package and the
+	# gate reported "0 tag(s): " as a FAILURE. A gate that fails on its own noise is a gate
+	# nobody trusts.
 	if env_run -- lintian --tag-display-limit 0 "/clayos/packages/${deb##*/}" >"$tmp/lintian-$p.log" 2>&1; then
-		if [ -s "$tmp/lintian-$p.log" ]; then
-			report "C1.3 lintian $p" 1 "$(grep -cE '^[EW]:' "$tmp/lintian-$p.log") tag(s): $(grep -m1 -E '^[EW]:' "$tmp/lintian-$p.log" | cut -c1-100)"
-		else
+		tags=$(grep -cE '^[EW]: ' "$tmp/lintian-$p.log" || true)
+		if [ "$tags" -eq 0 ]; then
 			report "C1.3 lintian $p" 0 "0 errors, 0 warnings"
+		else
+			report "C1.3 lintian $p" 1 "$tags tag(s): $(grep -m1 -E '^[EW]: ' "$tmp/lintian-$p.log" | cut -c1-100)"
 		fi
 	else
-		report "C1.3 lintian $p" 1 "lintian exited nonzero: $(grep -m1 -E '^[EW]:' "$tmp/lintian-$p.log" | cut -c1-100)"
+		report "C1.3 lintian $p" 1 "lintian exited nonzero: $(grep -m1 -E '^[EW]: ' "$tmp/lintian-$p.log" | cut -c1-100)"
 	fi
 done
 
-# An override without a written reason is a weakened gate. Check that each overrides file
-# carries comment lines, and that its tag lines are the only non-comment content.
+# An override without a written reason is a weakened gate, so every override file has to
+# carry at least one comment line per tag line. A package with no override file is fine —
+# C1.3 already proved it is lintian-clean, so there is nothing to justify.
 for p in $PROFILES; do
 	f="$clone/packages/$p/debian/$p.lintian-overrides"
 	if [ ! -f "$f" ]; then
-		report "C1.3 override reason $p" 1 "no lintian-overrides file, but lintian was clean — say why, or drop the file"
+		report "C1.3 override reason $p" 0 "no override file; lintian is clean, so nothing needs justifying"
 		continue
 	fi
 	tags=$(grep -cvE '^\s*(#|$)' "$f")
@@ -261,18 +304,25 @@ for p in $PROFILES; do
 		--volume "$clone/scripts/c1-install-check.sh:/check.sh:ro" \
 		"debian:trixie@$base_digest" \
 		bash /check.sh "$p" >"$tmp/install-$p.log" 2>&1; then
-		size=$(grep -m1 '^SIZE ' "$tmp/install-$p.log")
-		residue=$(grep -m1 '^RESIDUE ' "$tmp/install-$p.log")
+		rc_run=0
+	else
+		rc_run=1
+	fi
+	size=$(grep -m1 '^SIZE ' "$tmp/install-$p.log" 2>/dev/null || true)
+	residue=$(grep -m1 '^RESIDUE ' "$tmp/install-$p.log" 2>/dev/null || true)
+	if [ "$rc_run" -eq 0 ] && [ -n "$size" ]; then
 		report "C1.4 install $p" 0 "${size#SIZE }"
+	else
+		report "C1.4 install $p" 1 \
+			"$(grep -m1 '^RESULT fail' "$tmp/install-$p.log" 2>/dev/null | cut -c1-110)$(grep -m1 '^E:' "$tmp/install-$p.log" 2>/dev/null | cut -c1-90)"
+	fi
+	if grep -q '^RESULT fail' "$tmp/install-$p.log" 2>/dev/null; then
+		report "C1.5 remove $p" 1 \
+			"$(grep '^RESULT fail' "$tmp/install-$p.log" | grep -v 'does not install from the real' | head -1 | cut -c1-110)"
+	elif [ -n "$residue" ]; then
 		report "C1.5 remove $p" 0 "${residue#RESIDUE }"
 	else
-		rc_in=0
-		grep -q '^RESULT fail' "$tmp/install-$p.log" && rc_in=1
-		printf '%s\n' "$size" | grep -q '^SIZE ' && report "C1.4 install $p" 0 "${size#SIZE }" || report "C1.4 install $p" "$rc_in" \
-			"$(grep -m1 '^RESULT fail' "$tmp/install-$p.log" | cut -c1-110)"
-		grep -q '^RESULT fail' "$tmp/install-$p.log" && report "C1.5 remove $p" 1 \
-			"$(grep '^RESULT fail' "$tmp/install-$p.log" | grep -v 'does not install' | head -1 | cut -c1-110)" ||
-			report "C1.5 remove $p" 0 "$(grep -m1 '^RESIDUE ' "$tmp/install-$p.log" | sed 's/^RESIDUE [^ ]* //')"
+		report "C1.5 remove $p" 1 "the check never reported a RESIDUE line, so the uninstall path was not measured"
 	fi
 done
 
