@@ -49,6 +49,18 @@ License: MIT
 #                                 drive health and temperatures, on the hardware a home
 #                                 server is most likely to lose.
 #   6. cron, because a backup that runs when a human remembers to run it is not a backup.
+#   7. exim4-daemon-light, DELIBERATELY and named here rather than arriving by accident.
+#      Measured, not assumed: `apt-get install -s -o Debug::pkgDepCache::AutoInstall=1`
+#      prints "Installing exim4-daemon-light as Recommends of cron". A mailer was therefore
+#      already coming along on every CLAYOS server, and it wrote /etc/aliases and
+#      /etc/mailname, which is why the uninstall residue had unexplained files nobody could
+#      name. It is named here so that it is a decision with a reason rather than a chain
+#      somebody found later: cron's job output has to be delivered to /var/mail/root, and
+#      without a local delivery agent every failed job leaves an undeliverable message in
+#      the queue and its output is simply lost — on a machine nobody is watching.
+#      The alternative considered was to stop it at the source, but "install cron without
+#      its Recommends" is not expressible in a meta-package's control file; expressing it
+#      with a Breaks would be a far stronger statement than the problem deserves.
 Depends: ${misc:Depends},
  clayos-base,
  docker.io,
@@ -71,14 +83,22 @@ Depends: ${misc:Depends},
 #   1. More cockpit dashboards: storaged for disks and RAID, machines for inventory,
 #      networkmanager to configure networking from the same page.
 #   2. fail2ban, which is the cheap half of "hardened SSH" and belongs beside it.
-#   3. Storage tools for the servers that have the storage: lvm2, bcache-tools.
+#   3. Storage tools for the servers that have the storage: lvm2.
 #   4. Network history, for "was it always this slow": vnstat and nload.
+#
+# bcache-tools was REMOVED from here (supervisor decision, note 9). It was the only source
+# of `gawk` in the profile — `Installing bcache-tools as Recommends of clayos-server`, then
+# `Installing gawk as Depends of bcache-tools` — and gawk was the last unjustified root in
+# the uninstall residue, i.e. a package that survived the purge that nothing on the machine
+# wanted and that apt's policy did not protect. Nothing in the brief, the learning plan or
+# the roadmap asks CLAYOS to manage bcache devices, so there was no measured reason to keep
+# it that could outrank that. If a CLAYOS machine is ever built on a bcache cache device,
+# it goes back in here with that machine's measurement attached.
 Recommends: cockpit-storaged,
  cockpit-machines,
  cockpit-networkmanager,
  fail2ban,
  lvm2,
- bcache-tools,
  vnstat,
  nload
 Description: server profile for CLAYOS

@@ -94,12 +94,30 @@ redistributable with CLAYOS, it must come from Debian's `non-free` archive or NV
 repository, and installing it silently on a laptop with hybrid graphics is a support incident
 waiting to happen. It is an opt-in step in C2, documented, reversible, and never automatic.
 
-#### 4. Both firmware interfaces are supported
+#### 4. Both firmware interfaces are supported — by the installer, not by a base meta-package
 
-`grub-efi-amd64-bin` and `grub-pc-bin` (plus `efibootmgr`, `mtools`, `dosfstools`) as
-Recommends of `clayos-base`: GRUB's UEFI and BIOS payloads are separate packages, and a machine
-that can only boot one of them must not be a machine CLAYOS breaks. Debian's own installer
-handles the actual installation; CLAYOS supplies the payloads.
+**Revised in C1 (supervisor decision, note 9). This reverses what this ADR originally said.**
+
+This ADR originally put `grub-efi-amd64-bin`, `grub-pc-bin` and `efibootmgr` in the
+Recommends of `clayos-base`, on the reasoning that a BIOS-only machine must not be a machine
+CLAYOS breaks. The C1 gate measured what that actually costs, and the reasoning was wrong:
+
+- A base meta-package that Recommends **both** `grub-efi-amd64-bin` and `grub-pc-bin` — and
+  through them the `-signed` and `shim` chain — imposes a bootloader choice on every machine,
+  including a container, and including a machine that is already booted by systemd-boot. A
+  container with GRUB installed is not "any PC" support; it is a bootloader nobody asked for.
+- It was also the single unjustified root in the uninstall residue (`grub-efi-amd64-signed`),
+  which the C1 gate caught. The packages were wrong, not the check.
+
+**The decision now:** choosing GRUB for UEFI versus legacy BIOS is the *installer's* job.
+`debian-installer`, and the C5 live-build ISO, install the right `grub-efi-amd64` or
+`grub-pc` for the machine they are installing. `clayos-base` no longer mentions a bootloader.
+
+**What this transfers, and to where:** firmware-interface support — UEFI, legacy BIOS, and
+Secure Boot via `shim-signed` — is now an explicit **C5 installer requirement with its own C5
+gate check**, run in QEMU against OVMF (UEFI, including Secure Boot) and SeaBIOS (legacy
+BIOS). It is no longer covered, in any way, by a C1 Recommends line. A support claim that
+has no gate behind it is not a claim; see §5 below.
 
 #### 5. The build host is never the target
 

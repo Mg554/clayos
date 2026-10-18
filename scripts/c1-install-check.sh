@@ -418,32 +418,35 @@ snapshot_files >"$tmp_files_after"
 } | LC_ALL=C sort -u >"$tmp_files_owned"
 
 # Files that dpkg cannot attribute to a manifest, because a postinst creates them at run time
-# and never declares them. Measured: on a clayos-base + clayos-desktop install/purge cycle
-# exactly these appear, every one of them created by Debian's own systemd or adduser, and all
-# of them recreated by any reinstall of those packages.
+# and never declares them. This list is MEASURED, not accumulated: it was emptied, all four
+# profiles were run, and exactly these paths came back. One entry is a directory, matched by
+# prefix (the filter below), and it covers the e2scrub unit symlinks e2fsprogs leaves.
 #
-# The list is these EIGHT paths, not a pattern: a wildcard such as "/etc/*" would hide the
-# very thing this check exists to catch (/etc/clayos-mutation-marker), which is the whole
-# reason the mutation proof works.
+# Who creates each one, and why it is not a CLAYOS file:
+#   /etc/machine-id, /var/lib/systemd/catalog/database  — systemd, at boot and on first run
+#   /etc/shadow-, /etc/gshadow-                          — adduser, as backups of the shadow files
+#   /var/lib/systemd/deb-systemd-helper-enabled/         — deb-systemd-helper, for any package
+#                                                           that ships units (e2fsprogs' e2scrub)
+#   /etc/aliases, /etc/mailname                           — exim4-config, which clayos-server
+#                                                           Depends on deliberately; see the
+#                                                           written reason in its debian/control
 #
-# Every entry here was found by the check itself failing on it, and each was measured rather
-# than guessed:
-#   * /var/lib/systemd/catalog/database — found by the postinst-marker proof once the awk
-#     filter below was fixed; it had been in the measured list all along and I had left it out.
-#   * /etc/aliases, /etc/inputrc, /etc/mailname — found by the C16-rmid gate run, which is
-#     clayos-server only. `dpkg-query -S` returns NOTHING for all three, so dpkg cannot
-#     attribute them to any manifest, and /etc/inputrc is written at run time by
-#     readline-common.postinst. They are Debian's own runtime files, named by Debian, not by
-#     any clayos package; the mutation marker has a different name, which is the point.
+# EXACT paths, never a pattern: a wildcard such as "/etc/*" would hide the very thing this
+# check exists to catch (/etc/clayos-mutation-marker), which is the whole reason the
+# postinst-marker mutation proof works.
+#
+# /etc/inputrc WAS in this list, on the claim that readline-common.postinst writes it. That
+# claim was never shown — `dpkg-query -S /etc/inputrc` returns nothing, which only says dpkg
+# cannot attribute it — and after the note-9 removals the file no longer appears at all, so
+# the entry is withdrawn rather than left resting on an unproven story.
 : >"$tmp_files_runtime"
 cat <<'RUNTIME' >"$tmp_files_runtime"
 /etc/machine-id
 /etc/shadow-
 /etc/gshadow-
-/var/lib/systemd/deb-systemd-helper-enabled
 /var/lib/systemd/catalog/database
+/var/lib/systemd/deb-systemd-helper-enabled
 /etc/aliases
-/etc/inputrc
 /etc/mailname
 RUNTIME
 LC_ALL=C sort -u "$tmp_files_before" -o "$tmp_files_before"

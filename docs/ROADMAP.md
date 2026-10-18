@@ -39,7 +39,7 @@ build agent, and neither may be designed around for convenience.
 | L6 | AI tutor + AI games, **local backend obligatory** | `TBD` — planned `scripts/verify-l6.sh` | not started |
 | C3 | server profile (Immich compose under systemd, restic backup **and a restore test**, monitoring, nftables, unattended-upgrades, SSH hardening) | `TBD` — planned `scripts/verify-c3.sh` | not started |
 | C4 | signed apt repository for `clayos-*` | `TBD` — planned `scripts/verify-c4.sh` | not started |
-| C5 | preseeded live-build ISO with profile choice | `TBD` — planned `scripts/verify-c5.sh` | not started |
+| C5 | preseeded live-build ISO with profile choice | `TBD` — planned `scripts/verify-c5.sh`, which must also boot the result in QEMU under **OVMF (UEFI, incl. Secure Boot via shim-signed)** and **SeaBIOS (legacy BIOS)** | not started |
 | L7 | CLAYOS Family ISO (second ISO, `clayos-learn` preinstalled, first-boot wizard) | `TBD` — planned `scripts/verify-l7.sh` | not started, inside C5 |
 | C6 | migrating the real server — **OPTIONAL, only with the user's explicit approval** | `TBD` — planned `scripts/verify-c6.sh` | not started, not approved |
 | C7 | release `clayos v0.1` | `TBD` — planned `scripts/verify-c7.sh` | not started |

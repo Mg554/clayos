@@ -90,22 +90,30 @@ Depends: ${misc:Depends},
 #      trixie, nor do firmware-broadcom-tdp/-bn/-rpi, firmware-netxio, firmware-qcom or
 #      firmware-ralink. The C1 gate found the first of those by resolving every name against
 #      the real index, which is precisely what that check is for.
-#   2. Graphics and input for a plain X session on any adapter, including the modesetting
-#      driver on hardware newer than any dedicated X driver. Recommends: a headless server
-#      has no use for them.
-#   3. Both firmware interfaces. GRUB's UEFI and BIOS payloads are separate packages, and a
-#      BIOS-only machine must not be a machine CLAYOS breaks.
-#   4. A couple of things that are not essential but are a shame to have to install by hand.
+#   2. A couple of things that are not essential but are a shame to have to install by hand.
+#
+# WHAT IS DELIBERATELY NOT HERE, and why — both removed by supervisor decision (note 9) after
+# the C1 gate measured what they actually cost, not because a check complained:
+#   * grub-efi-amd64-bin, grub-pc-bin, efibootmgr. Choosing GRUB for UEFI versus BIOS is the
+#     INSTALLER's job. A base meta-package that pulls both grub-efi-amd64-bin AND grub-pc-bin
+#     — and through them the -signed and shim chain — onto every machine, including a
+#     container and a machine already booted by systemd-boot, is not "any PC" support, it is
+#     a bootloader choice imposed on machines that did not ask for one. It also left the one
+#     unjustified root in the uninstall residue (grub-efi-amd64-signed) that the C1 gate
+#     caught. Firmware-interface support — UEFI and legacy BIOS, Secure Boot via shim-signed
+#     — is a C5 installer requirement and now has its own C5 gate check in QEMU with OVMF
+#     and SeaBIOS. Recorded in ADR 0002.
+#   * xserver-xorg-video-all, xserver-xorg-input-all. This file's own comment said "a headless
+#     server has no use for them", and then they sat in base, which clayos-server depends on;
+#     apt installs Recommends by default, so every server got a full Xorg. CLAYOS's desktop
+#     is sway (Wayland); it needs mesa/DRM and Xwayland, both of which are in clayos-desktop.
+#     If a measured reason appears for a sway desktop to need an Xorg driver, it goes in
+#     clayos-desktop with that reason written down, never in base.
 Recommends: firmware-iwlwifi,
  firmware-realtek,
  firmware-atheros,
  firmware-brcm80211,
  firmware-mediatek,
- xserver-xorg-video-all,
- xserver-xorg-input-all,
- grub-efi-amd64-bin,
- grub-pc-bin,
- efibootmgr,
  mtools,
  dosfstools,
  p7zip-full
