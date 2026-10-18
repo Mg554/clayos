@@ -389,8 +389,13 @@ fi
 if [ "$n_unexplained" -eq 0 ]; then
 	ok "every remaining package is apt-protected or needed by something that was already installed"
 else
-	head -6 /tmp/unexplained.txt | tr '\n' ' '
-	bad "$n_unexplained residue package(s) are neither apt-protected nor needed by a pre-existing package"
+	# The names go INSIDE the message. Measured: they used to be dumped on the line above,
+	# by `head -6 … | tr '\n' ' '`, which leaves no trailing newline — so the dump and the
+	# verdict became ONE line and "RESULT fail" was no longer at the start of a line. The
+	# gate matches '^RESULT fail', so this failure was invisible to it: four profiles
+	# reported unexplained=14 in the same breath as a PASS. An unterminated dump ate the
+	# check's own verdict.
+	bad "$n_unexplained residue package(s) are neither apt-protected nor needed by a pre-existing package: $(head -6 /tmp/unexplained.txt | tr '\n' ' ')"
 fi
 
 # The second half of the filesystem check: everything that appeared, minus everything dpkg
