@@ -58,8 +58,13 @@ chroot_run() {
 printf '== c2-make-rootfs: kernel, bootloader, CLAYOS packages\n'
 cp /etc/resolv.conf "$work/etc/resolv.conf"
 chroot_run apt-get update -qq
+# grub2-common, not grub-common, is what ships /usr/sbin/grub-install in trixie. Measured by
+# downloading each candidate and listing its contents: grub-common, grub-pc-bin and grub-pc
+# all lack it, and grub2-common has it at usr/sbin/grub-install. Installing only the first two
+# produced a tree that could run grub-mkconfig and not grub-install.
 chroot_run apt-get install -y --no-install-recommends \
 	linux-image-amd64 \
+	grub2-common \
 	grub-pc-bin \
 	grub-common \
 	initramfs-tools
