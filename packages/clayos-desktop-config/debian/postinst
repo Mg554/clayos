@@ -1,0 +1,21 @@
+#!/bin/sh
+# No divert here: this file is shipped by the package itself and installed by dpkg like any
+# other package file. The divert that makes room for it is in preinst, because it has to
+# happen BEFORE dpkg unpacks, and lintian's diversion-for-unknown-file / orphaned-diversion
+# tags are what taught that — see debian/preinst.
+set -e
+
+case "$1" in
+configure)
+	# A greeter that cannot start is worse than no greeter, and greetd IS Debian's display
+	# manager package: without it there is no session to log into and nothing else in this
+	# package can matter. `enable` without `--now` is deliberate — starting it during an
+	# install fights whatever the image is already doing — and failing to enable in a chroot,
+	# where there is no systemd, is not a reason to fail a configuration package.
+	systemctl enable greetd.service >/dev/null 2>&1 || true
+	;;
+esac
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,79 @@
+# clayos-desktop-config — the configuration that makes clayos-desktop a usable desktop.
+#
+# A CONFIGURATION PACKAGE. It installs no binaries and starts nothing by itself: it ships
+# configuration that sway, waybar, greetd and fontconfig read. Everything in it is a drop-in
+# where a drop-in exists, and a dpkg-divert where only a whole file works.
+#
+# WHY DROP-INS, AND WHERE THEY COME FROM — measured, not preference:
+#
+#   /etc/sway/config.d/     Debian's /etc/sway/config ends with `include /etc/sway/config.d/*`,
+#                           so a file dropped here is read by a config we do not own and do
+#                           not have to divert, modify or replace.
+#   /etc/fonts/conf.d/      fontconfig includes every *.conf in conf.d, in filename order.
+#   /etc/waybar/            waybar reads /etc/waybar/config.json as a system default.
+#   /etc/greetd/config.toml ONLY a whole file. greetd ships it as a conffile, so it is
+#                           DIVERTED, not overwritten. Overwriting another package's conffile
+#                           is how a Debian machine becomes un-upgradeable; the brief forbids
+#                           it and this package is the proof that a diversion is enough.
+#
+# WHY A SOLID COLOUR AND NOT A WALLPAPER FILE: CLAY measured that `output * bg <file>` with a
+# missing file is a CONFIG ERROR, sway's parser stops there, and — because that line sits above
+# every keybinding in the default config — the keyboard stops working, with a swaynag dialog
+# as the only symptom. A solid colour cannot go missing.
+#
+# WHY NOTHING HERE IS TUNED TO ANY ONE MACHINE: no GPU vendor is named, no resolution is
+# assumed, no key is bound to a device that only some laptops have, and the battery module is
+# allowed to hide itself (see the waybar config).
+
+Source: clayos-desktop-config
+Section: admin
+Priority: optional
+Maintainer: CLAYOS contributors <clayos@clayos.example>
+Uploaders: CLAYOS contributors <clayos@clayos.example>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/Mg554/clayos
+
+Package: clayos-desktop-config
+Architecture: all
+# Groups, in order:
+#   1. greetd runs sway on tty1. greetd ships config.toml as a conffile and there is no
+#      include for it, so the file is diverted in postinst and restored in postrm. tuigreet is
+#      the greeter: it is a TUI, so it works on any machine with any GPU or none, which is
+#      what "any PC" needs at the login screen.
+#   2. sway, waybar, foot, fuzzel, mako, swayidle, swaylock, grim, slurp, pipewire,
+#      wireplumber, xdg-desktop-portal-wlr, network-manager: the session itself.
+#   3. fonts-noto-core is the Latin default that already exists and must not be broken;
+#      fonts-hosny-amiri (Amiri) is the Arabic family CLAYOS renders Arabic with.
+Depends: ${misc:Depends},
+ sway,
+ greetd,
+ tuigreet,
+ waybar,
+ foot,
+ fuzzel,
+ mako,
+ swayidle,
+ swaylock,
+ grim,
+ slurp,
+ pipewire,
+ wireplumber,
+ xdg-desktop-portal-wlr,
+ network-manager,
+ fonts-noto-core,
+ fonts-hosny-amiri
+Description: CLAYOS sway desktop, configured
+ Everything clayos-desktop installs, turned into a desktop somebody could
+ sit down and use: a login screen, a status bar, a launcher, Arabic and
+ English keyboard layouts that switch visibly, notifications, screenshots
+ and screen locking.
+ .
+ This package installs no binary and starts no service. It ships
+ configuration that sway, waybar, greetd and fontconfig already read, as
+ drop-in files wherever a drop-in exists.
+ .
+ greetd's config.toml is the one file that cannot be a drop-in, so it is
+ diverted with dpkg-divert and restored byte-for-byte on purge. Debian's
+ own conffiles are never overwritten.

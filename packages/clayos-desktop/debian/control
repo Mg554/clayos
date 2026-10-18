@@ -61,6 +61,7 @@ License: MIT
 #      unplugged), wl-clipboard for the Wayland clipboard.
 Depends: ${misc:Depends},
  clayos-base,
+ clayos-desktop-config,
  sway,
  swaybg,
  swayidle,

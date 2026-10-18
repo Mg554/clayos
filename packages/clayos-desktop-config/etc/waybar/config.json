@@ -1,0 +1,51 @@
+{
+    "layer": "top",
+    "position": "top",
+    "height": 30,
+    "spacing": 6,
+    "modules-left": ["sway/workspaces", "sway/mode"],
+    "modules-center": ["clock"],
+    "modules-right": ["pulseaudio", "network", "cpu", "memory", "battery", "custom/layout", "tray"],
+
+    "sway/workspaces": { "disable-scroll": true },
+    "clock": {
+        "interval": 60,
+        "format": "{:%H:%M  %d/%m}",
+        "tooltip-format": "<big>{:%H:%M}</big>\n<small>{:%A, %d %B %Y}</small>"
+    },
+
+    "network": {
+        "format-wifi": "{essid} {signalStrength}%",
+        "format-ethernet": "{ipaddr}/{cidr}",
+        "format-disconnected": "off",
+        "tooltip-format": "{ifname}: {ipaddr}/{cidr}"
+    },
+
+    "pulseaudio": {
+        "format": "{icon} {volume}%",
+        "format-muted": "{icon} mute",
+        "format-icons": { "default": "vol", "volume": "vol" }
+    },
+
+    "cpu": { "interval": 5 },
+    "memory": { "format": "{mem}G" },
+
+    "battery": {
+        "format": "{icon} {percentage}%",
+        "format-icons": ["", "", "", ""],
+        "format-full": "{icon} {percentage}%",
+        "format-charging": "{icon} {percentage}%",
+        "states": {
+            "warning": 30,
+            "critical": 15
+        }
+    },
+
+    "tray": { "spacing": 6 },
+
+    "custom/layout": {
+        "format": "EN",
+        "callbacks": { "button": 1, "command": "swaymsg input type:keyboard:switch_layout next" },
+        "tooltip": true
+    }
+}

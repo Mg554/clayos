@@ -1,0 +1,6 @@
+clayos-desktop-config (0.1.0) unstable; urgency=medium
+
+  * First release: the CLAYOS sway desktop, configured by drop-ins.
+    greetd config.toml is diverted, never overwritten.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Sun, 18 Oct 2026 00:00:00 +0000
