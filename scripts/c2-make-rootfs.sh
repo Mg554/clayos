@@ -40,8 +40,11 @@ mkdir -p "$work" "$(dirname "$stage")"
 #                      namespaces, and /etc/subuid is empty)
 #   default, as root -> chroot mode, "I: success in 42.3322 seconds"
 # So the gate runs this with in-build-env.sh --root and hands the tree back at the end.
+# apt is named explicitly rather than assumed from --variant=essential: without it the first
+# version failed at "env: 'apt-get': No such file or directory" inside the staged tree.
 mmdebstrap \
 	--variant=essential \
+	--include=apt,ca-certificates,locales,sudo \
 	--components=main,contrib,non-free,non-free-firmware \
 	trixie "$work" \
 	"deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
