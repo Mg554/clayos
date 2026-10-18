@@ -1,15 +1,19 @@
 #!/bin/sh
-# Put greetd's own conffile back, byte for byte. This is the half of the divert that the C2
-# gate's check 7 asserts, and it is also why the divert lives in preinst: after this runs,
-# /etc/greetd/config.toml is greetd's file again with its md5sum matching the one dpkg recorded.
+# restore the original greetd config on remove/purge/abort-install/abort-upgrade
 set -e
 
 case "$1" in
-remove)
-	dpkg-divert --quiet --package "$PACKAGE" --rename --remove /etc/greetd/config.toml
+remove | abort-install | abort-upgrade)
+	dpkg-divert --package clayos-desktop-config \
+		--remove --rename \
+		--divert /etc/greetd/config.toml.debian \
+		/etc/greetd/config.toml
 	;;
 purge)
-	dpkg-divert --quiet --package "$PACKAGE" --rename --remove /etc/greetd/config.toml
+	dpkg-divert --package clayos-desktop-config \
+		--remove --rename \
+		--divert /etc/greetd/config.toml.debian \
+		/etc/greetd/config.toml
 	rm -f /etc/greetd/config.toml.debian
 	;;
 esac

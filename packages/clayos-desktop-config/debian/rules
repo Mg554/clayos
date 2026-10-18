@@ -1,3 +1,19 @@
 #!/usr/bin/make -f
 %:
 	dh $@
+
+override_dh_install:
+	# Install everything manually to avoid dh_install directory confusion
+	# config.toml.tmpl
+	install -D -m 0644 usr/share/clayos/config.toml.tmpl debian/clayos-desktop-config/usr/share/clayos/config.toml.tmpl
+	# waybar configs
+	install -D -m 0644 usr/share/clayos/waybar/config.jsonc debian/clayos-desktop-config/usr/share/clayos/waybar/config.jsonc
+	install -D -m 0644 usr/share/clayos/waybar/style.css debian/clayos-desktop-config/usr/share/clayos/waybar/style.css
+	# sway config
+	install -D -m 0644 etc/sway/config.d/50-clayos.conf debian/clayos-desktop-config/etc/sway/config.d/50-clayos.conf
+	# fontconfig
+	install -D -m 0644 etc/fonts/conf.d/99-clayos-arabic.conf debian/clayos-desktop-config/etc/fonts/conf.d/99-clayos-arabic.conf
+	# greetd config
+	install -D -m 0644 etc/greetd/config.toml debian/clayos-desktop-config/etc/greetd/config.toml
+	# template
+	install -D -m 0644 etc/greetd/config.toml.tmpl debian/clayos-desktop-config/usr/share/clayos/config.toml.tmpl

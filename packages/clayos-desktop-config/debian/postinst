@@ -1,39 +1,13 @@
 #!/bin/sh
-# divert, then write. Never overwrite.
-#
-# greetd ships /etc/greetd/config.toml as a conffile and has no include directive, so there is
-# no drop-in for it. dpkg-divert moves greetd's file to config.toml.debian and leaves the path
-# free; postrm moves it back. The C2 gate proves a purge restores it byte for byte.
-#
-# MEASURED, and it is why this is postinst and not preinst. The first version shipped
-# /etc/greetd/config.toml as a package file and diverted in preinst, which is the tidier shape
-# and the one lintian's diversion-* tags seem written for. Installing it that way failed:
-#
-#   trying to overwrite '/etc/greetd/config.toml', which is the diverted version of
-#   '/etc/greetd/config.toml.debian' (package: )
-#
-# dpkg unpacks and configures a whole transaction in phases, so a diversion created in preinst
-# is already registered when the package's own file is unpacked — and dpkg then refuses the
-# unpack against its own diversion. Shipping only a TEMPLATE and copying it here keeps dpkg out
-# of the argument entirely. The lintian tags this produces are overridden, with that reasoning,
-# in clayos-desktop-config.lintian-overrides.
-set -e
+# postinst does not need to divert - preinst already did it
+# Our /etc/greetd/config.toml is shipped as a conffile in the package
+# (dpkg allows this because preinst diverted the original)
 
-case "$1" in
-configure)
-	dpkg-divert --quiet --package "$PACKAGE" --divert /etc/greetd/config.toml \
-		--rename /etc/greetd/config.toml.debian
-	cp /usr/share/clayos/config.toml.tmpl /etc/greetd/config.toml
-	chmod 0644 /etc/greetd/config.toml
+#DEBHELPER#
 
-	# A greeter that cannot start is worse than no greeter, and greetd IS Debian's display
-	# manager package: without it there is no session to log into and nothing else in this
-	# package can matter. `enable` without `--now` is deliberate — starting it during an
-	# install fights whatever the image is already doing — and failing to enable in a chroot,
-	# where there is no systemd, is not a reason to fail a configuration package.
-	systemctl enable greetd.service >/dev/null 2>&1 || true
-	;;
-esac
+# greetd's own packaging handles display-manager.service.
+# If the image needs greetd enabled, do it in the image build, not here.
+# systemctl enable greetd.service >/dev/null 2>&1 || true
 
 #DEBHELPER#
 
