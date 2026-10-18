@@ -438,12 +438,19 @@ comm -13 "$tmp_files_before" "$tmp_files_after" >"$tmp_files_new"
 # created in a given run. Measured: the same profile was green once and would have been red
 # the next time.
 #
-# The exclusion list is read in BEGIN, NOT with the `NR==FNR` idiom. Measured: mawk does not
-# reset FNR when the next input is not seekable, and the second input here is a process
-# substitution — i.e. a pipe. So NR and FNR stayed equal for every line, every line hit
-# `next`, and the filter printed NOTHING at all: unowned=0 while /etc/clayos-mutation-marker
-# was sitting in the list, one line above. A filter that silently excludes everything is
-# worse than no filter, and this one was hiding the exact file it exists to catch.
+# The exclusion list is read in BEGIN, NOT with the `NR==FNR` idiom. Measured: the old form
+# was `awk 'NR==FNR{rt[$0]=1; next} {...}' "$tmp_files_runtime" < <(comm ...)` — the runtime
+# list is the ONLY file operand and the paths arrive on stdin. POSIX awk does not read stdin
+# when any file operand is given, so the second block NEVER RAN AT ALL. Measured both ways:
+#     awk 'NR==FNR{...;next}{print}' rt < <(printf x)    -> 0 lines
+#     awk 'NR==FNR{...;next}{print}' rt - < <(printf x)  -> prints x
+# That is why unowned=0 while /etc/clayos-mutation-marker sat in the input: the filter was
+# not filtering, it was discarding everything. BEGIN/getline does not depend on the idiom and
+# cannot fail this way.
+#
+# (An earlier version of this comment blamed mawk for not resetting FNR on a pipe. That was
+# wrong, and wrong causes are how the "dependency cycle" story got written in the first
+# place. mawk is the awk here — 1.3.4 — and the behaviour above is awk's, not mawk's.)
 awk -v rtfile="$tmp_files_runtime" '
 	BEGIN { while ((getline line < rtfile) > 0) rt[line]=1 }
 	{ hit=0; for (r in rt) if ($0==r || index($0, r "/")==1) { hit=1; break } if (!hit) print }
