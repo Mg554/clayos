@@ -347,6 +347,26 @@ for p in $PROFILES; do
 	fi
 done
 
+# --- the closure unit test, before the install loop -------------------------------
+# A test nothing runs is a test that will rot in green: c1-closure-test.sh existed and was
+# correct, and verify-c1.sh never called it, so any later edit to the closure would have
+# shipped without complaint. This check is what makes it part of the gate.
+#
+# It runs from the CLEAN CLONE, like every other check, and it needs no container and takes
+# under a second. It FAILS on a non-zero exit AND on fewer than four PASS lines: a test that
+# silently runs nothing is a pass-shaped failure, and `grep -c` on empty output is 0.
+rule "C1.5"
+closure_out=$("$clone/scripts/c1-closure-test.sh" 2>&1) && closure_rc=0 || closure_rc=$?
+closure_passes=$(printf '%s\n' "$closure_out" | grep -c '^PASS ' || true)
+if [ "$closure_rc" -eq 0 ] && [ "$closure_passes" -ge 4 ]; then
+	report "C1.5 closure unit test" 0 \
+		"$closure_passes synthetic graph(s) checked, including a cycle with no seed; a self-justifying group cannot satisfy the residue rule"
+else
+	printf '%s\n' "$closure_out" | grep '^FAIL' | head -5
+	report "C1.5 closure unit test" 1 \
+		"closure test rc=$closure_rc with $closure_passes PASS line(s), needs at least 4: $(printf '%s\n' "$closure_out" | grep -m1 '^FAIL' | cut -c1-100)"
+fi
+
 # --- C1.4 and C1.5 install then remove, in a fresh debian:trixie container ---------
 rule "C1.4 / C1.5"
 for p in $PROFILES; do
