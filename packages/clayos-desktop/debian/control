@@ -91,8 +91,9 @@ Depends: ${misc:Depends},
 #   1. wofi, the alternative application launcher, for anyone who prefers it to fuzzel.
 #   2. xwayland, so ordinary X11 applications run. Not a Depends: a pure Wayland session
 #      needs nothing, and pulling X in by force is how desktops acquire three toolkits.
-#   3. Bluetooth and Wi-Fi backends and tools: blueman for the laptop case, iwd and
-#      wpasupplicant as NetworkManager's alternatives.
+#   3. Bluetooth and the Wi-Fi backend: blueman for the laptop case, and wpasupplicant —
+#      ONE backend, the one NetworkManager uses by default. iwd is deliberately NOT listed:
+#      installing both leaves an idle second daemon, and iwd is not the default (ADR 0003).
 #   4. xdg-desktop-portal-gtk, so file choosers open for applications that are not GTK.
 #   5. Screen capture under Wayland: wlr-randr for output layout, grim and slurp.
 #   6. Diagnostics and power, for "which GPU is this and is it working" and for battery
@@ -103,7 +104,6 @@ Depends: ${misc:Depends},
 Recommends: wofi,
  xwayland,
  blueman,
- iwd,
  wpasupplicant,
  xdg-desktop-portal-gtk,
  wlr-randr,

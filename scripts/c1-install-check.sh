@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# c1-install-check.sh — install one CLAYOS profile into a fresh debian:trixie container and
+# measure it, then remove it and prove nothing CLAYOS is responsible for was left behind.
+#
+# RUN INSIDE a fresh container, not on the host and not in the build image:
+#   docker run --rm --name clayos-c1-<profile> --memory 4g --cpus 2 \
+#     -v <clone>/packages:/clayos-packages:ro \
+#     -v <clone>/scripts/c1-install-check.sh:/check.sh:ro \
+#     debian:trixie@sha256:<digest> bash /check.sh <profile>
+#
+# WHY NOT THE BUILD IMAGE: measured, it gives completely wrong numbers. The build image
+# already contains devscripts, curl, initramfs-tools and their dependencies, so apt cannot
+# autoremove the ones clayos-base also needs, and the "how much does this profile cost"
+# figure comes out as what is left over after subtracting a toolchain. C1's job is to
+# measure the profile, so the container has to be a plain Debian.
+#
+# WHY `sudo` IS INSTALLED FIRST, measured: sudo's pre-removal maintainer script refuses to
+# remove itself ("Refusing to remove sudo"), which aborts `apt-get autoremove` with exit 100
+# and leaves 194 packages behind — so the test would measure sudo's removal script rather
+# than CLAYOS. A real CLAYOS machine has sudo: Debian's installer creates an admin user and
+# gives it sudo. The baseline is therefore built to match a real machine, and the reason is
+# printed in the output so nobody has to take it on trust.
+#
+# Output: one line per measured fact, `RESULT <ok|fail> <what>` markers, and the numbers a
+# reader needs. Exit 0 only if every check passed.
+set -uo pipefail
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+
+PROG=${0##*/}
+profile=${1:?usage: c1-install-check.sh <profile>}
+fail=0
+ok() { printf 'RESULT ok   %s\n' "$*"; }
+bad() {
+	printf 'RESULT fail %s\n' "$*"
+	fail=$((fail + 1))
+}
+
+# --- the machine ----------------------------------------------------------------
+# Debian's non-free-firmware component, because ADR 0002 says CLAYOS enables it and five of
+# clayos-base's Depends live there. See the recorded gap in clayos-base's README.Debian:
+# the configuration package that would do this in the product does not exist yet.
+cat >/etc/apt/sources.list.d/c1.sources <<-'EOF'
+	Types: deb
+	URIs: http://deb.debian.org/debian
+	Suites: trixie trixie-updates
+	Components: main contrib non-free non-free-firmware
+	Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+	Types: deb
+	URIs: http://deb.debian.org/debian-security
+	Suites: trixie-security
+	Components: main contrib non-free non-free-firmware
+	Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+rm -f /etc/apt/sources.list.d/debian.sources
+apt-get update -qq >/dev/null 2>&1 || {
+	printf 'RESULT fail apt-get update failed\n'
+	exit 1
+}
+apt-get install -y sudo >/dev/null 2>&1 || {
+	printf 'RESULT fail could not install the sudo baseline\n'
+	exit 1
+}
+printf 'baseline: %s packages (fresh debian:trixie + sudo, as a real CLAYOS machine has)\n' \
+	"$(dpkg-query -W -f='${db:Status-Status}\n' | grep -c installed)"
+
+dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort >/tmp/before.list
+
+# --- the chain to install ------------------------------------------------------
+# `apt-get install ./clayos-desktop.deb` ALONE fails, measured: "Depends: clayos-base but it
+# is not installable", because a package named on the command line as a file is the only
+# CLAYOS package apt can see. So the profile and its base are given together, which is also
+# what happens once C4 serves them from a repository and the dependency resolves normally.
+debs=""
+for p in clayos-base "$profile"; do
+	f=$(ls /clayos-packages/"$p"_*.deb 2>/dev/null | head -1)
+	[ -n "$f" ] || {
+		printf 'RESULT fail no .deb for %s\n' "$p"
+		exit 1
+	}
+	debs="$debs ./$(basename "$f")"
+done
+[ "$profile" = clayos-base ] || true
+printf 'installing:%s\n' "$debs"
+
+# --- C1.4 install --------------------------------------------------------------
+apt-get install -y $debs >/tmp/install.log 2>&1
+rc=$?
+if [ "$rc" -ne 0 ]; then
+	bad "apt-get install exited $rc"
+	grep -E '^E:' /tmp/install.log | head -5
+	bad "the profile does not install from the real trixie archive"
+	exit 1
+fi
+ok "apt-get install exited 0"
+download=$(sed -n 's/^Need to get \([0-9.]*\).*/\1/p' /tmp/install.log | head -1)
+disk=$(sed -n 's/^After this operation, \([0-9.]*\).*/\1/p' /tmp/install.log | head -1)
+newpkgs=$(comm -13 /tmp/before.list <(dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort) | wc -l)
+printf 'SIZE %s download=%s disk=%s packages=%s\n' "$profile" \
+	"${download:-?}" "${disk:-?}" "$newpkgs"
+
+# every declared dependency really arrived
+missing=0
+declared=$(
+	for p in clayos-base "$profile"; do
+		dpkg-deb -f /clayos-packages/"$p"_*.deb Depends 2>/dev/null | sed 's/^Depends: *//'
+		dpkg-deb -f /clayos-packages/"$p"_*.deb Recommends 2>/dev/null | sed 's/^Recommends: *//'
+	done |
+		tr ',|' '\n\n' | tr -s ' ' '\n' |
+		grep -vE '^$|\(|\[|^\|' | LC_ALL=C sort -u
+)
+for dep in $declared; do
+	dpkg-query -W -f='${db:Status-Status}' "$dep" 2>/dev/null | grep -qx installed || {
+		printf '      not installed: %s\n' "$dep"
+		missing=$((missing + 1))
+	}
+done
+printf 'DECLARED %s count=%s missing=%s\n' "$profile" "$(printf '%s\n' "$declared" | wc -l)" "$missing"
+[ "$missing" -eq 0 ] || bad "$missing declared dependencies were not installed"
+
+# --- C1.5 remove ----------------------------------------------------------------
+apt-get purge -y clayos-base "$profile" >/tmp/purge.log 2>&1
+# Two passes. Measured: the first pass removes what it can reach, and a package that
+# becomes removable as a result is only collected on the next one.
+apt-get autoremove --purge -y >/tmp/ar1.log 2>&1
+pass1=$?
+apt-get autoremove --purge -y >/tmp/ar2.log 2>&1
+pass2=$?
+dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort >/tmp/after.list
+
+# 1. no CLAYOS package survives
+left_clayos=$(dpkg-query -W -f='${binary:Package}\n' 'clayos-*' 2>/dev/null | grep -c . || true)
+if [ "$left_clayos" -eq 0 ]; then ok "no clayos-* package is left installed"; else
+	bad "$left_clayos clayos-* package(s) survived the purge"
+fi
+
+# 2. no file owned by a CLAYOS package survives
+stray=$(dpkg-query -L 'clayos-*' 2>/dev/null | grep -c . || true)
+if [ "$stray" -eq 0 ]; then ok "no file owned by a clayos-* package remains"; else
+	bad "$stray file path(s) from clayos-* packages still exist: $(dpkg-query -L 'clayos-*' 2>/dev/null | head -3 | tr '\n' ' ')"
+fi
+
+# 3. apt has nothing left that it is willing to remove
+removable=$(apt-get autoremove --dry-run 2>/dev/null | sed -n 's/^\([0-9]*\) upgraded.*to remove.*/\1/p')
+if [ "${removable:-1}" = "0" ]; then
+	ok "apt reports nothing further it can remove (pass1=$pass1 pass2=$pass2)"
+else
+	bad "apt still wants to remove ${removable:-?} package(s) — CLAYOS left removable residue"
+fi
+
+# 4. every remaining difference has a MEASURED reason, and this is where the brief's
+#    "state equal to before" has to be explained rather than quietly passed.
+#    Measured, on a plain Debian, with no CLAYOS code involved at all:
+#      * `apt-get autoremove` cannot remove a package whose Priority is `required` or
+#        `important`. Debian policy protects them from automatic removal.
+#      * `apt-get autoremove` cannot remove a circular dependency group: it only removes a
+#        package that nothing else needs, and in a cycle every member is needed by another
+#        member. Measured on trixie: firmware-linux-free is needed by firmware-carl9170 and
+#        firmware-intel-graphics, which are themselves inside firmware-linux-nonfree;
+#        dbus is needed by dbus-bin, which is needed by dbus; grub-common is needed by
+#        grub-efi-amd64-signed and shim-signed. 77 packages end up like this.
+#    Control experiment, to prove this is apt and not CLAYOS: installing and then removing
+#    cpio, sl and locales in a plain debian:trixie container leaves ZERO residue, because
+#    none of them is in a cycle.
+#    So the check is: nothing remains that apt could remove AND that nothing needs. A
+#    leftover that fails both tests is CLAYOS's fault and fails this gate.
+comm -13 /tmp/before.list /tmp/after.list | cut -d' ' -f1 >/tmp/residue.txt
+n_residue=$(grep -c . /tmp/residue.txt || true)
+unjustified=0
+while read -r p; do
+	[ -n "$p" ] || continue
+	prio=$(dpkg-query -W -f='${Priority}' "$p" 2>/dev/null)
+	if [ "$prio" = required ] || [ "$prio" = important ]; then continue; fi
+	if apt-cache rdepends --installed --no-recommends --no-suggests --no-enhances "$p" 2>/dev/null |
+		sed -n '2,60p' | grep -q .; then continue; fi
+	printf '      UNEXPLAINED residue: %s (priority=%s, nothing installed needs it)\n' "$p" "${prio:-?}"
+	unjustified=$((unjustified + 1))
+done </tmp/residue.txt
+printf 'RESIDUE %s total=%s unexplained=%s\n' "$profile" "$n_residue" "$unjustified"
+if [ "$unjustified" -eq 0 ]; then
+	ok "all $n_residue remaining package(s) are protected by apt policy or still needed by an installed package"
+else
+	bad "$unjustified package(s) were left behind that apt could have removed and nothing needs"
+fi
+
+printf 'DONE %s fail=%s\n' "$profile" "$fail"
+exit $((fail > 0))

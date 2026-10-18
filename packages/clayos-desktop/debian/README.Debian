@@ -18,6 +18,13 @@ display face. A CLAYOS desktop has to render all three kinds of text, so it carr
 three. The brief named `fonts-amiri`; that package was renamed in Debian and the same
 typeface is now `fonts-hosny-amiri`.
 
+**One Wi-Fi backend: wpa_supplicant.** NetworkManager ships with wpa_supplicant as its
+default backend, so that is what this profile installs, and it deliberately does not install
+`iwd`. Having both is how a machine ends up with a second daemon that owns nothing. iwd is a
+reasonable choice for someone who wants it, but making it CLAYOS's default would mean shipping
+a NetworkManager override, and this profile writes no configuration. See
+docs/decisions/0003-wifi-backend.md.
+
 **NVIDIA's proprietary driver is not a dependency, and never will be.** It cannot be
 redistributed with CLAYOS, and installing it silently on a laptop with hybrid graphics
 produces a support incident rather than a working machine. C2 adds it as an explicit,

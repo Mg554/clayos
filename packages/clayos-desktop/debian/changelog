@@ -6,13 +6,17 @@ clayos-desktop (0.1.0) trixie; urgency=medium
     NetworkManager; and xdg-desktop-portal-wlr.
   * dunst for notifications. The plan named mako; measured, mako does not
     exist in trixie, so dunst is used.
+  * wpa_supplicant as the single Wi-Fi backend, which is the one
+    NetworkManager uses by default. iwd is deliberately not listed, so a
+    machine cannot end up with an idle second daemon holding no
+    configuration (ADR 0003).
   * Three Arabic font families, because one does not cover Quranic text,
     body text and display text: fonts-hosny-amiri (which is what
     "fonts-amiri" meant before it was renamed in Debian),
     fonts-sil-scheherazade and fonts-arabeyes.
   * A GPU stack for every vendor: mesa-vulkan-drivers,
-    intel-media-va-driver and va-driver-all. NVIDIA's proprietary
-    driver is deliberately not a dependency.
+    intel-media-va-driver and va-driver-all. NVIDIA proprietary is not
+    a dependency.
   * upower for laptop battery and power state, pavucontrol and
     alsa-utils for sound, wl-clipboard for the Wayland clipboard.
 
