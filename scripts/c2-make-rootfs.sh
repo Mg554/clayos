@@ -120,9 +120,17 @@ mkfs.ext4 -q -F -L clayos -d "$work" "$image" "${mb}M"
 # The guest needs to write to /: ext4 is mounted read-only for everyone but root by default,
 # which is correct, and the gate's checks run as root in the guest except the desktop ones.
 
-if [ -n "${CLAYOS_HOST_UID:-}" ]; then
-	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage"
-fi
+# Hand the tree back to the host user, ON A TRAP and not only at the end. That is not tidiness.
+# A run that fails part-way leaves root-owned files behind; the next `rm -rf` of that tree then
+# fails as the host user, the clone silently does not happen, and the build re-runs against the
+# PREVIOUS tree. That happened twice before this trap existed, both times failing somewhere
+# with nothing to do with the real cause.
+handover() {
+	[ -n "${CLAYOS_HOST_UID:-}" ] || return 0
+	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage" 2>/dev/null || true
+}
+trap handover EXIT
+handover
 
 printf '== c2-make-rootfs: done, %s files staged\n' "$(find "$stage" | wc -l)"
 ls -l "$image"
