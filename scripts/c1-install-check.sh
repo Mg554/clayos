@@ -295,107 +295,142 @@ apt-config dump 2>/dev/null | sed -n 's/^APT::NeverAutoRemove:: "\(.*\)";$/\1/p'
 dpkg-query -W -f='${binary:Package}|${Depends}|${Pre-Depends}|${Recommends}|${Suggests}\n' \
 	2>/dev/null >/tmp/deps.tsv
 
+# --- the residue, justified by a SEEDED CLOSURE ---------------------------------
+#
+# Supervisor note 10 (decision on C1-REPORT §7). Justification flows ONLY outward from
+# seeds, to a fixed point. Nothing justifies itself.
+#
+#   seeds   = residue packages that apt itself protects — Priority required/important, or a
+#             match against APT::NeverAutoRemove read from `apt-config dump` — PLUS any
+#             residue package wanted by a package that was installed BEFORE the profile.
+#   repeat  = a residue package is justified if some ALREADY-JUSTIFIED package wants it by
+#             Depends / Pre-Depends / Recommends, which are the edges apt's own mark phase
+#             follows under its default policy.
+#   until nothing changes. Everything else is UNEXPLAINED and fails this check.
+#
+# Why not the two rules that were on the table:
+#
+#   * "rooted" (a root is a residue package no other residue package wants) is unsafe for a
+#     reason neither of us had spotted before deciding: a group of residue packages that
+#     want EACH OTHER has no root at all, so the rooted rule never examines it and it
+#     passes. That is the self-justifying failure, and it is how 14 unexplained packages
+#     got through earlier in C1.
+#   * "strict" (every residue package must itself be apt-protected or pre-existing-wanted)
+#     rejects a plain DEPENDENCY of a protected package: firmware-amd-graphics and
+#     firmware-misc-nonfree are Depends of firmware-linux-nonfree, which apt protects;
+#     libsystemd-shared is a Depends of systemd-sysv (Priority important). A dependency of
+#     a package apt will never remove is not CLAYOS residue.
+#
+# Suggests carries NO justification here. apt's SuggestsImportant is false by default
+# (`apt-config dump` reports APT::AutoRemove::SuggestsImportant "false"), so a Suggests edge
+# does not keep a package marked in apt's own sweep; if that ever measures otherwise, it is
+# to be shown and asked about, not assumed.
+#
+# dpkg's control data is read, not apt-cache. `tr -d ' '` rewrites apt-cache's "Reverse
+# Depends:" header into "ReverseDepends:", the header then survived `sed -n '2,200p'`
+# (apt-cache emits a blank first line), and alternatives are printed as "|name". Every
+# "kept by something pre-existing" came out FALSE because of those, and the mechanism then
+# had to be invented — it was.
+dpkg-query -W -f='${binary:Package}|${Depends}|${Pre-Depends}|${Recommends}|${Suggests}\n' \
+	2>/dev/null >/tmp/deps.tsv
+apt-config dump 2>/dev/null | sed -n 's/^APT::NeverAutoRemove:: "\(.*\)";$/\1/p' >/tmp/never.txt
+
+# dpkg names a multiarch package `libsystemd-shared:amd64` while a dependency on it is
+# written `libsystemd-shared`, so comparing the two verbatim matches nothing. Measured: with
+# the arch left on, libsystemd-shared came out UNREACHED from a seed that Depends on it.
+sed 's/:[a-z0-9]\+$//' /tmp/residue.txt | LC_ALL=C sort -u >/tmp/residue-names.txt
+
+# --- edges among the residue, with the kind of edge -------------------------------
+# from<TAB>to<TAB>kind, for Depends and Pre-Depends and Recommends only. Suggests (field 5)
+# is deliberately not read.
+awk -F'|' '
+	NR==FNR { r[$0]=1; next }
+	{ split($1, b, ":"); from=b[1]
+	  for (i=2; i<=4; i++) { kind=(i==2 ? "Depends" : (i==3 ? "Pre-Depends" : "Recommends"))
+	    n=split($i, parts, ",")
+	    for (j=1; j<=n; j++) { m=split(parts[j], alt, "|")
+	      for (k=1; k<=m; k++) { gsub(/^[ \t(<]+|[ \t)]+$/, "", alt[k])
+	        split(alt[k], tok, " "); split(tok[1], nm, ":")
+	        if (nm[1] in r) printf "%s\t%s\t%s\n", from, nm[1], kind } } } }
+' /tmp/residue-names.txt /tmp/deps.tsv >/tmp/edges.txt
+
+# --- the seeds -------------------------------------------------------------------
+: >/tmp/seeds.txt
 n_protected=0
 n_kept=0
-n_unexplained=0
-: >/tmp/unexplained.txt
-: >/tmp/classified.txt
-: >/tmp/roots.txt
 while read -r p; do
 	[ -n "$p" ] || continue
 	name=${p%%:*}
 	prio=$(dpkg-query -W -f='${Priority}' "$name" 2>/dev/null)
-	# Both hard and soft edges, because APT::AutoRemove::RecommendsImportant defaults to
-	# true and a Recommends is what actually keeps these packages installed.
-	keepers=$(
-		awk -F'|' -v t="$name" '
-			NR==FNR { split($1,a,":"); pre[a[1]]=1; next }
-			{ split($1,b,":"); if (!(b[1] in pre)) next
-			  for (i=2;i<=5;i++) { n=split($i,parts,",")
-				for (j=1;j<=n;j++) { m=split(parts[j],alt,"|")
-				  for (k=1;k<=m;k++) { gsub(/^[ \t(<]+|[ \t)]+$/,"",alt[k])
-				    split(alt[k],tok," "); split(tok[1],nm,":")
-				    if (nm[1]==t) { print b[1]; exit } } } } }
-		' /tmp/before-names.txt /tmp/deps.tsv
-	)
 	if [ "$prio" = required ] || [ "$prio" = important ]; then
-		printf '%s apt_protected(priority=%s)\n' "$p" "$prio" >>/tmp/classified.txt
+		printf '%s\tapt_protected(priority=%s)\n' "$p" "$prio" >>/tmp/seeds.txt
 		n_protected=$((n_protected + 1))
 	elif printf '%s\n' "$name" | grep -qE -f /tmp/never.txt 2>/dev/null; then
-		printf '%s apt_protected(NeverAutoRemove)\n' "$p" >>/tmp/classified.txt
+		printf '%s\tapt_protected(NeverAutoRemove)\n' "$p" >>/tmp/seeds.txt
 		n_protected=$((n_protected + 1))
-	elif [ -n "$keepers" ]; then
-		printf '%s kept_by_pre_existing(%s)\n' "$p" "$keepers" >>/tmp/classified.txt
+	elif awk -F'|' -v t="$name" '
+		NR==FNR { split($1,a,":"); pre[a[1]]=1; next }
+		{ split($1,b,":"); if (!(b[1] in pre)) next
+		  for (i=2;i<=4;i++) { n=split($i,parts,",")
+		    for (j=1;j<=n;j++) { m=split(parts[j],alt,"|")
+		      for (k=1;k<=m;k++) { gsub(/^[ \t(<]+|[ \t)]+$/,"",alt[k])
+		        split(alt[k],tok," "); split(tok[1],nm,":")
+		        if (nm[1]==t) { print b[1]; exit } } } } }
+	' /tmp/before-names.txt /tmp/deps.tsv | grep -q .; then
+		printf '%s\twanted_by_pre_existing\n' "$p" >>/tmp/seeds.txt
 		n_kept=$((n_kept + 1))
-	else
-		# Who DOES want it? If the answer is another residue package, the residue has roots,
-		# and the honest question is whether those roots are justified.
-		mate=$(
-			awk -F'|' -v t="$name" '
-				NR==FNR { split($1,a,":"); pre[a[1]]=1; next }
-				{ split($1,b,":"); if (pre[b[1]]) next
-				  for (i=2;i<=5;i++) { n=split($i,parts,",")
-				    for (j=1;j<=n;j++) { m=split(parts[j],alt,"|")
-				      for (k=1;k<=m;k++) { gsub(/^[ \t(<]+|[ \t)]+$/,"",alt[k])
-				        split(alt[k],tok," "); split(tok[1],nm,":")
-				        if (nm[1]==t) { print b[1]; exit } } } } }
-			' /tmp/before-names.txt /tmp/deps.tsv
-		)
-		printf '%s unexplained(wanted_by=%s)\n' "$p" "${mate:--}" >>/tmp/classified.txt
-		printf '%s\n' "$p" >>/tmp/unexplained.txt
-		n_unexplained=$((n_unexplained + 1))
 	fi
 done </tmp/residue.txt
+n_seeds=$(grep -c . /tmp/seeds.txt || true)
 
-# A residue package wanted by another residue package is only as innocent as the ROOT of that
-# chain. Count the roots — residue packages no other residue package wants — and how many of
-# those roots are justified. This is the number that decides whether the residue is explainable
-# at all, so it is printed on every run rather than argued about.
-: >/tmp/roots.txt
-while read -r p; do
-	[ -n "$p" ] || continue
-	mate=$(
-		awk -F'|' -v t="${p%%:*}" '
-			NR==FNR { split($1,a,":"); pre[a[1]]=1; next }
-			{ split($1,b,":"); if (pre[b[1]]) next
-			  for (i=2;i<=5;i++) { n=split($i,parts,",")
-			    for (j=1;j<=n;j++) { m=split(parts[j],alt,"|")
-			      for (k=1;k<=m;k++) { gsub(/^[ \t(<]+|[ \t)]+$/,"",alt[k])
-			        split(alt[k],tok," "); split(tok[1],nm,":")
-			        if (nm[1]==t) { print b[1]; exit } } } } }
-		' /tmp/before-names.txt /tmp/deps.tsv
-	)
-	[ -z "$mate" ] && printf '%s\n' "$p" >>/tmp/roots.txt
-done </tmp/residue.txt
-n_roots=$(grep -c . /tmp/roots.txt || true)
-n_roots_bad=$(LC_ALL=C comm -12 /tmp/roots.txt /tmp/unexplained.txt | grep -c . || true)
-# For each unjustified root, ask apt itself whether it would remove it if asked. If apt says
-# yes, the residue is ours. If apt refuses, the refusal is the reason and it is apt's own.
-while read -r r; do
-	[ -n "$r" ] || continue
-	prio=$(dpkg-query -W -f='${Priority}' "${r%%:*}" 2>/dev/null)
-	never=$(printf '%s\n' "${r%%:*}" | grep -qE -f /tmp/never.txt 2>/dev/null && echo MATCHES || echo no)
-	verdict=$(apt-get -s purge "${r%%:*}" 2>/dev/null | grep -c '^Purg ')
-	printf 'ROOT  %s priority=%s never_autoremove=%s apt_would_purge_it=%s\n' "$r" "$prio" "$never" "$verdict"
-done </tmp/roots.txt
-printf 'RESIDUE %s total=%s default_policy=%s manual=%s apt_protected=%s kept_by_pre_existing=%s unexplained=%s roots=%s unjustified_roots=%s\n' \
-	"$profile" "$n_residue" "$n_default_residue" "$n_manual" "$n_protected" "$n_kept" \
-	"$n_unexplained" "$n_roots" "$n_roots_bad"
+# --- the closure, to a fixed point ----------------------------------------------
+# Each reached package records the edge that reached it, one line each, into the container
+# log (NOT the gate detail — the gate quotes the RESIDUE line, and a hundred lines of
+# provenance would bury it).
+awk -F'\t' '
+	FILENAME==ARGV[1] { r[$0]=1; next }
+	FILENAME==ARGV[2] { split($0, a, "\t"); j[a[1]]=1; seedwhy[a[1]]=a[2]; next }
+	{ e[++ne]=$0 }
+	END {
+		done = 0
+		while (!done) {
+			done = 1
+			for (i=1; i<=ne; i++) {
+				split(e[i], a, "\t")
+				if ((a[1] in j) && !(a[2] in j) && (a[2] in r)) {
+					j[a[2]]=1; how[a[2]]=a[1] " (" a[3] ")"; done=0
+				}
+			}
+		}
+		for (x in j) if (x in seedwhy) print "SEED " x " (" seedwhy[x] ")"
+		for (x in j) if (x in how) print "REACHED " x " <- " how[x]
+		for (x in r) if (!(x in j)) print "UNEXPLAINED " x
+	}
+' /tmp/residue-names.txt /tmp/seeds.txt /tmp/edges.txt | LC_ALL=C sort >/tmp/closure.txt
+
+# One line per package, into the container log — NOT the gate detail, which quotes the
+# RESIDUE line and would be buried by a hundred lines of provenance.
+cat /tmp/closure.txt
+n_reached=$(grep -c '^REACHED ' /tmp/closure.txt || true)
+sed -n 's/^UNEXPLAINED //p' /tmp/closure.txt >/tmp/unexplained.txt
+n_unexplained=$(grep -c . /tmp/unexplained.txt || true)
+printf 'RESIDUE %s total=%s default_policy=%s manual=%s seeds=%s apt_protected=%s kept_by_pre_existing=%s reached=%s unexplained=%s\n' \
+	"$profile" "$n_residue" "$n_default_residue" "$n_manual" "$n_seeds" "$n_protected" \
+	"$n_kept" "$n_reached" "$n_unexplained"
+
 if [ "$n_manual" -eq 0 ]; then
 	ok "no residue package is marked manually installed"
 else
 	bad "$n_manual residue package(s) are marked MANUAL — ours, not apt's: $(LC_ALL=C comm -12 /tmp/residue.txt /tmp/manual.txt | tr '\n' ' ')"
 fi
 if [ "$n_unexplained" -eq 0 ]; then
-	ok "every remaining package is apt-protected or needed by something that was already installed"
+	ok "every one of the $n_residue remaining package(s) is reached from a seed by apt's own dependency edges (seeds=$n_seeds)"
 else
-	# The names go INSIDE the message. Measured: they used to be dumped on the line above,
-	# by `head -6 … | tr '\n' ' '`, which leaves no trailing newline — so the dump and the
-	# verdict became ONE line and "RESULT fail" was no longer at the start of a line. The
-	# gate matches '^RESULT fail', so this failure was invisible to it: four profiles
-	# reported unexplained=14 in the same breath as a PASS. An unterminated dump ate the
-	# check's own verdict.
-	bad "$n_unexplained residue package(s) are neither apt-protected nor needed by a pre-existing package: $(head -6 /tmp/unexplained.txt | tr '\n' ' ')"
+	# The unexplained names go INSIDE the message. Measured: they used to be dumped on the
+	# line above by `head ... | tr '\n' ' '`, which leaves no trailing newline — the dump and
+	# the verdict became ONE line, "RESULT fail" was no longer at the start of a line, and
+	# the gate matches '^RESULT fail'. This failure was invisible for exactly that reason.
+	bad "$n_unexplained residue package(s) are not reached from any seed: $(head -8 /tmp/unexplained.txt | tr '\n' ' ')"
 fi
 
 # The second half of the filesystem check: everything that appeared, minus everything dpkg
