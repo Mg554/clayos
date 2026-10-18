@@ -1,0 +1,103 @@
+# clayos-server — the server profile: a small CLAYOS home server.
+#
+# A meta-package: no files of its own beyond /usr/share/doc (plus the lintian override,
+# which has to travel inside the package for the override to mean anything), no maintainer
+# scripts that change the system.
+#
+# NOTE ON COMMENTS IN THIS FILE: a `#` comment placed INSIDE a multi-line field ends that
+# field (measured in C1 — dpkg-source then reports the remaining dependency names as
+# "unknown information field"). Every comment here sits BETWEEN fields, and each stanza has
+# one Depends field and one Recommends field, so each one's groups are explained above it.
+#
+# See docs/decisions/0001-blend-not-distro.md and
+# docs/decisions/0002-hardware-agnostic.md.
+
+Source: clayos-server
+Section: admin
+Priority: optional
+Maintainer: CLAYOS contributors <clayos@clayos.example>
+Uploaders: CLAYOS contributors <clayos@clayos.example>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/Mg554/clayos
+
+Package: clayos-server
+Architecture: amd64
+License: MIT
+# Groups, in order:
+#   1. clayos-base: firmware, microcode, unattended security updates, core tools. A server
+#      that is not updated while nobody is looking at it is the worst kind of server.
+#   2. Containers, which is how C3 runs Immich: docker.io, plus the pieces apt does not
+#      always pull in — docker-cli, containerd, runc and docker-buildx. docker-compose in
+#      trixie is already compose v2 (measured: version 2.26.1-4); there is no
+#      `docker-compose-v2` package, because the rename already happened.
+#   3. restic, for the backups. C3 has to prove a RESTORE, not just a backup; that gate is
+#      where restic earns its place in this list.
+#   4. openssh-server and nftables. sshd because administration happens over ssh;
+#      nftables because it is the firewall the base system uses. Hardening sshd itself is
+#      C3's work, not a package dependency.
+#   5. Monitoring. The plan asked for netdata; measured, netdata does not exist in trixie,
+#      so this uses Debian's own packages instead:
+#        cockpit + cockpit-system  the web dashboard. This is the closest Debian-packaged
+#                                 equivalent to netdata's "a page in the browser that shows
+#                                 you the machine".
+#        atop                     historical logging, which a dashboard alone does not do:
+#                                 it answers "what happened at 3am" when nothing is running
+#                                 to be asked.
+#        smartmontools, nvme-cli, lm-sensors
+#                                 drive health and temperatures, on the hardware a home
+#                                 server is most likely to lose.
+#   6. cron, because a backup that runs when a human remembers to run it is not a backup.
+Depends: ${misc:Depends},
+ clayos-base,
+ docker.io,
+ docker-cli,
+ docker-compose,
+ containerd,
+ runc,
+ docker-buildx,
+ restic,
+ openssh-server,
+ nftables,
+ cockpit,
+ cockpit-system,
+ atop,
+ smartmontools,
+ nvme-cli,
+ lm-sensors,
+ cron
+# Groups, in order:
+#   1. More cockpit dashboards: storaged for disks and RAID, machines for inventory,
+#      networkmanager to configure networking from the same page.
+#   2. fail2ban, which is the cheap half of "hardened SSH" and belongs beside it.
+#   3. Storage tools for the servers that have the storage: lvm2, bcache-tools.
+#   4. Network history, for "was it always this slow": vnstat and nload.
+Recommends: cockpit-storaged,
+ cockpit-machines,
+ cockpit-networkmanager,
+ fail2ban,
+ lvm2,
+ bcache-tools,
+ vnstat,
+ nload
+Description: server profile for CLAYOS
+ A small home server: containers under systemd, restic backups, a
+ firewall, unattended security updates, and monitoring you can open
+ in a browser.
+ .
+ This package installs nothing of its own. It is the name you install to
+ get a server, and every entry in it is a decision with a written reason
+ in debian/control.
+ .
+ It brings: docker.io with compose v2 for running services the way their
+ upstream ships them; restic; openssh-server; nftables; cockpit as the
+ monitoring dashboard, with atop for history and smartmontools, nvme-cli
+ and lm-sensors for drive and sensor health; and cron to schedule the
+ backups.
+ .
+ On netdata: the C1 plan named it. It does not exist in Debian trixie —
+ measured, with every component enabled, its candidate is none. This
+ profile uses Debian's own cockpit, atop and disk-health packages instead
+ rather than carrying a program from an outside repository. C3 revisits
+ this choice with a measurement.

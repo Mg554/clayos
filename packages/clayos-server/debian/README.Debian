@@ -1,0 +1,49 @@
+clayos-server for Debian
+=========================
+
+What this package is: a meta-package. It installs no files of its own beyond the
+automatic /usr/share/doc/clayos-server/ documentation (plus its lintian override, which
+has to travel inside the package for the override to mean anything), and it has no
+maintainer scripts that change the system. Everything it does is require other packages.
+
+Nothing here configures anything
+--------------------------------
+
+This package requires `nftables` and `openssh-server`; it does not write a firewall ruleset
+or an sshd_config. A meta-package that carried configuration would make "uninstall it" mean
+"the machine may be left in whatever state the package left behind", and C1's gate requires
+`apt-get autoremove --purge` to restore the dpkg state exactly. Configuration belongs to the
+configuration packages in later milestones, where it can be a file that is installed,
+upgraded and removed like any other.
+
+Why not netdata
+----------------
+
+The C1 plan named netdata. It does not exist in Debian trixie: measured against the real
+index with `main contrib non-free non-free-firmware` all enabled, its candidate is none.
+This profile therefore uses Debian's own packages:
+
+| netdata did | CLAYOS uses |
+|---|---|
+| a web page showing the machine's state | `cockpit` + `cockpit-system` (+ `cockpit-storaged`, `cockpit-machines`, `cockpit-networkmanager`) |
+| charts over time, answering "what happened at 3am" | `atop`, which keeps history, unlike a dashboard that must be running to be asked |
+| disk health | `smartmontools`, `nvme-cli` |
+| temperatures and fans | `lm-sensors` |
+
+The point is not that cockpit is netdata. It is that CLAYOS ships what Debian packages, and a
+home server that has to be upgraded by hand because its monitoring came from an outside
+repository is a worse machine.
+
+If netdata specifically is wanted later, the decision belongs to C3 and has to be recorded
+there with a measurement — not smuggled in as a dependency here.
+
+What it needs from the rest of the system
+-----------------------------------------
+
+`clayos-base` is a dependency, which means this package needs Debian's non-free-firmware
+component enabled. See docs/decisions/0002-hardware-agnostic.md.
+
+Licence
+-------
+
+MIT, Copyright (c) 2026 Mg554. See debian/copyright and /LICENSE in the source repository.

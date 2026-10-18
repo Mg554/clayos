@@ -1,0 +1,16 @@
+clayos-server (0.1.0) trixie; urgency=medium
+
+  * First release of the CLAYOS server profile.
+  * Containers: docker.io with compose v2, plus docker-cli, containerd,
+    runc and docker-buildx. C3 runs Immich from its official compose
+    file under systemd; this is the runtime that makes that possible.
+  * restic for backups, and cron to schedule them. C3's gate has to
+    prove a restore, not only a backup.
+  * openssh-server and nftables for administration and a firewall.
+  * Monitoring replaces netdata: netdata does not exist in Debian
+    trixie (measured, every component enabled, candidate none), so this
+    profile uses cockpit as the web dashboard, atop for history, and
+    smartmontools, nvme-cli and lm-sensors for drive and sensor health.
+    C3 revisits the choice with a measurement.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Sat, 17 Oct 2026 00:00:00 +0000

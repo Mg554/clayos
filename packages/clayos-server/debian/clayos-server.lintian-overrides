@@ -1,0 +1,14 @@
+# lintian overrides for clayos-server, with the reason for each. No other tag is
+# suppressed, and this file is the only place a lintian tag is silenced.
+#
+# Format: <package>: <tag>
+
+# Reason: clayos-server is a meta-package. It installs nothing by design — the only files it
+# ships are the automatic /usr/share/doc/clayos-server/{README.Debian,changelog.gz,copyright}
+# that every Debian binary package carries, and the C1 gate asserts it ships no more than
+# that. `empty-binary-package` catches a package that was supposed to install something and
+# does not; here installing nothing is the point (ADR 0001, debian/README.Debian).
+#
+# The alternative considered and rejected: adding a dummy file purely to silence the tag,
+# which would make the package look like something it is not.
+clayos-server: empty-binary-package
