@@ -184,24 +184,37 @@ rule "C1.2"
 # drop ${misc:Depends}. The gate asserts each one resolves in trixie with all four
 # components enabled — which is what ADR 0002 says CLAYOS enables.
 #
-# The field is read with awk, not a `sed` range. Measured: `sed -n '/^Depends:/,/^[A-Z]/p'`
-# does not stop at the comment block that follows the field — a comment line starts with `#`,
-# not with an upper-case letter — so it ran on and reported "MISSING \"hardened", "MISSING
-# C2", 185 names that were never dependencies of anything.
+# The field is read with awk, not a `sed` range. Two measured reasons:
+#   * `sed -n '/^Depends:/,/^[A-Z]/p'` does not stop at the comment block after the field —
+#     a comment line starts with '#', not with an upper-case letter — so it ran on and
+#     reported "MISSING \"hardened", "MISSING C2", 185 names that were never dependencies
+#     of anything;
+#   * a first awk attempt ended the field only on `^[A-Za-z-]+:`, which a comment line does
+#     not match either, so it still walked into the prose and reported 176 missing names
+#     including "unsatisfiable", "uses" and "—".
+# The rule that actually holds is deb822's own: a field continues only while the following
+# lines begin with whitespace. A comment line and a blank line both end it.
 : >"$tmp/deps.txt"
 for p in $PROFILES; do
 	awk '
-		/^Depends:/ || /^Recommends:/ { in_field = 1; sub(/^[A-Za-z-]+:[ \t]*/, "") }
-		/^[A-Za-z-]+:/ && !/^Depends:/ && !/^Recommends:/ { in_field = 0 }
-		in_field {
-			line = $0
-			gsub(/\([^)]*\)/, "", line)          # drop version constraints
-			gsub(/\[[^]]*\]/, "", line)
-			gsub(/\$\{[^}]*\}/, "", line)        # drop ${misc:Depends}
-			n = split(line, parts, /[ \t,]+/)
+		function emit(s) {
+			gsub(/\([^)]*\)/, "", s)          # drop version constraints
+			gsub(/\[[^]]*\]/, "", s)
+			gsub(/\$\{[^}]*\}/, "", s)        # drop ${misc:Depends}
+			n = split(s, parts, /[ \t,]+/)
 			for (i = 1; i <= n; i++)
 				if (parts[i] != "") print parts[i]
 		}
+		/^[ \t]*#/ { next }                  # a comment is never part of a field
+		/^Depends:/ || /^Recommends:/ {
+			in_field = 1
+			line = $0
+			sub(/^[A-Za-z-]+:[ \t]*/, "", line)
+			emit(line)
+			next
+		}
+		/^[ \t]/ { if (in_field) emit($0); next }
+		{ in_field = 0 }                    # blank line or new field: paragraph ends
 	' "$clone/packages/$p/debian/control" >>"$tmp/deps.txt"
 done
 LC_ALL=C sort -u "$tmp/deps.txt" -o "$tmp/deps.txt"

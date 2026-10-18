@@ -80,7 +80,10 @@ for p in clayos-base "$profile"; do
 	}
 	debs="$debs ./$(basename "$f")"
 done
-[ "$profile" = clayos-base ] || true
+# apt only accepts a "./file.deb" argument when the working directory is the one holding
+# it. Measured: without this cd, every install failed with
+# "E: Unsupported file ./clayos-base_0.1.0_amd64.deb given on commandline".
+cd /clayos-packages || exit 1
 printf 'installing:%s\n' "$debs"
 
 # --- C1.4 install --------------------------------------------------------------

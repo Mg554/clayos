@@ -86,7 +86,10 @@ Depends: ${misc:Depends},
 #   1. Per-vendor Wi-Fi firmware. Recommends, not Depends: large, and a machine with no
 #      Realtek network card should not carry Realtek firmware. There is no correctness risk
 #      in this choice, because an unsatisfiable Recommends does not fail the install.
-#      firmware-ralink is deliberately absent: measured, it does not exist in trixie.
+#      Broadcom Wi-Fi is firmware-brcm80211. Measured: `firmware-broadcom` does NOT exist in
+#      trixie, nor do firmware-broadcom-tdp/-bn/-rpi, firmware-netxio, firmware-qcom or
+#      firmware-ralink. The C1 gate found the first of those by resolving every name against
+#      the real index, which is precisely what that check is for.
 #   2. Graphics and input for a plain X session on any adapter, including the modesetting
 #      driver on hardware newer than any dedicated X driver. Recommends: a headless server
 #      has no use for them.
@@ -97,7 +100,6 @@ Recommends: firmware-iwlwifi,
  firmware-realtek,
  firmware-atheros,
  firmware-brcm80211,
- firmware-broadcom,
  firmware-mediatek,
  xserver-xorg-video-all,
  xserver-xorg-input-all,

@@ -9,8 +9,9 @@ clayos-base (0.1.0) trixie; urgency=medium
     released after the last Debian release.
   * unattended-upgrades and apt-listchanges, so a machine nobody sits in
     front of still takes security updates, and still says what changed.
-  * Per-vendor Wi-Fi firmware, both GRUB firmware payloads, X graphics
-    and input drivers, and a few conveniences are Recommends.
+  * Per-vendor Wi-Fi firmware (Intel, Realtek, Atheros, Broadcom via
+    firmware-brcm80211, MediaTek), both GRUB firmware payloads, X
+    graphics and input drivers, and a few conveniences are Recommends.
   * Core command-line tools an administrator expects to find.
 
  -- CLAYOS contributors <clayos@clayos.example>  Sat, 17 Oct 2026 00:00:00 +0000
