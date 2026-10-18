@@ -33,7 +33,7 @@ stage=${2:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir>}
 work=/clayos-build/rootfs
 printf '== c2-make-rootfs: mmdebstrap into %s\n' "$work"
 rm -rf "$work" "$stage"
-mkdir -p "$work" "$(dirname "$stage")"
+mkdir -p "$work" "$stage"
 
 # No --mode: the default is right. Measured, both alternatives in this container:
 #   --mode=unshare  -> "E: unshare syscall failed: Operation not permitted" (no user
