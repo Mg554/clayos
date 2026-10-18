@@ -415,7 +415,7 @@ snapshot_files >"$tmp_files_after"
 # Files that dpkg cannot attribute to a manifest, because a postinst creates them at run time
 # and never declares them. Measured: on a clayos-base + clayos-desktop install/purge cycle
 # exactly these appear, every one of them created by Debian's own systemd or adduser, and all
-# of them recreated by any reinstall of those packages. The list is these six paths, not a
+# of them recreated by any reinstall of those packages. The list is these four paths, not a
 # pattern: a wildcard such as "/etc/*" would hide the very thing this check exists to catch
 # (/etc/clayos-mutation-marker), which is the whole reason the mutation proof works.
 : >"$tmp_files_runtime"
