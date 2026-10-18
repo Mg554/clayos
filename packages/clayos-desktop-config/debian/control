@@ -46,6 +46,20 @@ Architecture: all
 #      wireplumber, xdg-desktop-portal-wlr, network-manager: the session itself.
 #   3. fonts-noto-core is the Latin default that already exists and must not be broken;
 #      fonts-hosny-amiri (Amiri) is the Arabic family CLAYOS renders Arabic with.
+#   4. wl-clipboard and brightnessctl, because this package's sway config BINDS keys to
+#      `wl-copy` and `brightnessctl`. A keybinding to a binary that is not installed does not
+#      complain: the key does nothing, and a user presses it and concludes the hardware is
+#      broken. Shipping the config means shipping what it calls.
+#
+# MEASURED, and the reason two names in this list are not what you would guess:
+#   * the notification daemon is `mako-notifier`, and the BINARY it ships is `mako`. The
+#     package called `mako` does not exist in trixie at all — apt says "Depends: mako but it
+#     is not installable". The config says `exec mako`, which is right; only the Depends
+#     entry was wrong.
+#   * `nm-applet` does not exist in trixie either (the package is network-manager-gnome), and
+#     it is deliberately NOT a dependency: the waybar config already carries a network module,
+#     and a GTK applet in a sway session is a second tray showing the same thing. One network
+#     indicator, not two.
 Depends: ${misc:Depends},
  sway,
  greetd,
@@ -53,7 +67,7 @@ Depends: ${misc:Depends},
  waybar,
  foot,
  fuzzel,
- mako,
+ mako-notifier,
  swayidle,
  swaylock,
  grim,
@@ -62,6 +76,8 @@ Depends: ${misc:Depends},
  wireplumber,
  xdg-desktop-portal-wlr,
  network-manager,
+ wl-clipboard,
+ brightnessctl,
  fonts-noto-core,
  fonts-hosny-amiri
 Description: CLAYOS sway desktop, configured
