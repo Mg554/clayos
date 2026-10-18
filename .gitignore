@@ -19,13 +19,26 @@
 *.postinst.debhelper
 *.postrm.debhelper
 *.prerm.debhelper
-*.lintian-overrides
 
 # debhelper's per-package staging and logs (debian/<package>/ and debian/.debhelper/)
 .debhelper
 .debhelper.log
 files
+files.*
 *.substvars
+debian/debhelper-build-stamp
+debian/changelog.Debian.gz
+# The staging tree debhelper builds in debian/<package>/ — but debian/source/ is SOURCE,
+# so it is re-included immediately after. Getting this wrong in either direction is bad:
+# ignoring debian/source/ loses the source format, and forgetting the exclusion commits a
+# whole staged copy of the package.
+/packages/*/debian/*/
+!/packages/*/debian/source/
+
+# NOT ignored, deliberately: debian/*.lintian-overrides is SOURCE. It is the written
+# reason a lintian tag is suppressed, so suppressing the tags without the reasons would be
+# exactly the thing the C1 gate is meant to prevent. C0's .gitignore did list
+# `*.lintian-overrides`, which would have silently dropped the reason from every clone.
 
 # --- live-build (C5) ------------------------------------------------------------
 # `lb config` writes its defaults into the CURRENT directory.
