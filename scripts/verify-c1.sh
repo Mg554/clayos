@@ -172,7 +172,7 @@ env_run() {
 # cannot be picked up even if one exists.
 for p in $PROFILES; do
 	if env_run -- bash -c "cd /clayos/packages/$p && dpkg-buildpackage -us -uc -b" >"$tmp/build-$p.log" 2>&1; then
-		report "C1.1 build $p" 0 "dpkg-buildpackage produced $(ls "$clone/packages"/"$p"_*.deb 2>/dev/null | wc -l) .deb"
+		report "C1.1 build $p" 0 "dpkg-buildpackage produced $(find "$clone/packages" -maxdepth 1 -name "${p}_*.deb" | wc -l) .deb"
 	else
 		report "C1.1 build $p" 1 "build failed: $(grep -E '^dpkg-buildpackage: error|error:' "$tmp/build-$p.log" | tail -1 | cut -c1-110)"
 	fi
@@ -225,7 +225,12 @@ cp "$tmp/deps.txt" "$clone/.c1-deps.txt"
 # are resolved against it: they are OURS, not Debian's. Looking them up in the trixie index
 # reports them missing, which is true and useless; what matters is that clayos-desktop's
 # dependency on "clayos-deskop" (a typo) fails here rather than on a user's machine.
+# shellcheck disable=SC2086
 printf '%s\n' $PROFILES >"$clone/.c1-profiles.txt"
+# The single quotes are deliberate and are the point: $n, $profiles and $missing must be
+# expanded INSIDE the container, not here. Single quotes are how that is said, so the warning
+# suggesting double quotes is exactly backwards for this line.
+# shellcheck disable=SC2016
 if env_run --root -- bash -c '
 	printf "Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie trixie-updates\nComponents: main contrib non-free non-free-firmware\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n" >/etc/apt/sources.list.d/c1.sources
 	rm -f /etc/apt/sources.list.d/debian.sources
@@ -259,7 +264,7 @@ rm -f "$clone/.c1-deps.txt" "$clone/.c1-profiles.txt"
 # --- C1.3 lintian ----------------------------------------------------------------
 rule "C1.3"
 for p in $PROFILES; do
-	deb=$(ls "$clone/packages"/"$p"_*.deb 2>/dev/null | head -1)
+	deb=$(find "$clone/packages" -maxdepth 1 -name "${p}_*.deb" | head -1)
 	if [ -z "$deb" ]; then
 		report "C1.3 lintian $p" 1 "no .deb to lint (C1.1 failed)"
 		continue
@@ -302,7 +307,7 @@ done
 # --- C1.4 and C1.5 install then remove, in a fresh debian:trixie container ---------
 rule "C1.4 / C1.5"
 for p in $PROFILES; do
-	deb=$(ls "$clone/packages"/"$p"_*.deb 2>/dev/null | head -1)
+	deb=$(find "$clone/packages" -maxdepth 1 -name "${p}_*.deb" | head -1)
 	if [ -z "$deb" ]; then
 		report "C1.4 install $p" 1 "no .deb (C1.1 failed)"
 		report "C1.5 remove $p" 1 "skipped: nothing installed"

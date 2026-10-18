@@ -90,7 +90,7 @@ resolve_chain() { # profile
 			esac
 			resolved="$resolved $p"
 			deps=$(dpkg-deb -f /clayos-packages/"$p"_*.deb Depends 2>/dev/null |
-				sed 's/^Depends: *//' | tr ',|' '\n\n' | tr -s ' ' '\n' |
+				sed 's/^Depends: *//' | tr ',|' '\n' | tr -s ' ' '\n' |
 				sed 's/ (.*//' | grep '^clayos-' | LC_ALL=C sort -u)
 			next="$next $deps"
 		done
@@ -102,7 +102,11 @@ resolve_chain() { # profile
 chain=$(resolve_chain "$profile")
 debs=""
 for p in $chain; do
-	f=$(ls /clayos-packages/"$p"_*.deb 2>/dev/null | head -1)
+	# A glob into an array, not `ls | head -1`: the array keeps a filename with a space
+	# or a bracket in it intact, and an empty result means "not built", not "no match".
+	debs_for=("/clayos-packages/$p"_*.deb)
+	f=
+	[ -f "${debs_for[0]}" ] && f=${debs_for[0]}
 	[ -n "$f" ] || {
 		printf 'RESULT fail no .deb for %s (resolved chain: %s)\n' "$p" "$chain"
 		exit 1
@@ -116,6 +120,8 @@ cd /clayos-packages || exit 1
 printf 'installing:%s\n' "$debs"
 
 # --- C1.4 install --------------------------------------------------------------
+# $debs is a list of paths built one word at a time above; the splitting is wanted here.
+# shellcheck disable=SC2086
 apt-get install -y $debs >/tmp/install.log 2>&1
 rc=$?
 if [ "$rc" -ne 0 ]; then
@@ -138,7 +144,7 @@ declared=$(
 		dpkg-deb -f /clayos-packages/"$p"_*.deb Depends 2>/dev/null | sed 's/^Depends: *//'
 		dpkg-deb -f /clayos-packages/"$p"_*.deb Recommends 2>/dev/null | sed 's/^Recommends: *//'
 	done |
-		tr ',|' '\n\n' | tr -s ' ' '\n' |
+		tr ',|' '\n' | tr -s ' ' '\n' |
 		grep -vE '^$|\(|\[|^\|' | LC_ALL=C sort -u
 )
 for dep in $declared; do
@@ -151,6 +157,7 @@ printf 'DECLARED %s count=%s missing=%s\n' "$profile" "$(printf '%s\n' "$declare
 [ "$missing" -eq 0 ] || bad "$missing declared dependencies were not installed"
 
 # --- C1.5 remove ----------------------------------------------------------------
+# shellcheck disable=SC2086
 apt-get purge -y $chain >/tmp/purge.log 2>&1
 # Two passes. Measured: the first pass removes what it can reach, and a package that
 # becomes removable as a result is only collected on the next one.
