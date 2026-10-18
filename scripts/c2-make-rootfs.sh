@@ -84,10 +84,11 @@ chroot_run apt-get install -y --no-install-recommends \
 # "E: Unsupported file /clayos/packages/clayos-base_0.1.0_amd64.deb given on commandline",
 # which is the same error C1 recorded and the reason c1-install-check.sh does the same thing.
 mkdir -p "$work/tmp/clayos-pkgs"
-cp "$clone"/packages/clayos-base_*.deb "$clone"/packages/clayos-desktop_*.deb "$work/tmp/clayos-pkgs/"
+cp "$clone"/packages/clayos-base_*.deb "$clone"/packages/clayos-desktop_*.deb \
+	"$clone"/packages/clayos-desktop-config_*.deb "$work/tmp/clayos-pkgs/"
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	sh -c 'cd /tmp/clayos-pkgs && apt-get install -y ./clayos-base_*.deb ./clayos-desktop_*.deb'
+	sh -c 'cd /tmp/clayos-pkgs && apt-get install -y ./clayos-base_*.deb ./clayos-desktop_*.deb ./clayos-desktop-config_*.deb'
 
 printf '== c2-make-rootfs: initramfs, and a user with no password\n'
 chroot_run update-initramfs -u -k all
