@@ -26,8 +26,13 @@
 files
 files.*
 *.substvars
+# A pattern containing a separator is anchored to the directory holding the .gitignore, so
+# `debian/debhelper-build-stamp` would only ever match at the repository root. These are
+# the real paths, and the leading slash is what makes them mean what they look like.
 debian/debhelper-build-stamp
 debian/changelog.Debian.gz
+/packages/*/debian/debhelper-build-stamp
+/packages/*/debian/changelog.Debian.gz
 # The staging tree debhelper builds in debian/<package>/ — but debian/source/ is SOURCE,
 # so it is re-included immediately after. Getting this wrong in either direction is bad:
 # ignoring debian/source/ loses the source format, and forgetting the exclusion commits a
