@@ -373,11 +373,18 @@ for p in $PROFILES; do
 	fi
 	size=$(grep -m1 '^SIZE ' "$tmp/install-$p.log" 2>/dev/null || true)
 	residue=$(grep -m1 '^RESIDUE ' "$tmp/install-$p.log" 2>/dev/null || true)
-	if [ "$rc_run" -eq 0 ] && [ -n "$size" ]; then
+	# Judge the INSTALL on the install's own evidence, never on the check script's exit code.
+	# Measured: rc_run is the whole script's status, so a failure three checks later — the
+	# residue, or the filesystem — was reported as "C1.4 install <profile>" with an EMPTY
+	# detail, because there was no install failure to quote. An install check that fails for
+	# a reason it cannot name is worse than no install check. The script exits 1 immediately
+	# after an install failure, so "a SIZE line exists AND apt-get install exited 0" is the
+	# install's own verdict.
+	if [ -n "$size" ] && grep -q '^RESULT ok   apt-get install exited 0' "$tmp/install-$p.log" 2>/dev/null; then
 		report "C1.4 install $p" 0 "${size#SIZE }"
 	else
 		report "C1.4 install $p" 1 \
-			"$(grep -m1 '^RESULT fail' "$tmp/install-$p.log" 2>/dev/null | cut -c1-110)$(grep -m1 '^E:' "$tmp/install-$p.log" 2>/dev/null | cut -c1-90)"
+			"$(grep -m1 '^RESULT fail  apt-get install' "$tmp/install-$p.log" 2>/dev/null | cut -c1-110)$(grep -m1 '^E:' "$tmp/install-$p.log" 2>/dev/null | cut -c1-90)"
 	fi
 	if grep -q '^RESULT fail' "$tmp/install-$p.log" 2>/dev/null; then
 		report "C1.5 remove $p" 1 \
@@ -385,7 +392,10 @@ for p in $PROFILES; do
 	elif [ -n "$residue" ]; then
 		report "C1.5 remove $p" 0 "${residue#RESIDUE }"
 	else
-		report "C1.5 remove $p" 1 "the check never reported a RESIDUE line, so the uninstall path was not measured"
+		# No RESIDUE line AND no RESULT fail line: the check script died before it could say
+		# anything (an unbound variable, a truncated container). Its exit status is the only
+		# evidence left, so keep it rather than reporting an unexplained pass-shaped failure.
+		report "C1.5 remove $p" 1 "the check script exited $rc_run without reporting a RESIDUE line, so the uninstall path was never measured"
 	fi
 done
 

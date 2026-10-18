@@ -415,15 +415,19 @@ snapshot_files >"$tmp_files_after"
 # Files that dpkg cannot attribute to a manifest, because a postinst creates them at run time
 # and never declares them. Measured: on a clayos-base + clayos-desktop install/purge cycle
 # exactly these appear, every one of them created by Debian's own systemd or adduser, and all
-# of them recreated by any reinstall of those packages. The list is these four paths, not a
+# of them recreated by any reinstall of those packages. The list is these five paths, not a
 # pattern: a wildcard such as "/etc/*" would hide the very thing this check exists to catch
-# (/etc/clayos-mutation-marker), which is the whole reason the mutation proof works.
+# (/etc/clayos-mutation-marker), which is the whole reason the mutation proof works. The
+# fifth was added because the mutation proof caught it — with the filter broken by the mawk
+# FNR behaviour below, the list had only four and /var/lib/systemd/catalog/database was
+# reported as unowned; it was in the measured list all along and I had left it out.
 : >"$tmp_files_runtime"
 cat <<'RUNTIME' >"$tmp_files_runtime"
 /etc/machine-id
 /etc/shadow-
 /etc/gshadow-
 /var/lib/systemd/deb-systemd-helper-enabled
+/var/lib/systemd/catalog/database
 RUNTIME
 LC_ALL=C sort -u "$tmp_files_before" -o "$tmp_files_before"
 LC_ALL=C sort -u "$tmp_files_after" -o "$tmp_files_after"
@@ -433,9 +437,17 @@ comm -13 "$tmp_files_before" "$tmp_files_after" >"$tmp_files_new"
 # survived the exclusion and the check's result depended on whether that file happened to be
 # created in a given run. Measured: the same profile was green once and would have been red
 # the next time.
-awk 'NR==FNR { rt[$0]=1; next }
-     { hit=0; for (r in rt) if ($0==r || index($0, r "/")==1) { hit=1; break } if (!hit) print }' \
-	"$tmp_files_runtime" < <(comm -23 "$tmp_files_new" "$tmp_files_owned") >"$tmp_files_unowned"
+#
+# The exclusion list is read in BEGIN, NOT with the `NR==FNR` idiom. Measured: mawk does not
+# reset FNR when the next input is not seekable, and the second input here is a process
+# substitution — i.e. a pipe. So NR and FNR stayed equal for every line, every line hit
+# `next`, and the filter printed NOTHING at all: unowned=0 while /etc/clayos-mutation-marker
+# was sitting in the list, one line above. A filter that silently excludes everything is
+# worse than no filter, and this one was hiding the exact file it exists to catch.
+awk -v rtfile="$tmp_files_runtime" '
+	BEGIN { while ((getline line < rtfile) > 0) rt[line]=1 }
+	{ hit=0; for (r in rt) if ($0==r || index($0, r "/")==1) { hit=1; break } if (!hit) print }
+' < <(comm -23 "$tmp_files_new" "$tmp_files_owned") >"$tmp_files_unowned"
 n_new=$(grep -c . "$tmp_files_new" || true)
 n_unowned=$(grep -c . "$tmp_files_unowned" || true)
 printf 'FILES %s appeared=%s unowned_by_dpkg=%s\n' "$profile" "$n_new" "$n_unowned"
