@@ -260,7 +260,17 @@ if env_run --root -- bash -c '
 			;;
 		esac
 		c=$(apt-cache policy "$n" 2>/dev/null | sed -n "s/^  Candidate: //p")
-		[ -n "$c" ] || { echo "MISSING $n"; missing=$((missing+1)); }
+		# An empty Candidate line and "(none)" are BOTH failures, and the difference
+		# matters. Measured by the mutation proof: an empty line means apt has never heard
+		# of the name, while a candidate of "(none)" means the name IS known to the archive
+		# but has no installation candidate in the components enabled here —
+		# firmware-ralink is exactly that case. A check that only tests for an empty line
+		# therefore passes a package that cannot be installed, which is the one thing this
+		# check exists to prevent. (Double quotes, not single, because this whole script is
+		# inside a single-quoted bash -c argument and must not contain a bare quote.)
+		case "$c" in
+		"" | "(none)") echo "MISSING $n (candidate=${c:-no such package})"; missing=$((missing + 1)) ;;
+		esac
 	done < /clayos/.c1-deps.txt
 	echo "MISSING_COUNT $missing"
 	exit 0' >"$tmp/names.log" 2>&1; then
