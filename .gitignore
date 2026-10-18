@@ -72,3 +72,6 @@ aptly-public/
 # scripts/verify-c0.sh clones into a temp dir and cleans up after itself; this entry
 # only exists so an interrupted run cannot leave a stray clone inside the tree.
 /.clayos-tmp/
+# --- C2 gate outputs: the disk images and staging trees --------------------
+# The image is an output of a build, not source; nothing under here may be committed.
+/build/
