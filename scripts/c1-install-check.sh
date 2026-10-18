@@ -67,6 +67,14 @@ printf 'baseline: %s packages (fresh debian:trixie + sudo, as a real CLAYOS mach
 
 dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' | LC_ALL=C sort >/tmp/before.list
 
+# Scratch files for the filesystem comparison. All inside the container's own /tmp, which the
+# snapshot deliberately prunes.
+tmp_files_before=/tmp/files-before.txt
+tmp_files_after=/tmp/files-after.txt
+tmp_files_owned=/tmp/files-owned.txt
+tmp_files_new=/tmp/files-new.txt
+tmp_files_unowned=/tmp/files-unowned.txt
+
 # --- the chain to install ------------------------------------------------------
 # `apt-get install ./clayos-desktop.deb` ALONE fails, measured: "Depends: clayos-base but it
 # is not installable", because a package named on the command line as a file is the only
@@ -173,10 +181,27 @@ if [ "$left_clayos" -eq 0 ]; then ok "no clayos-* package is left installed"; el
 	bad "$left_clayos clayos-* package(s) survived the purge"
 fi
 
-# 2. no file owned by a CLAYOS package survives
+# 2. no file left behind that dpkg does not own
+#
+# Measured by the mutation proof: the first version of this check asked dpkg for the file
+# list of the clayos packages and PASSED while a postinst was leaving /etc/clayos-mutation-
+# marker on disk forever. `dpkg-query -L` only knows a package's declared manifest; it has no
+# idea a maintainer script wrote something. The check was passing while the exact thing it
+# exists to catch was happening.
+#
+# So: snapshot the filesystem BEFORE the install, snapshot it again after the uninstall, and
+# require every file that appeared to be owned by a package dpkg knows about. That catches
+# anything a maintainer script wrote, ours or a dependency's.
+snapshot_files() {
+	find / -xdev \
+		\( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp \
+		-o -path /var/cache/apt -o -path /var/lib/apt/lists -o -path /var/log \) -prune \
+		-o -type f -print 2>/dev/null | LC_ALL=C sort
+}
+snapshot_files >"$tmp_files_before"
 stray=$(dpkg-query -L 'clayos-*' 2>/dev/null | grep -c . || true)
-if [ "$stray" -eq 0 ]; then ok "no file owned by a clayos-* package remains"; else
-	bad "$stray file path(s) from clayos-* packages still exist: $(dpkg-query -L 'clayos-*' 2>/dev/null | head -3 | tr '\n' ' ')"
+if [ "$stray" -eq 0 ]; then ok "no clayos-* package lists any file as still installed"; else
+	bad "$stray file path(s) still listed for clayos-* packages: $(dpkg-query -L 'clayos-*' 2>/dev/null | head -3 | tr '\n' ' ')"
 fi
 
 # 3. apt has nothing left that it is willing to remove
@@ -215,6 +240,23 @@ while read -r p; do
 	printf '      UNEXPLAINED residue: %s (priority=%s, nothing installed needs it)\n' "$p" "${prio:-?}"
 	unjustified=$((unjustified + 1))
 done </tmp/residue.txt
+# The second half of the filesystem check: everything that appeared, minus everything dpkg
+# owns, must be empty.
+snapshot_files >"$tmp_files_after"
+dpkg-query -L 2>/dev/null | LC_ALL=C sort -u >"$tmp_files_owned"
+LC_ALL=C sort -u "$tmp_files_before" -o "$tmp_files_before"
+LC_ALL=C sort -u "$tmp_files_after" -o "$tmp_files_after"
+comm -13 "$tmp_files_before" "$tmp_files_after" >"$tmp_files_new"
+comm -23 "$tmp_files_new" "$tmp_files_owned" >"$tmp_files_unowned"
+n_new=$(grep -c . "$tmp_files_new" || true)
+n_unowned=$(grep -c . "$tmp_files_unowned" || true)
+printf 'FILES %s appeared=%s unowned_by_dpkg=%s\n' "$profile" "$n_new" "$n_unowned"
+if [ "$n_unowned" -eq 0 ]; then
+	ok "every one of the $n_new file(s) that appeared is owned by a package dpkg knows"
+else
+	bad "$n_unowned file(s) appeared and belong to no package: $(head -3 "$tmp_files_unowned" | tr '\n' ' ')"
+fi
+
 printf 'RESIDUE %s total=%s unexplained=%s\n' "$profile" "$n_residue" "$unjustified"
 if [ "$unjustified" -eq 0 ]; then
 	ok "all $n_residue remaining package(s) are protected by apt policy or still needed by an installed package"
