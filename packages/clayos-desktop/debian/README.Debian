@@ -1,0 +1,46 @@
+clayos-desktop for Debian
+==========================
+
+What this package is: a meta-package. It installs no files of its own beyond the
+automatic /usr/share/doc/clayos-desktop/ documentation, and it has no maintainer
+scripts. Everything it does is require other packages.
+
+Design decisions a user might otherwise not expect
+--------------------------------------------------
+
+**Notifications come from dunst, not mako.** The C1 plan named mako. Measured against the
+real trixie index, mako does not exist in trixie at all, so dunst is used. dunst is what
+sway installations normally use and is in main.
+
+**Three Arabic font families, not one.** "An Arabic font" is not a thing: Amiri is designed
+for Quranic and classical Arabic text, Scheherazade is a Naskh book face, and Arabeyes is a
+display face. A CLAYOS desktop has to render all three kinds of text, so it carries all
+three. The brief named `fonts-amiri`; that package was renamed in Debian and the same
+typeface is now `fonts-hosny-amiri`.
+
+**NVIDIA's proprietary driver is not a dependency, and never will be.** It cannot be
+redistributed with CLAYOS, and installing it silently on a laptop with hybrid graphics
+produces a support incident rather than a working machine. C2 adds it as an explicit,
+documented, reversible opt-in step. Everything needed for Intel and AMD graphics — including
+the modesetting driver for brand-new hardware — is already here.
+
+**No power-management daemon.** upower is included because battery state is not optional on a
+laptop. Beyond that, this package deliberately does not choose between `tlp`,
+`power-profiles-daemon` and doing nothing: those fight over the same hardware, and the right
+answer depends on the machine. C2 measures this instead of shipping a default.
+
+**Xwayland is a Recommends, not a Depends.** A pure Wayland session needs nothing from X.
+Pulling X in unconditionally is how a desktop ends up with three toolkits and a class of bugs
+that come from mixing them.
+
+What it needs from the rest of the system
+----------------------------------------
+
+`clayos-base` is a dependency, which means this package needs Debian's non-free-firmware
+component enabled. See docs/decisions/0002-hardware-agnostic.md and the note in clayos-base's
+own README.Debian.
+
+Licence
+-------
+
+MIT, Copyright (c) 2026 Mg554. See debian/copyright and /LICENSE in the source repository.

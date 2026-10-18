@@ -1,0 +1,19 @@
+clayos-desktop (0.1.0) trixie; urgency=medium
+
+  * First release of the CLAYOS desktop profile.
+  * A complete Wayland session: sway with swaybg, swayidle and swaylock;
+    waybar, foot and fuzzel; greetd with tuigreet; PipeWire with WirePlumber;
+    NetworkManager; and xdg-desktop-portal-wlr.
+  * dunst for notifications. The plan named mako; measured, mako does not
+    exist in trixie, so dunst is used.
+  * Three Arabic font families, because one does not cover Quranic text,
+    body text and display text: fonts-hosny-amiri (which is what
+    "fonts-amiri" meant before it was renamed in Debian),
+    fonts-sil-scheherazade and fonts-arabeyes.
+  * A GPU stack for every vendor: mesa-vulkan-drivers,
+    intel-media-va-driver and va-driver-all. NVIDIA's proprietary
+    driver is deliberately not a dependency.
+  * upower for laptop battery and power state, pavucontrol and
+    alsa-utils for sound, wl-clipboard for the Wayland clipboard.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Sat, 17 Oct 2026 00:00:00 +0000

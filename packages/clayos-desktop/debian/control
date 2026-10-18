@@ -1,0 +1,133 @@
+# clayos-desktop — the desktop profile: a working CLAYOS workstation.
+#
+# A meta-package: no files of its own beyond /usr/share/doc, no maintainer scripts.
+#
+# NOTE ON COMMENTS IN THIS FILE: a `#` comment placed INSIDE a multi-line field ends that
+# field (measured in C1 — dpkg-source then reports the remaining dependency names as
+# "unknown information field"). Every comment here sits BETWEEN fields. There is one
+# Depends field and one Recommends field per stanza, so each one's groups are explained in
+# the comment above it.
+#
+# See docs/decisions/0001-blend-not-distro.md (a blend, not a distribution) and
+# docs/decisions/0002-hardware-agnostic.md (any PC or laptop: Intel, AMD or NVIDIA
+# graphics, desktop or laptop).
+
+Source: clayos-desktop
+Section: x11
+Priority: optional
+Maintainer: CLAYOS contributors <clayos@clayos.example>
+Uploaders: CLAYOS contributors <clayos@clayos.example>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/Mg554/clayos
+
+Package: clayos-desktop
+Architecture: amd64
+License: MIT
+# Groups, in order:
+#   1. clayos-base: firmware, microcode, unattended security updates, core tools.
+#   2. The Wayland desktop itself: sway the compositor, swaybg the wallpaper, swayidle the
+#      idle/lock trigger, swaylock the lock screen. They belong together and a half desktop
+#      is worse than none.
+#   3. The everyday interface: waybar for a status bar, foot for a terminal (it handles
+#      Arabic and right-to-left text properly), fuzzel as the application launcher.
+#   4. Notifications: dunst. The brief asked for mako; measured, mako does not exist in
+#      trixie, so dunst is used instead. It is the notification daemon sway installations
+#      normally use and is in main.
+#   5. Logging in: greetd the greeter, tuigreet its terminal face. Chosen over a
+#      display-manager-with-greeter stack because greetd does one job and has no
+#      configuration language of its own to go wrong.
+#   6. Sound: pipewire-pulse and wireplumber. One audio stack, chosen by what Debian's
+#      current desktop packages use, rather than mixing PulseAudio and PipeWire.
+#   7. Networking: NetworkManager, so Wi-Fi and Ethernet work the same way on every
+#      machine, including the ones whose firmware only lands once non-free-firmware is
+#      enabled.
+#   8. The portal for screensharing under Wayland: xdg-desktop-portal-wlr.
+#   9. Fonts. Latin: fonts-noto-core and fonts-dejavu-core. Arabic: three families, not
+#      one, because no single family covers Quranic text, ordinary body text and display
+#      text well enough — fonts-hosny-amiri (the Amiri typeface, which is what
+#      "fonts-amiri" meant; it was renamed in Debian), fonts-sil-scheherazade for Naskh
+#      book text, and fonts-arabeyes for display. Measured: fonts-amiri and
+#      fonts-noto-naskh-arabic do not exist in trixie.
+#  10. Graphics for every vendor (ADR 0002): mesa-vulkan-drivers covers Intel and AMD over
+#      Vulkan, which is what current software actually uses; intel-media-va-driver for
+#      hardware video acceleration on Intel; va-driver-all for AMD and others. NVIDIA's
+#      proprietary driver is deliberately NOT here — it is not redistributable with
+#      CLAYOS and must never be installed silently on hybrid graphics. It is an opt-in
+#      step in C2, documented and reversible.
+#  11. Everyday hardware control: pavucontrol for sound, alsa-utils for the mixer and
+#      `aplay`, upower for battery and power state (a CLAYOS laptop has to survive being
+#      unplugged), wl-clipboard for the Wayland clipboard.
+Depends: ${misc:Depends},
+ clayos-base,
+ sway,
+ swaybg,
+ swayidle,
+ swaylock,
+ waybar,
+ foot,
+ fuzzel,
+ dunst,
+ greetd,
+ tuigreet,
+ pipewire-pulse,
+ wireplumber,
+ network-manager,
+ xdg-desktop-portal-wlr,
+ fonts-noto-core,
+ fonts-dejavu-core,
+ fonts-hosny-amiri,
+ fonts-sil-scheherazade,
+ fonts-arabeyes,
+ mesa-vulkan-drivers,
+ intel-media-va-driver,
+ va-driver-all,
+ pavucontrol,
+ alsa-utils,
+ upower,
+ wl-clipboard
+# Groups, in order:
+#   1. wofi, the alternative application launcher, for anyone who prefers it to fuzzel.
+#   2. xwayland, so ordinary X11 applications run. Not a Depends: a pure Wayland session
+#      needs nothing, and pulling X in by force is how desktops acquire three toolkits.
+#   3. Bluetooth and Wi-Fi backends and tools: blueman for the laptop case, iwd and
+#      wpasupplicant as NetworkManager's alternatives.
+#   4. xdg-desktop-portal-gtk, so file choosers open for applications that are not GTK.
+#   5. Screen capture under Wayland: wlr-randr for output layout, grim and slurp.
+#   6. Diagnostics and power, for "which GPU is this and is it working" and for battery
+#      life: mesa-utils (glxinfo, vulkaninfo, es2_info), nvtop, powertop.
+#      tlp and power-profiles-daemon are deliberately NOT listed: both fight upower over
+#      power management on a real laptop, and choosing a power policy is a decision for
+#      C2 with a measurement, not a package that arrives by default.
+Recommends: wofi,
+ xwayland,
+ blueman,
+ iwd,
+ wpasupplicant,
+ xdg-desktop-portal-gtk,
+ wlr-randr,
+ grim,
+ slurp,
+ mesa-utils,
+ nvtop,
+ powertop
+Description: desktop profile for CLAYOS
+ A complete Wayland workstation: sway, waybar, foot, greetd, PipeWire and
+ NetworkManager, with Arabic and English fonts and a GPU stack that works
+ on Intel, AMD and NVIDIA machines alike.
+ .
+ This package installs nothing of its own. It is the name you install to get a
+ working desktop, and every entry in it is a decision with a written reason in
+ debian/control.
+ .
+ It brings: the sway compositor with its wallpaper, idle and lock programs;
+ waybar, foot and fuzzel; the greetd greeter with tuigreet; PipeWire with
+ WirePlumber; NetworkManager; the xdg-desktop-portal-wlr portal; Latin and
+ three Arabic font families; Mesa's Vulkan drivers with Intel and VA-API
+ media drivers; and battery, sound and clipboard tools.
+ .
+ It deliberately does not include: NVIDIA's proprietary driver, which is an
+ opt-in step, never a dependency (docs/decisions/0002-hardware-agnostic.md);
+ and a power-management daemon, because that is a decision to make with a
+ measurement rather than a package to install by default.
