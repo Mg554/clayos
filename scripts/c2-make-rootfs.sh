@@ -128,9 +128,11 @@ mkfs.ext4 -q -F -L clayos -d "$work" "$image" "${mb}M"
 handover() {
 	[ -n "${CLAYOS_HOST_UID:-}" ] || return 0
 	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage" 2>/dev/null || true
-	# The IMAGE too. Measured: the first successful build left a 4 GB root-owned image in the
-	# working tree, because only $stage was handed back and the image is a separate file.
-	chown "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "${3:-}" 2>/dev/null || true
+	# The IMAGE too. Measured twice: the first build left a 4 GB root-owned image because
+	# only $stage was handed back, and the fix itself did nothing because inside a shell
+	# FUNCTION ${3:-} is the function's third argument, not the script's. The variable is
+	# the only thing that means what it looks like here.
+	chown "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$image" 2>/dev/null || true
 }
 trap handover EXIT
 handover
