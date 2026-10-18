@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+
+# A meta-package: no build steps, no test suite, nothing to compile. dh's default
+# sequence is correct for this and deliberately not customised.
+%:
+	dh $@
+
+# The three target directories, named so nobody wonders what is being overridden.
+override_dh_auto_build:
+override_dh_auto_test:
+override_dh_auto_install:
+override_dh_auto_clean:

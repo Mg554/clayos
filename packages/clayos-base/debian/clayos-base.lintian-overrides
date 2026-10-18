@@ -1,0 +1,16 @@
+# lintian overrides for clayos-base, with the reason for each. No other tag is
+# suppressed, and this file is the only place a lintian tag is silenced.
+#
+# Format: <package>: <tag>
+
+# Reason: clayos-base is a meta-package. It installs nothing by design — the only files it
+# ships are the automatic /usr/share/doc/clayos-base/{README.Debian,changelog.gz,copyright}
+# that every Debian binary package carries, and the C1 gate asserts that it ships no more
+# than that. `empty-binary-package` exists to catch a package that was supposed to install
+# something and does not; here installing nothing is the whole point, which is stated in
+# ADR 0001 and in debian/README.Debian.
+#
+# The alternative considered and rejected: adding a dummy file (a README in /usr/share/doc
+# outside the automatic set) purely to silence this tag. That would make the package look
+# like something it is not, and would hide the question a reviewer should be asking.
+clayos-base: empty-binary-package

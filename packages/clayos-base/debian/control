@@ -1,0 +1,127 @@
+# clayos-base — the base profile of every CLAYOS machine.
+#
+# A meta-package: it installs no files beyond the automatic /usr/share/doc documentation
+# that every Debian binary package carries, and it has no maintainer scripts. Its entire
+# content is the list of packages it requires, and the reason for each one.
+#
+# NOTE ON THE COMMENTS IN THIS FILE, because it cost a build to find out: a `#` comment
+# placed INSIDE a multi-line field TERMINATES that field. Everything after the comment is
+# parsed as a new field, and dpkg-source reports the dependency names as
+# "unknown information field 'Firmware-Realtek,'". So every comment here sits BETWEEN
+# fields, never inside a field's continuation. There is only one Recommends field per
+# package stanza, so its four groups are explained in the single comment above it.
+#
+# WHY A DEPENDS AND NOT A RECOMMENDS FOR FIRMWARE — measured, in C1: an unsatisfiable
+# Recommends does not break `apt-get install`. apt skips it and exits 0. Firmware in
+# Recommends would therefore give a machine that installs perfectly and then has no Wi-Fi,
+# with nothing in the output to explain it. A Depends that cannot be satisfied fails loudly,
+# which is the better failure. See docs/decisions/0002-hardware-agnostic.md.
+
+Source: clayos-base
+Section: admin
+Priority: optional
+Maintainer: CLAYOS contributors <clayos@clayos.example>
+Uploaders: CLAYOS contributors <clayos@clayos.example>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+# License: MIT is set in the BINARY stanza below, not here: dpkg-genchanges measured that a
+# License field in the SOURCE stanza is an "unknown information field" and warns about it.
+Homepage: https://github.com/Mg554/clayos
+
+Package: clayos-base
+Architecture: amd64
+# Every file in this package is MIT-licensed by this project, so there is no question about
+# who may use it. Debian's default in most components is to leave this unset.
+License: MIT
+# Groups, in order:
+#   1. Hardware support for any PC or laptop (ADR 0002). DEPENDS, not Recommends:
+#      firmware-linux-free (blobs Debian may redistribute), firmware-linux-nonfree and
+#      firmware-misc-nonfree (the non-free-firmware component: recent Wi-Fi, disk and NIC
+#      blobs), amd64-microcode and intel-microcode (errata and speculative-execution
+#      mitigations for CPUs released after the last Debian release — skipping these is how
+#      "works on any PC" quietly becomes "works on any PC except the newest machines").
+#   2. Security updates without a human. unattended-upgrades, because the machine is not
+#      always attended, and apt-listchanges, because apt's changelog-on-upgrade needs it:
+#      what changed, in readable form, before it changed.
+#   3. The floor of tools an administrator expects to find: TLS certificates, locales
+#      (CLAYOS is Arabic + English and a machine with one locale cannot switch), timezone
+#      data, sudo, an editor or two, file, man pages, bash completion, a process viewer for
+#      machines with no desktop, curl and wget, rsync (what the C3 backups use), git, jq
+#      (every server profile needs it), tmux (survives a dropped connection to the machine
+#      you are administering), gnupg and unzip.
+# Requires CLAYOS to enable Debian's non-free-firmware component. That mechanism is a
+# configuration package and is NOT built yet (C1 is meta-packages only), so this package
+# cannot install on a stock main-only Debian. Recorded, not worked around: see
+# debian/README.Debian and the C1 notes.
+Depends: ${misc:Depends},
+ firmware-linux-free,
+ firmware-linux-nonfree,
+ firmware-misc-nonfree,
+ amd64-microcode,
+ intel-microcode,
+ unattended-upgrades,
+ apt-listchanges,
+ ca-certificates,
+ locales,
+ tzdata,
+ sudo,
+ less,
+ nano,
+ vim-tiny,
+ file,
+ man-db,
+ manpages,
+ bash-completion,
+ htop,
+ curl,
+ wget,
+ rsync,
+ git,
+ jq,
+ tmux,
+ gnupg,
+ unzip
+# Groups, in order:
+#   1. Per-vendor Wi-Fi firmware. Recommends, not Depends: large, and a machine with no
+#      Realtek network card should not carry Realtek firmware. There is no correctness risk
+#      in this choice, because an unsatisfiable Recommends does not fail the install.
+#      firmware-ralink is deliberately absent: measured, it does not exist in trixie.
+#   2. Graphics and input for a plain X session on any adapter, including the modesetting
+#      driver on hardware newer than any dedicated X driver. Recommends: a headless server
+#      has no use for them.
+#   3. Both firmware interfaces. GRUB's UEFI and BIOS payloads are separate packages, and a
+#      BIOS-only machine must not be a machine CLAYOS breaks.
+#   4. A couple of things that are not essential but are a shame to have to install by hand.
+Recommends: firmware-iwlwifi,
+ firmware-realtek,
+ firmware-atheros,
+ firmware-brcm80211,
+ firmware-broadcom,
+ firmware-mediatek,
+ xserver-xorg-video-all,
+ xserver-xorg-input-all,
+ grub-efi-amd64-bin,
+ grub-pc-bin,
+ efibootmgr,
+ mtools,
+ dosfstools,
+ p7zip-full
+Description: base profile for every CLAYOS machine
+ Hardware support that does not depend on which PC this is, security
+ updates that do not need anyone present, and the floor of tools an
+ administrator expects.
+ .
+ This package installs nothing of its own. It exists so that one
+ installable name means "a CLAYOS machine", and so that adding a
+ requirement to every CLAYOS machine is a change to one file with a
+ written reason, rather than a change to four profiles that have to be
+ kept in step by hand.
+ .
+ It covers firmware and CPU microcode for Intel, AMD and the common
+ Wi-Fi vendors; unattended security updates; and the core command-line
+ tools.
+ .
+ It deliberately does not cover a desktop (clayos-desktop), a server
+ (clayos-server), or anything specific to one CPU vendor, one graphics
+ vendor or one machine.

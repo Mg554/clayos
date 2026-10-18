@@ -1,0 +1,46 @@
+clayos-base for Debian
+======================
+
+What this package is: a meta-package. It installs no files of its own beyond the
+automatic /usr/share/doc/clayos-base/ documentation that every Debian binary package
+carries, and it has no maintainer scripts. Its entire content is the list of packages it
+requires.
+
+Why it exists: "a CLAYOS machine" should be one installable name. Adding a requirement
+that belongs on every CLAYOS machine is then a change to one file, with a written reason,
+instead of a change to four profiles that have to be kept in step by hand.
+
+What it requires, and why each group is in the group it is in
+-------------------------------------------------------------
+
+Firmware and CPU microcode are DEPENDS, not Recommends. This is deliberate and measured:
+an unsatisfiable Recommends does not break `apt-get install` — apt skips it and exits 0 —
+so firmware in Recommends would produce a machine that installs perfectly and then has no
+Wi-Fi, with nothing in the output to explain it. See docs/decisions/0002-hardware-agnostic.md.
+
+The per-vendor Wi-Fi firmware families are Recommends, because they are large and a machine
+with no Realtek network card should not carry Realtek firmware.
+
+Core command-line tools are DEPENDS because a CLAYOS machine is expected to be
+administrable from a terminal, including over SSH on a headless server.
+
+NVIDIA's proprietary driver is NOT listed here and is not listed in any profile. It cannot
+be redistributed by CLAYOS, and installing it silently on a machine with hybrid graphics is
+a support incident. It is an opt-in step in C2, documented and reversible.
+
+Known gap
+---------
+
+This package cannot be installed on a stock main-only Debian, because five of its Depends
+(firmware-linux-nonfree, firmware-misc-nonfree, amd64-microcode, intel-microcode and, via
+clayos-desktop, va-driver-all) live in Debian's non-free-firmware component.
+
+CLAYOS enables that component (ADR 0002), and the configuration package that does so is not
+built yet — C1 is meta-packages only. Until it exists, the installable form of a CLAYOS
+system is the ISO. This is recorded as an open item rather than worked around; see
+/mnt/WD/clayos-supervision/c1/NOTES.md.
+
+Licence
+-------
+
+MIT, Copyright (c) 2026 Mg554. See debian/copyright and /LICENSE in the source repository.

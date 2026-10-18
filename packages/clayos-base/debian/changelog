@@ -1,0 +1,16 @@
+clayos-base (0.1.0) trixie; urgency=medium
+
+  * First release of the CLAYOS base profile.
+  * Hardware support for any PC or laptop: firmware-linux-free,
+    firmware-linux-nonfree and firmware-misc-nonfree are Depends, so a
+    machine that installs this has the blobs its hardware needs, rather
+    than discovering later that its Wi-Fi does not work (ADR 0002).
+  * amd64-microcode and intel-microcode are Depends, for errata on CPUs
+    released after the last Debian release.
+  * unattended-upgrades and apt-listchanges, so a machine nobody sits in
+    front of still takes security updates, and still says what changed.
+  * Per-vendor Wi-Fi firmware, both GRUB firmware payloads, X graphics
+    and input drivers, and a few conveniences are Recommends.
+  * Core command-line tools an administrator expects to find.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Sat, 17 Oct 2026 00:00:00 +0000
