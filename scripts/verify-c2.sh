@@ -243,6 +243,15 @@ boot_and_collect() { # out-file, seconds, gpu-label, extra-qemu-args...
 	# Hard timeout on QEMU (supervisor note C2-12): the gate must never hang on a silent guest.
 	# Use timeout with --kill-after so a hung QEMU cannot hold 3 GB for 42 minutes.
 	# The serial console (ttyS0) is always written to a file for diagnosis of silent guests.
+	# EACH BOOT GETS A FRESH COPY of the image. The guest WRITES to its disk: the first
+	# boot logs in, installs nothing, and the self-test's uninstall test REMOVES
+	# clayos-desktop-config. Booting the same file twice therefore starts the second boot
+	# from a machine whose configuration package is already gone, and the second boot's
+	# greeter is greetd's own rather than CLAYOS's. The copy is from the pristine build
+	# output, not from the previous boot's file.
+	boot_image="$tmp/boot-$label.img"
+	cp "$clone/build/c2.img" "$boot_image" 2>/dev/null || cp "$image" "$boot_image"
+
 	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
 		-kernel "$kern" -initrd "$initrd" \
@@ -253,7 +262,7 @@ boot_and_collect() { # out-file, seconds, gpu-label, extra-qemu-args...
 		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 		"${gpu_args[@]}" \
-		-drive "file=$image,if=virtio,format=raw" \
+		-drive "file=$boot_image,if=virtio,format=raw" \
 		"$@" >"$tmp/qemu-console-$label.log" 2>&1 &
 	qemu_pid=$!
 	# A ps snapshot DURING the run: the guest is logging in then, and the password is the
@@ -316,7 +325,8 @@ uninstall: remove restores greetd's config
 uninstall: purge restores greetd's config
 uninstall: purge after an admin edit restores greetd's config
 uninstall leaves no file behind
-uninstall leaves no diversion"
+uninstall leaves no diversion
+uninstall: purge leaves no diversion"
 
 report_file="$tmp/selftest.txt"
 : >"$report_file"
@@ -414,7 +424,9 @@ for label in virtio-gpu std-vga; do
 	fi
 	png="$artifacts/screenshot-$label.png"
 	if extract_shot "$rf" "$label" "$png"; then
-		if "$project_root/scripts/clayos-c2-pngcheck" "$png"; then
+		if [ ! -x "$project_root/scripts/clayos-c2-pngcheck" ]; then
+			report "screenshot on $label is not blank" 1 "the PNG checker is not executable, so the picture was not measured: $png"
+		elif "$project_root/scripts/clayos-c2-pngcheck" "$png"; then
 			report "screenshot on $label is not blank" 0 "$(wc -c <"$png") bytes, $png"
 		else
 			report "screenshot on $label is not blank" 1 "the PNG is one flat colour (or unreadable): $png"

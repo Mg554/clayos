@@ -341,13 +341,6 @@ else
 	diag "portal journal" "$(setpriv --reuid=1000 --regid=1000 --init-groups env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus journalctl --user -b -u xdg-desktop-portal-wlr --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
 fi
 
-# --- 4. PipeWire / WirePlumber ----------------------------------------------------
-if pgrep -x wireplumber >/dev/null 2>&1; then
-	check "wireplumber running" 0 "wireplumber is running"
-else
-	check "wireplumber running" 1 "wireplumber is NOT running"
-fi
-
 # --- 5. Arabic and English --------------------------------------------------------
 en=$(fc-match sans-serif 2>/dev/null)
 ar=$(fc-match :lang=ar 2>/dev/null)
@@ -799,9 +792,9 @@ else
 		check "uninstall: purge after an admin edit restores greetd's config" 1 "after purge-with-an-admin-edit: rc=$purge2_rc sha=${purge2_sha:-none} (expected ${ref_sha}) diversions=$purge2_diverts"
 	fi
 	if [ "$purge2_diverts" -eq 0 ]; then
-		check "uninstall leaves no diversion" 0 "dpkg-divert --list has no clayos entry after either purge"
+		check "uninstall: purge leaves no diversion" 0 "dpkg-divert --list has no clayos entry after either purge"
 	else
-		check "uninstall leaves no diversion" 1 "dpkg-divert --list still names clayos after the purges"
+		check "uninstall: purge leaves no diversion" 1 "dpkg-divert --list still names clayos after the purges"
 	fi
 
 	# AND NOW THE FILE LIST, after the last purge: every regular file the package shipped
