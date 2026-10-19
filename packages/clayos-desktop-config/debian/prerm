@@ -1,0 +1,21 @@
+#!/bin/sh
+# An EMPTY prerm, and that is the whole point of it.
+#
+# config-package-dev puts the undivert in prerm, not in postrm: the file has to be un-displaced
+# BEFORE dpkg removes our config.toml.clayos, or dpkg-divert is left pointing at a file that no
+# longer exists and greetd's original never comes back. Measured in the built .deb:
+#
+#   dh_configpackage:  autoscript($package, "prerm", "displace.sh.in", ...)
+#                      ... (there is no autoscript(...,"postrm",...) in it)
+#
+# But dh only writes a maintainer script that EXISTS in debian/. With this file absent the
+# package shipped with a postinst and NO prerm, so nothing would ever un-divert: remove and
+# purge would leave greetd's config at /etc/greetd/config.toml.clayos-orig for good. Measured:
+# `dpkg-deb --ctrl-tarfile clayos-desktop-config_0.1.0_all.deb` listed postinst only.
+#
+# So this is a placeholder for the tool, not a hand-written diversion. dh_configpackage fills
+# it in, and the hand-written preinst/postrm of the previous attempt stay deleted: they were
+# what put greetd's own config on a machine with no login screen (note C2-5).
+set -e
+#DEBHELPER#
+exit 0
