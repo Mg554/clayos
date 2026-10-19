@@ -192,13 +192,29 @@ fi
 
 # --- 3. the session's own processes ------------------------------------------------
 # read from the machine: what is running, not what the config asked for.
-for proc in sway waybar mako xdg-desktop-portal-wlr; do
+for proc in sway waybar mako; do
 	if pgrep -x "$proc" >/dev/null 2>&1; then
 		check "$proc running in the session" 0 "$proc is running"
 	else
 		check "$proc running in the session" 1 "$proc is NOT running"
 	fi
 done
+# xdg-desktop-portal-wlr runs as a systemd user service; its process name under systemd
+# is not necessarily the same as the unit name. Use systemctl --user to check the unit
+# state, and fall back to pgrep of the actual binary path.
+portal_active=no
+if systemctl --user is-active xdg-desktop-portal-wlr.service 2>/dev/null | grep -q active; then
+	portal_active=yes
+elif pgrep -f 'xdg-desktop-portal-wlr' 2>/dev/null | grep -q .; then
+	portal_active=yes
+fi
+if [ "$portal_active" = yes ]; then
+	check "xdg-desktop-portal-wlr running in the session" 0 "xdg-desktop-portal-wlr.service is active (or the binary is running)"
+else
+	check "xdg-desktop-portal-wlr running in the session" 1 "xdg-desktop-portal-wlr is NOT running"
+	diag "portal unit state" "$(systemctl --user status xdg-desktop-portal-wlr.service --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
+	diag "portal journal" "$(journalctl --user -b -u xdg-desktop-portal-wlr --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
+fi
 
 # --- 3b. exactly one bar, and it is ours ------------------------------------------
 # `bar bar-0 { mode invisible }` in 50-clayos.conf is supposed to stop Debian's default
@@ -258,12 +274,21 @@ if [ "$logged_in" != yes ]; then
 	rm -f "$sway_probe"
 fi
 
-if ! pgrep -x xdg-desktop-portal-wlr >/dev/null 2>&1; then
-	# The portal dies on startup and says so in the user journal, which nobody outside the
-	# session can see. Ask it.
-	diag "portal's journal" "$(setpriv --reuid=1000 --regid=1000 --init-groups \
-		env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
-		journalctl --user -b --no-pager 2>/dev/null | tail -6 | tr '\n' ' ')"
+# xdg-desktop-portal-wlr runs as a systemd user service; its process name under systemd
+# is not necessarily the same as the unit name. Use systemctl --user to check the unit
+# state, and fall back to pgrep of the actual binary path.
+portal_active=no
+if systemctl --user is-active xdg-desktop-portal-wlr.service 2>/dev/null | grep -q active; then
+	portal_active=yes
+elif pgrep -f 'xdg-desktop-portal-wlr' 2>/dev/null | grep -q .; then
+	portal_active=yes
+fi
+if [ "$portal_active" = yes ]; then
+	check "xdg-desktop-portal-wlr running in the session" 0 "xdg-desktop-portal-wlr.service is active (or the binary is running)"
+else
+	check "xdg-desktop-portal-wlr running in the session" 1 "xdg-desktop-portal-wlr is NOT running"
+	diag "portal unit state" "$(systemctl --user status xdg-desktop-portal-wlr.service --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
+	diag "portal journal" "$(journalctl --user -b -u xdg-desktop-portal-wlr --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
 fi
 
 # --- 4. PipeWire / WirePlumber ----------------------------------------------------
