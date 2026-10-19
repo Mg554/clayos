@@ -41,6 +41,18 @@ in_chroot() { chroot "$root" /usr/bin/env DEBIAN_FRONTEND=noninteractive PATH=/u
 sha() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1 || echo MISSING; }
 diversions() { in_chroot dpkg-divert --list 2>/dev/null | grep -c clayos || true; }
 
+# What the directory looks like right now. Printed at every step, because the failure mode
+# being hunted here is INVISIBLE from the outside: a package that did not displace on the
+# second install looks exactly like one that did, until you compare bytes with the wrong
+# assumption. This is what turned "purge after admin edit fails" from a mystery into
+# "the reinstall never displaced anything, so the admin edited greetd's own file".
+trace() { # label
+	printf 'TRACE %s\n' "$1"
+	printf '  %s\n' "$(ls -l "$root/etc/greetd/" 2>/dev/null | tail -n +2 |
+		awk '{printf "%s(%s) %s ", $9, $5, $10, $11}')"
+	printf '  divert: %s\n' "$(in_chroot dpkg-divert --list 2>/dev/null | grep clayos || echo none)"
+}
+
 # --- the reference: greetd's own file, extracted from greetd's .deb ------------------
 mkdir -p "$root/tmp/clayos-pkgs"
 cp "$deb" "$root/tmp/clayos-pkgs/"
@@ -64,6 +76,7 @@ ref=$(dpkg-deb --fsys-tarfile "$greetd_deb" | tar -xO ./etc/greetd/config.toml 2
 }
 check "greetd reference available" 0 "greetd's own /etc/greetd/config.toml sha256=${ref:0:16}… read out of $(basename "$greetd_deb")"
 
+trace "after install"
 installed=$(sha "$root/etc/greetd/config.toml.clayos")
 if [ "$installed" = MISSING ]; then
 	check "package installs its own config" 1 "/etc/greetd/config.toml.clayos is not installed"
@@ -87,8 +100,9 @@ else
 fi
 
 # --- 2. plain remove ---------------------------------------------------------------
-in_chroot dpkg --remove clayos-desktop-config >/dev/null 2>&1
+in_chroot dpkg --remove clayos-desktop-config >"$root/../remove.log" 2>&1
 rc_remove=$?
+trace "after remove"
 after=$(sha "$root/etc/greetd/config.toml")
 n=$(diversions)
 if [ "$rc_remove" -eq 0 ] && [ "$after" = "$ref" ]; then
@@ -100,15 +114,19 @@ fi
 	check "remove leaves no clayos diversion" 1 "dpkg-divert --list still has $n clayos entry/entries"
 
 # --- 3. reinstall, admin edit, then purge ------------------------------------------
-in_chroot dpkg --install "$root/tmp/clayos-pkgs/$(basename "$deb")" >/dev/null 2>&1
+in_chroot dpkg --install "$root/tmp/clayos-pkgs/$(basename "$deb")" >"$root/../install.log" 2>&1
+rc_install=$?
+trace "after reinstall (dpkg --install rc=$rc_install: $(tail -1 "$root/../install.log" 2>/dev/null))"
 printf '# edited by the administrator\n' >>"$root/etc/greetd/config.toml"
+trace "after admin edit"
 edited=$(sha "$root/etc/greetd/config.toml")
 [ "$edited" != "$ref" ] && [ "$edited" != "$installed" ] &&
 	check "admin edit reaches the live config" 0 "the edit landed in /etc/greetd/config.toml (${edited:0:16}…)" ||
 	check "admin edit reaches the live config" 1 "the edit did not change the live file (${edited:0:16}…)"
 
-in_chroot dpkg --purge clayos-desktop-config >/dev/null 2>&1
+in_chroot dpkg --purge clayos-desktop-config >"$root/../purge.log" 2>&1
 rc_purge=$?
+trace "after purge"
 after=$(sha "$root/etc/greetd/config.toml")
 n=$(diversions)
 if [ "$rc_purge" -eq 0 ] && [ "$after" = "$ref" ]; then
