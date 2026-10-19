@@ -108,7 +108,10 @@ fi
 # script, say), one is generated here instead, still never printed and never in argv.
 pw=""
 if [ -r /dev/virtio-ports/clayos-cred ]; then
-	pw=$(head -c 200 /dev/virtio-ports/clayos-cred 2>/dev/null | tr -d '\r\n')
+	# `timeout`, because a virtio-serial port is a CHARACTER DEVICE with no end of file:
+	# `head -c 200` waits for 200 bytes that will never come, and the self-test hung there
+	# for the whole boot, with the guest sitting at a login prompt and the report empty.
+	pw=$(timeout 5 head -c 200 /dev/virtio-ports/clayos-cred 2>/dev/null | tr -d '\r\n')
 fi
 if [ -z "$pw" ]; then
 	pw=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)
@@ -435,16 +438,21 @@ fi
 # Which graphics device this is, read from the PCI vendor of the DRM card, so the gate can
 # assert that the picture came from the device the boot asked for:
 #   1af4 = virtio-gpu      1234 = bochs (QEMU's plain VGA)
-gpu_name=unknown
+# EVERY card is looked at, and the names of all of them are reported: with both a bochs
+# card and a virtio-gpu card present, taking the LAST match named the wrong one, and the
+# gate was told the picture came from std VGA on a virtio-gpu boot.
+gpu_names=""
 for card in /sys/class/drm/card*/device; do
 	[ -r "$card/vendor" ] || continue
 	vendor=$(cat "$card/vendor" 2>/dev/null)
 	case "$vendor" in
-	0x1af4) gpu_name=virtio-gpu ;;
-	0x1234) gpu_name=std-vga ;;
+	0x1af4) gpu_names="$gpu_names virtio-gpu" ;;
+	0x1234) gpu_names="$gpu_names std-vga" ;;
+	*) gpu_names="$gpu_names vendor-$vendor" ;;
 	esac
 done
-say "graphics device: $gpu_name"
+gpu_name=$(printf '%s' "$gpu_names" | tr -d ' ')
+say "graphics devices: ${gpu_names:-none}"
 
 if pgrep -x sway >/dev/null 2>&1; then
 	shot=/tmp/clayos-screenshot.png
@@ -455,18 +463,27 @@ if pgrep -x sway >/dev/null 2>&1; then
 		sh -c 'printf "\u0645\u0631\u062d\u0628\u0627 \u0628\u0643\u0645\n"; sleep 600' &
 	arabic_pid=$!
 	sleep 2
-	setpriv --reuid=1000 --regid=1000 --init-groups \
+	# WAYLAND_DISPLAY, named explicitly: grim looks for $XDG_RUNTIME_DIR/wayland-1 by
+	# default, and the socket is not always called that.
+	wl_display=$(ls /run/user/1000/wayland-* 2>/dev/null | head -1)
+	wl_display=${wl_display##*/}
+	# The path is POSITIONAL: grim's -o is for something else, and `grim -o /tmp/x.png`
+	# says "unknown output '/tmp/x.png'" and writes nothing.
+	grim_err=$(setpriv --reuid=1000 --regid=1000 --init-groups \
 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
-		grim -o "$shot" 2>/dev/null || true
+		WAYLAND_DISPLAY="$wl_display" \
+		grim "$shot" 2>&1) || true
+	diag "grim" "WAYLAND_DISPLAY=$wl_display ${grim_err:-no error}"
 	sleep 1
 	kill "$arabic_pid" 2>/dev/null || true
 	if [ -s "$shot" ]; then
-		emit "SHOT-BEGIN $gpu_name"
+		shot_name=$(printf '%s' "$gpu_names" | tr ' ' '\n' | grep -v '^$' | head -1)
+		emit "SHOT-BEGIN $shot_name"
 		base64 -w 76 "$shot" 2>/dev/null | while IFS= read -r line; do emit "$line"; done
-		emit "SHOT-END $gpu_name"
-		check "screenshot is not blank" 0 "grim captured $gpu_name ($(wc -c <"$shot") bytes)"
+		emit "SHOT-END $shot_name"
+		check "screenshot is not blank" 0 "grim captured $shot_name ($(wc -c <"$shot") bytes)"
 	else
-		check "screenshot is not blank" 1 "grim produced no file on $gpu_name"
+		check "screenshot is not blank" 1 "grim produced no file (devices:${gpu_names:-none})"
 	fi
 else
 	check "screenshot is not blank" 1 "sway is not running, so there is nothing to capture"
@@ -498,10 +515,29 @@ else
 	else
 		psk='clayostest-psk'
 		ssid='clayos-test'
-		ip netns add clayos-wifi 2>/dev/null || true
-		ip link set "$wlan0" netns clayos-wifi 2>/dev/null || true
-		ip netns exec clayos-wifi ip link set "$wlan0" up 2>/dev/null || true
-		ip netns exec clayos-wifi ip addr add 10.42.0.1/24 dev "$wlan0" 2>/dev/null || true
+		# Every step's RESULT is reported, because a netns that silently did not exist
+		# leaves the radio in the main namespace, hostapd then says "No such device", and
+		# the failure looks like a Wi-Fi problem instead of a namespace problem.
+		ns_add_err=$(ip netns add clayos-wifi 2>&1); ns_add_rc=$?
+		diag "wifi" "ip netns add rc=$ns_add_rc ${ns_add_err:-no error}; netns list: $(ip netns list 2>&1 | tr '\n' ' ')"
+		# THE NAMESPACE. `ip link set wlan0 netns ...` is refused: a wireless INTERFACE
+		# cannot change namespace, because the wiphy belongs to the namespace it was
+		# created in. The PHY can: `iw phy <name> set netns name <ns>` moves the whole
+		# radio, interfaces and all. Measured: the interface move says "RTNETLINK answers:
+		# Invalid argument", the PHY move works.
+		ap_ns=""
+		phy_name=$(cat /sys/class/net/"$wlan0"/phy80211/name 2>/dev/null)
+		phy_err=$(iw phy "$phy_name" set netns name clayos-wifi 2>&1); phy_rc=$?
+		diag "wifi" "moving phy $phy_name into the netns rc=$phy_rc ${phy_err:-no error}"
+		if [ "$phy_rc" -eq 0 ]; then
+			ap_ns="clayos-wifi"
+			ip netns exec clayos-wifi ip link set lo up 2>/dev/null || true
+			ip netns exec clayos-wifi ip link set "$wlan0" up 2>/dev/null || true
+			ip netns exec clayos-wifi ip addr add 10.42.0.1/24 dev "$wlan0" 2>/dev/null || true
+		fi
+		ip link set "$wlan0" up 2>/dev/null || true
+		ip addr add 10.42.0.1/24 dev "$wlan0" 2>/dev/null || true
+		diag "wifi" "ap radio state: $(ip -br addr show "$wlan0" 2>&1 | tr '\n' ' ')"
 		cat >/tmp/hostapd.conf <<HOSTAPD
 interface=$wlan0
 driver=nl80211
@@ -513,48 +549,100 @@ wpa_passphrase=$psk
 wpa_key_mgmt=WPA-PSK
 HOSTAPD
 		chmod 600 /tmp/hostapd.conf
-		ip netns exec clayos-wifi hostapd /tmp/hostapd.conf -B >/tmp/hostapd.log 2>&1 || true
-		sleep 3
-		ip netns exec clayos-wifi dnsmasq --interface="$wlan0" --bind-interfaces \
-			--dhcp-range=10.42.0.10,10.42.0.20,255.255.255.0,5m \
-			--no-resolv --no-hosts >/tmp/dnsmasq.log 2>&1 || true
+		if [ -n "$ap_ns" ]; then
+			ip netns exec "$ap_ns" hostapd /tmp/hostapd.conf -B >/tmp/hostapd.log 2>&1 || true
+		else
+			hostapd /tmp/hostapd.conf -B >/tmp/hostapd.log 2>&1 || true
+		fi
+		sleep 4
+		diag "hostapd" "$(head -12 /tmp/hostapd.log 2>/dev/null | tr '\n' ' ')"
+		# No --bind-interfaces: dnsmasq drops privileges to "nobody" by default and then
+		# reports "unknown interface", which is a dnsmasq message about its own privileges,
+		# not about the interface.
+		if [ -n "$ap_ns" ]; then
+			ip netns exec "$ap_ns" dnsmasq --interface="$wlan0" \
+				--dhcp-range=10.42.0.10,10.42.0.20,255.255.255.0,5m \
+				--no-resolv --no-hosts --user=root >/tmp/dnsmasq.log 2>&1 || true
+		else
+			dnsmasq --interface="$wlan0" \
+				--dhcp-range=10.42.0.10,10.42.0.20,255.255.255.0,5m \
+				--no-resolv --no-hosts --user=root >/tmp/dnsmasq.log 2>&1 || true
+		fi
 		sleep 2
+		diag "dnsmasq" "$(head -6 /tmp/dnsmasq.log 2>/dev/null | tr '\n' ' ')"
 		# NetworkManager on the other radio.
 		nmcli radio wifi on >/dev/null 2>&1 || true
 		nmcli device set "$wlan1" managed yes >/dev/null 2>&1 || true
-		nmcli device wifi rescan ifname "$wlan1" >/dev/null 2>&1 || true
+		# NetworkManager has to have SEEN the device as a wifi device before it will
+		# connect it; "Device 'wlan1' is not a Wi-Fi device" is what it says when it has not.
+		nmcli general reload >/dev/null 2>&1 || true
 		sleep 3
+		# The client radio has to be UP and on the SAME CHANNEL as the AP, or it cannot
+		# hear the beacons. An interface that is down scans nothing, and NetworkManager
+		# then keeps the device in the "unavailable" state.
+		ip link set "$wlan1" up 2>/dev/null || true
+		iw dev "$wlan1" set channel 1 2>/dev/null || true
+		sleep 2
+		sleep 2
+		# What does NETWORKMANAGER say is wrong? It knows, and it says so in its journal;
+		# asking it is cheaper than guessing from nmcli's one-line complaint.
+		diag "wifi" "NM journal: $(journalctl -u NetworkManager -b --no-pager 2>/dev/null | tail -6 | tr '\n' ' ')"
+		nmcli device wifi rescan ifname "$wlan1" >/dev/null 2>&1 || true
+		sleep 5
+		diag "wifi" "radio state: $(nmcli radio all 2>&1 | tr '\n' ' ')"
+		diag "wifi" "device list: $(nmcli -t -f DEVICE,TYPE,STATE device status 2>&1 | tr '\n' ' ')"
+		diag "wifi" "wlan1 details: $(nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,IP4.ADDRESS device show wlan1 2>&1 | tr '\n' ' ')"
+		scan_out=$(nmcli -t -f SSID,SIGNAL device wifi list ifname "$wlan1" --rescan yes 2>&1 | tr '\n' ' ')
+		diag "wifi" "scan: $scan_out"
 		nmcli --wait 45 device wifi connect "$ssid" password "$psk" ifname "$wlan1" \
 			>/tmp/nmcli-good.log 2>&1 || true
 		sleep 5
 		lease=$(ip -4 addr show "$wlan1" 2>/dev/null | grep -o 'inet [0-9.]*' | head -1 | cut -d' ' -f2)
 		ping_out=""
+		ping_rc=1
 		if [ -n "$lease" ]; then
-			ping_out=$(ping -c 3 -W 3 10.42.0.1 2>&1 | tail -2 | tr '\n' ' ')
+			# PING'S EXIT STATUS, not its output. The output of a failed ping contains the
+			# string "100% packet loss", and "100% packet loss" CONTAINS "0% packet loss" -
+			# so a check that greps the output for "0% packet loss" passes on a ping that
+			# lost EVERY packet. The exit status does not have that ambiguity.
+			ping_out=$(ping -c 3 -W 3 -I "$wlan1" 10.42.0.1 2>&1 | tail -2 | tr '\n' ' ')
+			ping_rc=$?
+			ping -c 3 -W 3 -I "$wlan1" 10.42.0.1 >/dev/null 2>&1
+			ping_rc=$?
 		fi
-		diag "wifi" "lease=${lease:-none} ping=${ping_out:-none}"
-		if [ -n "$lease" ] && echo "$ping_out" | grep -qE 'bytes from|0% packet loss'; then
+		diag "wifi" "lease=${lease:-none} ping_rc=$ping_rc ping=${ping_out:-none}"
+		if [ -n "$lease" ] && [ "$ping_rc" -eq 0 ]; then
 			wifi_ok=1
-			check "wifi connects end to end" 0 "NetworkManager got lease $lease on $wlan1 and pinged the AP at 10.42.0.1"
+			check "wifi connects end to end" 0 "NetworkManager got lease $lease on $wlan1 and pinged the AP at 10.42.0.1 (ping exit status 0)"
 		else
-			check "wifi connects end to end" 1 "no lease or no ping to the AP (lease=${lease:-none}); nmcli said: $(tail -2 /tmp/nmcli-good.log 2>/dev/null | tr '\n' ' ')"
+			check "wifi connects end to end" 1 "no lease or no reply from the AP (lease=${lease:-none} ping_rc=$ping_rc); nmcli said: $(tail -2 /tmp/nmcli-good.log 2>/dev/null | tr '\n' ' ')"
 		fi
-		# The wrong password MUST fail. Disconnect first, then try with a wrong PSK.
+		# The wrong password MUST fail. And a refusal only means something when the RIGHT
+		# password was accepted on the SAME AP first: if the AP never came up, every
+		# connection fails and "the wrong PSK was refused" is true of a network that does
+		# not exist. Measured: the run before this one had "wifi connects" FAIL and
+		# "wifi rejects a wrong password" PASS, which is a refusal of nothing.
+		#
+		# The stored profile is deleted first, so NetworkManager cannot fall back to the
+		# secret it saved when the good connection worked.
 		nmcli device disconnect "$wlan1" >/dev/null 2>&1 || true
+		nmcli connection delete "$ssid" >/dev/null 2>&1 || true
 		sleep 2
 		nmcli --wait 30 device wifi connect "$ssid" password "definitely-the-wrong-psk" ifname "$wlan1" \
 			>/tmp/nmcli-bad.log 2>&1
 		bad_rc=$?
 		sleep 3
 		bad_lease=$(ip -4 addr show "$wlan1" 2>/dev/null | grep -o 'inet [0-9.]*' | head -1 | cut -d' ' -f2)
-		diag "wifi" "wrong-psk rc=$bad_rc lease=${bad_lease:-none}"
-		if [ "$bad_rc" -ne 0 ] && [ -z "$bad_lease" ]; then
-			check "wifi rejects a wrong password" 0 "the wrong PSK was refused (rc=$bad_rc) and no lease was given"
+		diag "wifi" "wrong-psk rc=$bad_rc lease=${bad_lease:-none} good_psk_worked=$wifi_ok"
+		if [ "$wifi_ok" -ne 1 ]; then
+			check "wifi rejects a wrong password" 1 "not measured: the good-PSK connection never worked, so a refusal says nothing"
+		elif [ "$bad_rc" -ne 0 ] && [ -z "$bad_lease" ]; then
+			check "wifi rejects a wrong password" 0 "the wrong PSK was refused (rc=$bad_rc) and no lease was given, on the same AP the right PSK worked on"
 		else
 			check "wifi rejects a wrong password" 1 "the wrong PSK was ACCEPTED (rc=$bad_rc, lease=${bad_lease:-none}) - the check cannot fail"
 		fi
-		ip netns exec clayos-wifi pkill hostapd 2>/dev/null || true
-		ip netns exec clayos-wifi pkill dnsmasq 2>/dev/null || true
+		pkill hostapd 2>/dev/null || true
+		pkill dnsmasq 2>/dev/null || true
 		ip netns del clayos-wifi 2>/dev/null || true
 	fi
 fi
@@ -579,7 +667,9 @@ if [ -r "$greetd_deb" ]; then
 		tar -xO ./etc/greetd/config.toml 2>/dev/null | sha256sum | cut -d' ' -f1)
 fi
 if [ -z "$ref_sha" ]; then
-	check "uninstall restores greetd's config" 1 "greetd's .deb is not in the image, so there is nothing to compare against"
+	check "uninstall: remove restores greetd's config" 1 "greetd's .deb is not in the image, so there is nothing to compare against"
+	check "uninstall: purge restores greetd's config" 1 "greetd's .deb is not in the image, so there is nothing to compare against"
+	check "uninstall: purge after an admin edit restores greetd's config" 1 "greetd's .deb is not in the image, so there is nothing to compare against"
 	check "uninstall leaves no file behind" 1 "greetd's .deb is not in the image"
 	check "uninstall leaves no diversion" 1 "greetd's .deb is not in the image"
 else
@@ -589,45 +679,94 @@ else
 	pkgs_before=/tmp/clayos-pkgs-before.txt
 	dpkg-query -W -f='${Package}\n' 2>/dev/null | LC_ALL=C sort >"$pkgs_before"
 
+	# THE DEPENDENCY EDGES ARE READ BEFORE THE REMOVAL. dpkg forgets a removed package, so
+	# asking afterwards how clayos-desktop depended on clayos-desktop-config finds NOTHING,
+	# and the closure check then blames the package for apt's own behaviour.
+	#
+	# One edge per line: dependent <TAB> dependency. The Depends field is split on commas
+	# INSIDE awk, not by tr: splitting the whole line on commas leaves every fragment after
+	# the first without its package name, and those edges are then lost.
+	dpkg-query -W -f='${Package}|${Depends}\n' 2>/dev/null |
+		awk -F'|' '{
+			n = split($2, d, ",")
+			for (i = 1; i <= n; i++) {
+				gsub(/[ \t]/, "", d[i])
+				sub(/\([^)]*\)/, "", d[i])
+				if (d[i] != "") print $1 "\t" d[i]
+			}
+		}' | LC_ALL=C sort -u >/tmp/clayos-edges.tsv
+
+	# The package's own file list, copied BEFORE the removal: dpkg deletes it on purge, and
+	# it is the list of the files that must be gone afterwards.
+	pkg_file_list=/tmp/clayos-pkg-files.txt
+	cp /var/lib/dpkg/info/clayos-desktop-config.list "$pkg_file_list" 2>/dev/null || : >"$pkg_file_list"
+
 	apt-get remove -y clayos-desktop-config >/tmp/uninstall-remove.log 2>&1
 	rm_rc=$?
 	after_sha=$(sha256sum /etc/greetd/config.toml 2>/dev/null | cut -d' ' -f1)
 	diverts=$(dpkg-divert --list 2>/dev/null | grep -c clayos || true)
 	if [ "$rm_rc" -eq 0 ] && [ "$after_sha" = "$ref_sha" ] && [ "$diverts" -eq 0 ]; then
-		check "uninstall restores greetd's config" 0 "after remove, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
+		check "uninstall: remove restores greetd's config" 0 "after remove, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
 	else
-		check "uninstall restores greetd's config" 1 "after remove: rc=$rm_rc sha=${after_sha:-none} (expected ${ref_sha}) diversions=$diverts"
+		check "uninstall: remove restores greetd's config" 1 "after remove: rc=$rm_rc sha=${after_sha:-none} (expected ${ref_sha}) diversions=$diverts"
 	fi
 
-	# The closure: removing this package must remove exactly this package and nothing else.
+	# THE CLOSURE, C1.5's property applied to a REMOVAL: everything apt removed alongside
+	# the package must be justified by apt's OWN dependency edges. Measured: apt also
+	# removed clayos-desktop, which Depends on clayos-desktop-config - so a check that
+	# demanded "exactly one package removed" was wrong, and a check that accepted anything
+	# would be worthless. The question is not HOW MANY, it is WHETHER each one had to go.
+	#
+	# The edges are dpkg's own: for every installed package, what it depends on. A package
+	# may be removed only if it (transitively) depends on the one being removed.
 	pkgs_after=/tmp/clayos-pkgs-after.txt
 	dpkg-query -W -f='${Package}\n' 2>/dev/null | LC_ALL=C sort >"$pkgs_after"
 	removed_pkgs=$(comm -23 "$pkgs_before" "$pkgs_after" | tr '\n' ' ')
-	# The FILES check: nothing may be left that dpkg does not own.
-	files_after=/tmp/clayos-files-after.txt
-	find / -xdev -type f 2>/dev/null | LC_ALL=C sort >"$files_after"
-	new_files=$(comm -13 "$files_before" "$files_after")
+	# The separator is '|', not a tab: dpkg-query does NOT interpret \t in its format
+	# string, so a tab-separated query yields ONE field, every edge is lost, and the
+	# closure check then finds no path to anything and blames the package.
+	# The strict and correct formulation: every removed package must depend DIRECTLY on
+	# clayos-desktop-config, or on another removed package (which by induction also depends
+	# on it). Nothing else may go.
+	bad_removed=""
+	for r in $removed_pkgs; do
+		[ "$r" = "clayos-desktop-config" ] && continue
+		case " $(awk -F'\t' -v p="$r" '$1==p{print $2}' /tmp/clayos-edges.tsv | tr '\n' ' ') " in
+		*" clayos-desktop-config "*) : ;;
+		*)
+			# maybe it depends on another removed package
+			ok=no
+			for r2 in $removed_pkgs; do
+				[ "$r2" = "$r" ] && continue
+				case " $(awk -F'\t' -v p="$r" '$1==p{print $2}' /tmp/clayos-edges.tsv | tr '\n' ' ') " in
+				*" $r2 "*) ok=yes ;;
+				esac
+			done
+			[ "$ok" = yes ] || bad_removed="$bad_removed $r"
+			;;
+		esac
+	done
+	# THE FILES CHECK, DONE PROPERLY. "What appeared" is not "what was left behind": a
+	# file that existed before the removal and still exists afterwards is the thing this
+	# check is about. The list of those files is the PACKAGE'S OWN FILE LIST, copied before
+	# the removal (dpkg forgets it afterwards), and after the PURGE every regular file on
+	# it must be gone - unless another package owns that path now, which is the case for
+	# the displaced /etc/greetd/config.toml (greetd owns it, and check 4 compares its bytes).
 	{
 		cat /var/lib/dpkg/info/*.list 2>/dev/null
 		find /var/lib/dpkg/info /var/lib/dpkg/triggers -type f 2>/dev/null
 		printf '%s\n' /var/lib/dpkg/statoverride /var/lib/dpkg/statoverride-old
 	} | LC_ALL=C sort -u >/tmp/clayos-dpkg-owned.txt
-	unowned=""
-	while IFS= read -r f; do
-		[ -n "$f" ] || continue
-		grep -qxF "$f" /tmp/clayos-dpkg-owned.txt 2>/dev/null || unowned="$unowned $f"
-	done <<EOF
-$new_files
-EOF
-	if [ -z "$removed_pkgs" ] || [ "$removed_pkgs" = "clayos-desktop-config " ]; then
-		if [ -z "$unowned" ]; then
-			check "uninstall leaves no file behind" 0 "removing clayos-desktop-config removed exactly itself and left no file that dpkg does not own"
-		else
-			check "uninstall leaves no file behind" 1 "left behind:$unowned"
-		fi
-	else
-		check "uninstall leaves no file behind" 1 "removing clayos-desktop-config also removed:$removed_pkgs"
-	fi
+	# (the file list itself is checked after the last purge, below)
+	# AND THE REMOVAL MUST HAVE HAPPENED. "[ -z \"$removed_pkgs\" ]" passes when apt-get
+	# remove FAILED and nothing was removed at all.
+	still_installed=$(dpkg-query -W -f='${Status}' clayos-desktop-config 2>/dev/null || true)
+	case "$still_installed" in
+	*"install ok installed"*) removed_ok=no ;;
+	*) removed_ok=yes ;;
+	esac
+	# The file list is checked after the last purge; here we only record whether the
+	# removal happened at all, which the final check needs.
 	if [ "$diverts" -eq 0 ]; then
 		check "uninstall leaves no diversion" 0 "dpkg-divert --list has no clayos entry after the remove"
 	else
@@ -641,9 +780,9 @@ EOF
 	purge_sha=$(sha256sum /etc/greetd/config.toml 2>/dev/null | cut -d' ' -f1)
 	purge_diverts=$(dpkg-divert --list 2>/dev/null | grep -c clayos || true)
 	if [ "$purge_rc" -eq 0 ] && [ "$purge_sha" = "$ref_sha" ] && [ "$purge_diverts" -eq 0 ]; then
-		check "uninstall restores greetd's config" 0 "after purge, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
+		check "uninstall: purge restores greetd's config" 0 "after purge, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
 	else
-		check "uninstall restores greetd's config" 1 "after purge: rc=$purge_rc sha=${purge_sha:-none} diversions=$purge_diverts"
+		check "uninstall: purge restores greetd's config" 1 "after purge: rc=$purge_rc sha=${purge_sha:-none} diversions=$purge_diverts"
 	fi
 
 	# And once more, with an administrator's edit in place: the edit must not survive, and
@@ -655,14 +794,39 @@ EOF
 	purge2_sha=$(sha256sum /etc/greetd/config.toml 2>/dev/null | cut -d' ' -f1)
 	purge2_diverts=$(dpkg-divert --list 2>/dev/null | grep -c clayos || true)
 	if [ "$purge2_rc" -eq 0 ] && [ "$purge2_sha" = "$ref_sha" ] && [ "$purge2_diverts" -eq 0 ]; then
-		check "uninstall restores greetd's config" 0 "after purge-with-an-admin-edit, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
+		check "uninstall: purge after an admin edit restores greetd's config" 0 "after purge-with-an-admin-edit, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
 	else
-		check "uninstall restores greetd's config" 1 "after purge-with-an-admin-edit: rc=$purge2_rc sha=${purge2_sha:-none} (expected ${ref_sha}) diversions=$purge2_diverts"
+		check "uninstall: purge after an admin edit restores greetd's config" 1 "after purge-with-an-admin-edit: rc=$purge2_rc sha=${purge2_sha:-none} (expected ${ref_sha}) diversions=$purge2_diverts"
 	fi
 	if [ "$purge2_diverts" -eq 0 ]; then
 		check "uninstall leaves no diversion" 0 "dpkg-divert --list has no clayos entry after either purge"
 	else
 		check "uninstall leaves no diversion" 1 "dpkg-divert --list still names clayos after the purges"
+	fi
+
+	# AND NOW THE FILE LIST, after the last purge: every regular file the package shipped
+	# must be gone, unless another package owns that path now. The displaced
+	# /etc/greetd/config.toml is owned by greetd, and its BYTES are checked above.
+	{
+		cat /var/lib/dpkg/info/*.list 2>/dev/null
+		find /var/lib/dpkg/info /var/lib/dpkg/triggers -type f 2>/dev/null
+		printf '%s\n' /var/lib/dpkg/statoverride /var/lib/dpkg/statoverride-old
+	} | LC_ALL=C sort -u >/tmp/clayos-dpkg-owned.txt
+	left_behind=""
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		case "$f" in /*) ;; *) continue ;; esac
+		[ -f "$f" ] || continue
+		grep -qxF "$f" /tmp/clayos-dpkg-owned.txt 2>/dev/null || left_behind="$left_behind $f"
+	done <"$pkg_file_list"
+	if [ -z "$removed_pkgs" ] || [ "$removed_ok" != yes ]; then
+		check "uninstall leaves no file behind" 1 "the package was not removed (removed=[${removed_pkgs:-nothing}] status=[${still_installed:-unknown}]), so nothing was measured"
+	elif [ -n "$bad_removed" ]; then
+		check "uninstall leaves no file behind" 1 "apt removed package(s) with no dependency path to clayos-desktop-config:$bad_removed"
+	elif [ -n "$left_behind" ]; then
+		check "uninstall leaves no file behind" 1 "file(s) of the package survived the purge:$left_behind"
+	else
+		check "uninstall leaves no file behind" 0 "the package is gone, everything apt removed alongside (${removed_pkgs:-nothing}) is justified by dpkg's own dependency edges, and every file the package shipped is gone"
 	fi
 fi
 
