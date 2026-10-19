@@ -1,0 +1,108 @@
+#!/usr/bin/perl
+# clayos-c2-pngcheck — is a PNG a blank rectangle, or does it have something on it?
+#
+# RUNS ON THE HOST, on a screenshot the guest produced. The guest cannot answer this
+# question itself: grim writes a PNG and the guest has no image library, while the host has
+# python3 and zlib, which is all a PNG needs.
+#
+# WHY THE GUEST CANNOT JUST SEND A "it is not blank" ANSWER: a check that asks the thing
+# under test whether it is fine is not a check. The pixels have to be counted by something
+# that is not the code being checked.
+#
+# The decoding is deliberately small and explicit: PNG is a signature, a chunk stream, and
+# zlib-compressed scanlines with per-scanline filters. We implement the five filters, because
+# a PNG that decodes to the wrong pixels would make a blank screen look busy, and that is
+# exactly the failure this check exists to catch.
+#
+# usage: clayos-c2-pngcheck <file.png>   -> prints "COLORS <n> SIZE <bytes>" and exits 0
+#                                              if the image has more than one distinct colour,
+#                                          exits 1 if it is blank (one colour) or unreadable.
+use strict;
+use warnings;
+use Compress::Zlib qw(uncompress);
+
+my $file = shift @ARGV or die "usage: clayos-c2-pngcheck <file.png>\n";
+die "no such file: $file\n" unless -r $file;
+
+my $size = -s $file;
+open(my $fh, '<:raw', $file) or die "cannot open $file: $!\n";
+my $data = do { local $/; <$fh> };
+close($fh);
+
+# --- the signature and the chunks -------------------------------------------------
+die "not a PNG: bad signature\n" unless substr($data, 0, 8) eq "\x89PNG\r\n\x1a\n";
+my $pos = 8;
+my ($width, $height, $bitdepth, $colortype, $interlace) = (0, 0, 0, 0, 0);
+my $idat = '';
+my $palette = '';
+while ($pos + 8 <= length($data)) {
+	my $len = unpack('N', substr($data, $pos, 4));
+	my $type = substr($data, $pos + 4, 4);
+	my $body = substr($data, $pos + 8, $len);
+	$pos += 12 + $len;    # length + type + body + crc
+	if ($type eq 'IHDR') {
+		($width, $height, $bitdepth, $colortype, undef, undef, $interlace) = unpack('NNCCCCC', $body);
+	}
+	elsif ($type eq 'PLTE') { $palette = $body; }
+	elsif ($type eq 'IDAT') { $idat .= $body; }
+	elsif ($type eq 'IEND') { last; }
+}
+die "not a PNG: no IHDR\n" unless $width > 0 && $height > 0;
+die "not a PNG: interlaced images are not supported\n" if $interlace;
+die "not a PNG: bit depth $bitdepth not supported\n" unless $bitdepth == 8;
+
+my %channels = (0 => 1, 2 => 3, 3 => 1, 4 => 2, 6 => 4);
+my $bpp = $channels{$colortype} or die "not a PNG: colour type $colortype not supported\n";
+
+my $raw = uncompress($idat);
+die "not a PNG: cannot decompress the image data\n" unless defined $raw;
+
+# --- the scanlines ---------------------------------------------------------------
+my $stride = $width * $bpp;
+my %colours;
+my $prev = "\0" x $stride;
+my $off = 0;
+for my $y (0 .. $height - 1) {
+	my $filter = ord(substr($raw, $off, 1));
+	$off++;
+	my $line = substr($raw, $off, $stride);
+	$off += $stride;
+	my @b = unpack('C*', $line);
+	my @p = unpack('C*', $prev);
+	for my $i (0 .. $stride - 1) {
+		my $a = $i >= $bpp     ? $b[$i - $bpp] : 0;
+		my $bb = $i >= 1       ? $b[$i - 1]     : 0;
+		my $c = $i >= $bpp     ? $p[$i - $bpp] : 0;
+		my $x = 0;
+		if    ($filter == 0) { $x = $b[$i]; }
+		elsif ($filter == 1) { $x = ($b[$i] + $a) & 0xff; }
+		elsif ($filter == 2) { $x = ($b[$i] + $bb) & 0xff; }
+		elsif ($filter == 3) { $x = ($b[$i] + int(($a + $bb) / 2)) & 0xff; }
+		elsif ($filter == 4) {
+			my $pa = abs($bb - $c);
+			my $pb = abs($a - $c);
+			my $pc = abs($a + $bb - 2 * $c);
+			my $pr = ($pa <= $pb && $pa <= $pc) ? $a : (($pb <= $pc) ? $bb : $c);
+			$x = ($b[$i] + $pr) & 0xff;
+		}
+		else { die "not a PNG: unknown filter $filter\n"; }
+		$b[$i] = $x;
+	}
+	# count the distinct colours of this row
+	my %row;
+	for (my $i = 0; $i < $stride; $i += $bpp) {
+		my $key = join(',', @b[$i .. $i + $bpp - 1]);
+		$row{$key} = 1;
+	}
+	$colours{$_} = 1 for keys %row;
+	$prev = pack('C*', @b);
+	# A picture with many colours already proves it is not blank; stop counting.
+	last if scalar(keys %colours) > 64;
+}
+
+my $ncolours = scalar(keys %colours);
+printf "COLORS %d SIZE %d\n", $ncolours, $size;
+if ($ncolours > 1) {
+	exit 0;
+}
+exit 1;

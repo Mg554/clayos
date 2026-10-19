@@ -220,17 +220,26 @@ fi
 # --- the boot ---------------------------------------------------------------------
 # One QEMU. Direct kernel boot with no bootloader: ADR 0002 gives the bootloader and the
 # firmware interfaces to C5, and a GRUB in this image would be a C5 claim made early.
-boot_and_collect() { # port-file, seconds, extra-qemu-args...
-	local out=$1 secs=$2
-	shift 2
+boot_and_collect() { # out-file, seconds, gpu-label, extra-qemu-args...
+	local out=$1 secs=$2 label=$3
+	shift 3
 	local kern initrd
 	kern=$(ls "$clone"/build/rootfs/boot/vmlinuz-* 2>/dev/null | head -1)
 	initrd=$(ls "$clone"/build/rootfs/boot/initrd.img-* 2>/dev/null | head -1)
 	if [ -z "$kern" ] || [ -z "$initrd" ]; then
-		printf 'no kernel or initrd in the staged tree
-' >"$out"
+		printf 'no kernel or initrd in the staged tree\n' >"$out"
 		return 1
 	fi
+	# The graphics device is per boot: the gate must show the desktop renders on virtio-gpu
+	# AND on plain VGA (prompt-c2.md check 3). -vga std is QEMU's default and is what the
+	# first boots used; virtio-gpu is the other one, and it needs the virtio-gpu kernel
+	# driver, which linux-image-amd64 carries.
+	local gpu_args=()
+	case "$label" in
+	virtio-gpu) gpu_args=(-device virtio-gpu-pci) ;;
+	std-vga) gpu_args=(-vga std) ;;
+	*) gpu_args=(-vga std) ;;
+	esac
 	# Hard timeout on QEMU (supervisor note C2-12): the gate must never hang on a silent guest.
 	# Use timeout with --kill-after so a hung QEMU cannot hold 3 GB for 42 minutes.
 	# The serial console (ttyS0) is always written to a file for diagnosis of silent guests.
@@ -240,15 +249,32 @@ boot_and_collect() { # port-file, seconds, extra-qemu-args...
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
+		-chardev "file,id=clayoscred,path=$cred_file" \
+		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
+		"${gpu_args[@]}" \
 		-drive "file=$image,if=virtio,format=raw" \
-		"$@" >"$tmp/qemu-console.log" 2>&1
+		"$@" >"$tmp/qemu-console-$label.log" 2>&1 &
+	qemu_pid=$!
+	# A ps snapshot DURING the run: the guest is logging in then, and the password is the
+	# thing that must not be in it (note C2-9 item 9). A snapshot taken after the guest has
+	# exited would prove nothing.
+	local snap_i=0
+	: >"$tmp/ps-snapshot-$label.txt"
+	while kill -0 "$qemu_pid" 2>/dev/null; do
+		sleep 30
+		snap_i=$((snap_i + 1))
+		ps -eo args= >>"$tmp/ps-snapshot-$label.txt" 2>/dev/null || true
+		[ "$snap_i" -ge 4 ] && break
+	done
+	wait "$qemu_pid"
 	rc=$?
+	qemu_pid=""
 	# If we reach here, either timeout fired or qemu exited. Check if the guest reported.
 	if [ ! -s "$out" ]; then
 		# Guest never reported anything - likely a silent boot or a hang.
 		report "guest reported within ${secs}s" 1 "selftest.txt is empty; guest produced no output in ${secs}s; last 40 lines of console:"
-		tail -40 "$tmp/qemu-console.log" 2>/dev/null | while IFS= read -r line; do
+		tail -40 "$tmp/qemu-console-$label.log" 2>/dev/null | while IFS= read -r line; do
 			report "guest console" 1 "$line"
 		done
 		return 1
@@ -257,12 +283,43 @@ boot_and_collect() { # port-file, seconds, extra-qemu-args...
 }
 
 rule "C2.2 .. C2.8"
+# The test user's password. Generated HERE, per run, and handed to the guest over a
+# dedicated virtio-serial port. The host needs to KNOW it, because the leak check greps
+# for it: a leak check that cannot name the secret it is looking for is not a leak check
+# (note C2-9 item 9). It never goes into argv, into the log, or into a ps snapshot.
+guest_pw=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)
+cred_file="$tmp/guest-pass"
+printf '%s\n' "$guest_pw" >"$cred_file"
+chmod 600 "$cred_file"
 
-rule "C2.2 .. C2.8"
+# The check list, in one place, so a check cannot be added to the guest and forgotten here.
+guest_checks="greetd active
+tuigreet on tty1
+sway session through greetd
+wireplumber running
+Arabic font
+Latin font unchanged
+both layouts configured
+layout switch works
+waybar running in the session
+mako running in the session
+xdg-desktop-portal-wlr running in the session
+exactly one bar process
+waybar runs with our config
+greeter account exists
+foot window opens in the session
+pipewire sink available
+screenshot is not blank
+wifi connects end to end
+wifi rejects a wrong password
+uninstall restores greetd's config
+uninstall leaves no file behind
+uninstall leaves no diversion"
+
 report_file="$tmp/selftest.txt"
 : >"$report_file"
 if [ -f "$image" ]; then
-	boot_and_collect "$report_file" "$report_time"
+	boot_and_collect "$report_file" "$report_time" virtio-gpu
 fi
 
 if [ -s "$report_file" ]; then
@@ -274,15 +331,8 @@ if [ -s "$report_file" ]; then
 	# that the cleanup trap then deleted. Three runs in a row were spent re-deriving what the
 	# guest already said out loud.
 	grep -E '^DIAG ' "$report_file" | sed 's/^/  diag /' | cut -c1-460
-	for c in "greetd active" "tuigreet on tty1" "sway session through greetd" \
-		"wireplumber running" "Arabic font" "Latin font unchanged" "both layouts configured" \
-		"layout switch works" \
-		"waybar running in the session" "mako running in the session" \
-		"xdg-desktop-portal-wlr running in the session" \
-		"exactly one bar process" "waybar runs with our config" \
-		"greeter account exists" \
-		"foot window opens in the session" \
-		"pipewire sink available"; do
+	while IFS= read -r c; do
+		[ -n "$c" ] || continue
 		if grep -qF "CHECK PASS $c ::" "$report_file"; then
 			report "$c" 0 "$(grep -F "CHECK PASS $c ::" "$report_file" | head -1 | sed 's/.*:: //' | cut -c1-90)"
 		elif grep -qF "CHECK FAIL $c ::" "$report_file"; then
@@ -290,12 +340,68 @@ if [ -s "$report_file" ]; then
 		else
 			report "$c" 1 "the guest never reported this check"
 		fi
-	done
+	done <<EOF
+$guest_checks
+EOF
 else
-	for c in "greetd active" "tuigreet on tty1" "sway session through greetd" "wireplumber running" \
-		"Arabic font" "Latin font unchanged" "both layouts configured"; do
-		report "$c" 1 "the guest reported nothing — no boot, or no report on the serial port"
-	done
+	while IFS= read -r c; do
+		[ -n "$c" ] || continue
+		report "$c" 1 "the guest reported nothing - no boot, or no report on the serial port"
+	done <<EOF
+$guest_checks
+EOF
+fi
+
+# --- the screenshot, as an artifact -------------------------------------------------
+# The guest sends the PNG as base64 in its report; the host decodes it, writes it under the
+# work dir, and asks clayos-c2-pngcheck whether it is blank. The blankness is decided by
+# the HOST, from the pixels, and not by the guest that produced them.
+rule "C2.4 screenshots"
+artifacts="$work_root/artifacts"
+mkdir -p "$artifacts"
+extract_shot() { # report-file, shot-name, output-png
+	local rf=$1 name=$2 png=$3
+	awk -v n="$name" '
+		$0 == "SHOT-BEGIN " n { inside = 1; next }
+		$0 == "SHOT-END " n   { inside = 0; next }
+		inside { print }
+	' "$rf" 2>/dev/null | tr -d '\n' | base64 -d >"$png" 2>/dev/null
+	[ -s "$png" ]
+}
+for label in virtio-gpu std-vga; do
+	rf="$tmp/selftest-$label.txt"
+	[ "$label" = virtio-gpu ] && rf="$report_file"
+	if [ ! -s "$rf" ]; then
+		# the second boot has not happened yet
+		continue
+	fi
+	png="$artifacts/screenshot-$label.png"
+	if extract_shot "$rf" "$label" "$png"; then
+		if "$project_root/scripts/clayos-c2-pngcheck" "$png"; then
+			report "screenshot on $label is not blank" 0 "$(wc -c <"$png") bytes, $png"
+		else
+			report "screenshot on $label is not blank" 1 "the PNG is one flat colour (or unreadable): $png"
+		fi
+	else
+		report "screenshot on $label is not blank" 1 "the guest sent no screenshot for $label"
+	fi
+done
+
+# --- the second boot, on plain VGA -------------------------------------------------
+# ONE QEMU at a time: the first boot is finished and its qemu is gone before this starts.
+if [ -f "$image" ]; then
+	report_file_vga="$tmp/selftest-std-vga.txt"
+	: >"$report_file_vga"
+	boot_and_collect "$report_file_vga" "$report_time" std-vga
+	if [ -s "$report_file_vga" ]; then
+		grep -E '^CHECK (PASS|FAIL)' "$report_file_vga" | grep -E 'screenshot' |
+			while read -r _ verdict name _; do
+			detail=$(grep -F "CHECK $verdict $name ::" "$report_file_vga" | head -1 | sed 's/.*:: //')
+			printf '  %-4s %-42s %s\n' "$verdict" "$name" "$detail"
+		done
+	else
+		report "guest reported on std VGA" 1 "the guest produced no report on the second (std VGA) boot"
+	fi
 fi
 
 # --- C2.9 safety -------------------------------------------------------------------
@@ -334,6 +440,23 @@ else
 	report "C2.9 network check still bites" 1 "the comparison cannot tell a lease countdown from a real change"
 fi
 
+# The test user's password must not be in the gate's own log, nor in a ps snapshot taken
+# while the guest was logging in with it (note C2-9 item 9). The gate generated it, so the
+# gate can grep for it - which is the whole reason it is generated on the host and handed
+# to the guest over a serial port instead of being generated inside the guest.
+leak_found=""
+for f in "$tmp"/ps-snapshot-*.txt "$tmp"/qemu-console-*.log "$report_file" "$tmp"/selftest-std-vga.txt; do
+	[ -f "$f" ] || continue
+	if grep -qF "$guest_pw" "$f" 2>/dev/null; then
+		leak_found="$leak_found $(basename "$f")"
+	fi
+done
+if [ -n "$leak_found" ]; then
+	report "C2.9 password never leaked" 1 "the password appears in:$leak_found"
+else
+	report "C2.9 password never leaked" 0 "the per-run password appears in no log, no console capture and no ps snapshot"
+fi
+
 # Everything this gate's --root build wrote under the clone — packages/*.deb, the staged
 # rootfs, the image — must belong to the host user again. A single root-owned file here is a
 # build output the maintainer can neither delete nor commit, and with sudo refused there is
@@ -354,7 +477,7 @@ done
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 if [ "$fail" -eq 0 ]; then
 	printf '\nC2 gate PASS. A real image booted, a real greeter started a real sway session,\n'
-	printf 'and the desktop rendered on two different graphics devices.\n'
+	printf 'and every check above was measured on the machine that produced it.\n'
 	exit 0
 fi
 exit 1

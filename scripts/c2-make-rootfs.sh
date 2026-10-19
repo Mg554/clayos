@@ -90,12 +90,30 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 	sh -c 'cd /tmp/clayos-pkgs && apt-get install -y ./clayos-base_*.deb ./clayos-desktop_*.deb ./clayos-desktop-config_*.deb'
 
-# jq is a self-test FIXTURE: the gate's self-test uses jq to parse sway's JSON (see
-# supervisor hint C2-11). It is installed into the IMAGE so the self-test can run jq.
-# It is NOT a clayos-* package dependency.
+# TEST FIXTURES for the gate's self-test. None of these is a clayos-* package dependency:
+# they are in the IMAGE because the self-test runs inside the guest and needs them.
+#   jq       - parses sway's JSON (supervisor hint C2-11)
+#   hostapd  - the AP for the end-to-end Wi-Fi test (prompt-c2.md check 5)
+#   dnsmasq  - the DHCP server for the same test
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	apt-get install -y --no-install-recommends jq
+	apt-get install -y --no-install-recommends jq hostapd dnsmasq
+
+# The .debs the self-test needs for the uninstall test (prompt-c2.md check 7):
+#   clayos-desktop-config's own .deb, so it can be installed again after a remove; and
+#   greetd's .deb, so the restored config can be compared with greetd's OWN copy rather
+#   than with a copy this build made (which could be wrong in the same way).
+mkdir -p "$work/usr/share/clayos"
+cp "$clone"/packages/clayos-desktop-config_*.deb "$work/usr/share/clayos/clayos-desktop-config.deb"
+greetd_deb=$(ls "$work"/var/cache/apt/archives/greetd_*.deb 2>/dev/null | head -1)
+if [ -z "$greetd_deb" ]; then
+	chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
+		PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+		sh -c 'cd /tmp && apt-get download greetd >/dev/null 2>&1 && mv greetd_*.deb /usr/share/clayos/greetd.deb' || true
+else
+	cp "$greetd_deb" "$work/usr/share/clayos/greetd.deb"
+fi
+ls -l "$work/usr/share/clayos/" 2>/dev/null || true
 
 printf '== c2-make-rootfs: initramfs, and a user with no password\n'
 chroot_run update-initramfs -u -k all

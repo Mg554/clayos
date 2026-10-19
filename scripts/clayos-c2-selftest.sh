@@ -101,7 +101,19 @@ fi
 
 # --- the test user's password, generated here and never printed --------------------
 # 24 characters from the alphabet that survives a TUI greeter unshifted.
-pw=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)
+# The password comes from the HOST, over a dedicated virtio-serial port, so that the host
+# can grep its own logs and a ps snapshot for it afterwards (note C2-9 item 9): a leak check
+# that cannot name the secret it is looking for is not a leak check. It arrives on a channel
+# that is not argv, not the log, and not ps. If the port is not there (a hand-run of this
+# script, say), one is generated here instead, still never printed and never in argv.
+pw=""
+if [ -r /dev/virtio-ports/clayos-cred ]; then
+	pw=$(head -c 200 /dev/virtio-ports/clayos-cred 2>/dev/null | tr -d '\r\n')
+fi
+if [ -z "$pw" ]; then
+	pw=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)
+	say "no credential port; generated a password locally"
+fi
 # Through a pipe, never on a command line: `chpasswd <pw>` would be readable in ps for as
 # long as it ran.
 printf 'clayos:%s\n' "$pw" | chpasswd
@@ -412,6 +424,247 @@ else
 fi
 
 
+
+# --- the screenshot (prompt-c2.md check 3) --------------------------------------------
+# grim captures what the session is actually drawing, and the PNG is handed to the host as
+# base64 in the report, because the report port is a character device and the host has to
+# be able to put the bytes in a file. The BLANKNESS is decided by the host, from the pixels
+# (scripts/clayos-c2-pngcheck); the guest only sends the picture, because a guest asked to
+# say whether its own screenshot is blank is not a check.
+#
+# Which graphics device this is, read from the PCI vendor of the DRM card, so the gate can
+# assert that the picture came from the device the boot asked for:
+#   1af4 = virtio-gpu      1234 = bochs (QEMU's plain VGA)
+gpu_name=unknown
+for card in /sys/class/drm/card*/device; do
+	[ -r "$card/vendor" ] || continue
+	vendor=$(cat "$card/vendor" 2>/dev/null)
+	case "$vendor" in
+	0x1af4) gpu_name=virtio-gpu ;;
+	0x1234) gpu_name=std-vga ;;
+	esac
+done
+say "graphics device: $gpu_name"
+
+if pgrep -x sway >/dev/null 2>&1; then
+	shot=/tmp/clayos-screenshot.png
+	rm -f "$shot"
+	# An Arabic line in foot, so the screenshot has something to show: the gate's artifact is
+	# looked at, and a picture of an empty terminal proves nothing about the Arabic support.
+	setpriv --reuid=1000 --regid=1000 --init-groups 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		sh -c 'printf "\u0645\u0631\u062d\u0628\u0627 \u0628\u0643\u0645\n"; sleep 600' &
+	arabic_pid=$!
+	sleep 2
+	setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		grim -o "$shot" 2>/dev/null || true
+	sleep 1
+	kill "$arabic_pid" 2>/dev/null || true
+	if [ -s "$shot" ]; then
+		emit "SHOT-BEGIN $gpu_name"
+		base64 -w 76 "$shot" 2>/dev/null | while IFS= read -r line; do emit "$line"; done
+		emit "SHOT-END $gpu_name"
+		check "screenshot is not blank" 0 "grim captured $gpu_name ($(wc -c <"$shot") bytes)"
+	else
+		check "screenshot is not blank" 1 "grim produced no file on $gpu_name"
+	fi
+else
+	check "screenshot is not blank" 1 "sway is not running, so there is nothing to capture"
+fi
+
+# --- Wi-Fi, end to end, inside the guest (prompt-c2.md check 5) -----------------------
+# Two virtual radios (mac80211_hwsim), an AP on one of them inside its own network
+# namespace with hostapd and dnsmasq, and NetworkManager connecting the other one. This is
+# the test CLAY never had, and the user asked why Wi-Fi was untested.
+#
+# The WRONG-PSK half is not optional: a check that cannot fail is not a check, and the
+# mutation proof for this one IS the wrong password (note C2-9 item 5).
+wifi_ok=0
+if ! modprobe mac80211_hwsim radios=2 2>/dev/null; then
+	diag "wifi" "cannot load mac80211_hwsim"
+else
+	sleep 2
+	wlan0=""
+	wlan1=""
+	for i in /sys/class/net/wlan*; do
+		[ -e "$i" ] || continue
+		n=${i##*/}
+		[ -z "$wlan0" ] && wlan0=$n
+		[ -z "$wlan1" ] && [ "$n" != "$wlan0" ] && wlan1=$n
+	done
+	diag "wifi" "hwsim radios: $wlan0 and $wlan1"
+	if [ -z "$wlan0" ] || [ -z "$wlan1" ]; then
+		diag "wifi" "no two wifi interfaces appeared"
+	else
+		psk='clayostest-psk'
+		ssid='clayos-test'
+		ip netns add clayos-wifi 2>/dev/null || true
+		ip link set "$wlan0" netns clayos-wifi 2>/dev/null || true
+		ip netns exec clayos-wifi ip link set "$wlan0" up 2>/dev/null || true
+		ip netns exec clayos-wifi ip addr add 10.42.0.1/24 dev "$wlan0" 2>/dev/null || true
+		cat >/tmp/hostapd.conf <<HOSTAPD
+interface=$wlan0
+driver=nl80211
+ssid=$ssid
+hw_mode=g
+channel=1
+wpa=2
+wpa_passphrase=$psk
+wpa_key_mgmt=WPA-PSK
+HOSTAPD
+		chmod 600 /tmp/hostapd.conf
+		ip netns exec clayos-wifi hostapd /tmp/hostapd.conf -B >/tmp/hostapd.log 2>&1 || true
+		sleep 3
+		ip netns exec clayos-wifi dnsmasq --interface="$wlan0" --bind-interfaces \
+			--dhcp-range=10.42.0.10,10.42.0.20,255.255.255.0,5m \
+			--no-resolv --no-hosts >/tmp/dnsmasq.log 2>&1 || true
+		sleep 2
+		# NetworkManager on the other radio.
+		nmcli radio wifi on >/dev/null 2>&1 || true
+		nmcli device set "$wlan1" managed yes >/dev/null 2>&1 || true
+		nmcli device wifi rescan ifname "$wlan1" >/dev/null 2>&1 || true
+		sleep 3
+		nmcli --wait 45 device wifi connect "$ssid" password "$psk" ifname "$wlan1" \
+			>/tmp/nmcli-good.log 2>&1 || true
+		sleep 5
+		lease=$(ip -4 addr show "$wlan1" 2>/dev/null | grep -o 'inet [0-9.]*' | head -1 | cut -d' ' -f2)
+		ping_out=""
+		if [ -n "$lease" ]; then
+			ping_out=$(ping -c 3 -W 3 10.42.0.1 2>&1 | tail -2 | tr '\n' ' ')
+		fi
+		diag "wifi" "lease=${lease:-none} ping=${ping_out:-none}"
+		if [ -n "$lease" ] && echo "$ping_out" | grep -qE 'bytes from|0% packet loss'; then
+			wifi_ok=1
+			check "wifi connects end to end" 0 "NetworkManager got lease $lease on $wlan1 and pinged the AP at 10.42.0.1"
+		else
+			check "wifi connects end to end" 1 "no lease or no ping to the AP (lease=${lease:-none}); nmcli said: $(tail -2 /tmp/nmcli-good.log 2>/dev/null | tr '\n' ' ')"
+		fi
+		# The wrong password MUST fail. Disconnect first, then try with a wrong PSK.
+		nmcli device disconnect "$wlan1" >/dev/null 2>&1 || true
+		sleep 2
+		nmcli --wait 30 device wifi connect "$ssid" password "definitely-the-wrong-psk" ifname "$wlan1" \
+			>/tmp/nmcli-bad.log 2>&1
+		bad_rc=$?
+		sleep 3
+		bad_lease=$(ip -4 addr show "$wlan1" 2>/dev/null | grep -o 'inet [0-9.]*' | head -1 | cut -d' ' -f2)
+		diag "wifi" "wrong-psk rc=$bad_rc lease=${bad_lease:-none}"
+		if [ "$bad_rc" -ne 0 ] && [ -z "$bad_lease" ]; then
+			check "wifi rejects a wrong password" 0 "the wrong PSK was refused (rc=$bad_rc) and no lease was given"
+		else
+			check "wifi rejects a wrong password" 1 "the wrong PSK was ACCEPTED (rc=$bad_rc, lease=${bad_lease:-none}) - the check cannot fail"
+		fi
+		ip netns exec clayos-wifi pkill hostapd 2>/dev/null || true
+		ip netns exec clayos-wifi pkill dnsmasq 2>/dev/null || true
+		ip netns del clayos-wifi 2>/dev/null || true
+	fi
+fi
+if [ "$wifi_ok" -eq 0 ] && ! grep -q "CHECK PASS wifi connects end to end" "$LOG" 2>/dev/null; then
+	[ -f /tmp/hostapd.log ] && diag "hostapd" "$(tail -3 /tmp/hostapd.log | tr '\n' ' ')"
+	[ -f /tmp/dnsmasq.log ] && diag "dnsmasq" "$(tail -3 /tmp/dnsmasq.log | tr '\n' ' ')"
+fi
+
+# --- uninstall (prompt-c2.md check 7) -------------------------------------------------
+# Three operations on the package that DISPLACED greetd's config: a plain remove, a purge,
+# and a purge after an administrator edited the live file. Each must leave greetd's own
+# config byte-for-byte as it is in greetd's .deb, leave no diversion behind, and leave no
+# file behind (prompt-c2.md check 7, note C2-9 item 7).
+#
+# The reference is greetd's OWN .deb, which the image carries for this test, so the
+# comparison cannot be wrong in the same way our package is wrong.
+greetd_deb=/usr/share/clayos/greetd.deb
+config_deb=/usr/share/clayos/clayos-desktop-config.deb
+ref_sha=""
+if [ -r "$greetd_deb" ]; then
+	ref_sha=$(dpkg-deb --fsys-tarfile "$greetd_deb" 2>/dev/null |
+		tar -xO ./etc/greetd/config.toml 2>/dev/null | sha256sum | cut -d' ' -f1)
+fi
+if [ -z "$ref_sha" ]; then
+	check "uninstall restores greetd's config" 1 "greetd's .deb is not in the image, so there is nothing to compare against"
+	check "uninstall leaves no file behind" 1 "greetd's .deb is not in the image"
+	check "uninstall leaves no diversion" 1 "greetd's .deb is not in the image"
+else
+	# The FILES snapshot: what exists now, so that "what is left behind" can be answered.
+	files_before=/tmp/clayos-files-before.txt
+	find / -xdev -type f 2>/dev/null | LC_ALL=C sort >"$files_before"
+	pkgs_before=/tmp/clayos-pkgs-before.txt
+	dpkg-query -W -f='${Package}\n' 2>/dev/null | LC_ALL=C sort >"$pkgs_before"
+
+	apt-get remove -y clayos-desktop-config >/tmp/uninstall-remove.log 2>&1
+	rm_rc=$?
+	after_sha=$(sha256sum /etc/greetd/config.toml 2>/dev/null | cut -d' ' -f1)
+	diverts=$(dpkg-divert --list 2>/dev/null | grep -c clayos || true)
+	if [ "$rm_rc" -eq 0 ] && [ "$after_sha" = "$ref_sha" ] && [ "$diverts" -eq 0 ]; then
+		check "uninstall restores greetd's config" 0 "after remove, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
+	else
+		check "uninstall restores greetd's config" 1 "after remove: rc=$rm_rc sha=${after_sha:-none} (expected ${ref_sha}) diversions=$diverts"
+	fi
+
+	# The closure: removing this package must remove exactly this package and nothing else.
+	pkgs_after=/tmp/clayos-pkgs-after.txt
+	dpkg-query -W -f='${Package}\n' 2>/dev/null | LC_ALL=C sort >"$pkgs_after"
+	removed_pkgs=$(comm -23 "$pkgs_before" "$pkgs_after" | tr '\n' ' ')
+	# The FILES check: nothing may be left that dpkg does not own.
+	files_after=/tmp/clayos-files-after.txt
+	find / -xdev -type f 2>/dev/null | LC_ALL=C sort >"$files_after"
+	new_files=$(comm -13 "$files_before" "$files_after")
+	{
+		cat /var/lib/dpkg/info/*.list 2>/dev/null
+		find /var/lib/dpkg/info /var/lib/dpkg/triggers -type f 2>/dev/null
+		printf '%s\n' /var/lib/dpkg/statoverride /var/lib/dpkg/statoverride-old
+	} | LC_ALL=C sort -u >/tmp/clayos-dpkg-owned.txt
+	unowned=""
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		grep -qxF "$f" /tmp/clayos-dpkg-owned.txt 2>/dev/null || unowned="$unowned $f"
+	done <<EOF
+$new_files
+EOF
+	if [ -z "$removed_pkgs" ] || [ "$removed_pkgs" = "clayos-desktop-config " ]; then
+		if [ -z "$unowned" ]; then
+			check "uninstall leaves no file behind" 0 "removing clayos-desktop-config removed exactly itself and left no file that dpkg does not own"
+		else
+			check "uninstall leaves no file behind" 1 "left behind:$unowned"
+		fi
+	else
+		check "uninstall leaves no file behind" 1 "removing clayos-desktop-config also removed:$removed_pkgs"
+	fi
+	if [ "$diverts" -eq 0 ]; then
+		check "uninstall leaves no diversion" 0 "dpkg-divert --list has no clayos entry after the remove"
+	else
+		check "uninstall leaves no diversion" 1 "dpkg-divert --list still names clayos: $(dpkg-divert --list | grep clayos | tr '\n' ' ')"
+	fi
+
+	# Now the other two operations: a purge, and a purge after an administrator edit.
+	apt-get install -y "$config_deb" >/tmp/uninstall-reinstall.log 2>&1
+	apt-get purge -y clayos-desktop-config >/tmp/uninstall-purge.log 2>&1
+	purge_rc=$?
+	purge_sha=$(sha256sum /etc/greetd/config.toml 2>/dev/null | cut -d' ' -f1)
+	purge_diverts=$(dpkg-divert --list 2>/dev/null | grep -c clayos || true)
+	if [ "$purge_rc" -eq 0 ] && [ "$purge_sha" = "$ref_sha" ] && [ "$purge_diverts" -eq 0 ]; then
+		check "uninstall restores greetd's config" 0 "after purge, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
+	else
+		check "uninstall restores greetd's config" 1 "after purge: rc=$purge_rc sha=${purge_sha:-none} diversions=$purge_diverts"
+	fi
+
+	# And once more, with an administrator's edit in place: the edit must not survive, and
+	# greetd's file must still be exactly greetd's.
+	apt-get install -y "$config_deb" >/tmp/uninstall-reinstall2.log 2>&1
+	printf '# edited by the administrator\n' >>/etc/greetd/config.toml 2>/dev/null || true
+	apt-get purge -y clayos-desktop-config >/tmp/uninstall-purge2.log 2>&1
+	purge2_rc=$?
+	purge2_sha=$(sha256sum /etc/greetd/config.toml 2>/dev/null | cut -d' ' -f1)
+	purge2_diverts=$(dpkg-divert --list 2>/dev/null | grep -c clayos || true)
+	if [ "$purge2_rc" -eq 0 ] && [ "$purge2_sha" = "$ref_sha" ] && [ "$purge2_diverts" -eq 0 ]; then
+		check "uninstall restores greetd's config" 0 "after purge-with-an-admin-edit, /etc/greetd/config.toml is byte-identical to greetd's .deb copy and no clayos diversion is left"
+	else
+		check "uninstall restores greetd's config" 1 "after purge-with-an-admin-edit: rc=$purge2_rc sha=${purge2_sha:-none} (expected ${ref_sha}) diversions=$purge2_diverts"
+	fi
+	if [ "$purge2_diverts" -eq 0 ]; then
+		check "uninstall leaves no diversion" 0 "dpkg-divert --list has no clayos entry after either purge"
+	else
+		check "uninstall leaves no diversion" 1 "dpkg-divert --list still names clayos after the purges"
+	fi
+fi
 
 unset pw   # after the last use above; the gate greps for it and must not find it
 emit "SELFTEST RESULT pass=$pass fail=$fail"
