@@ -92,6 +92,7 @@ RUN set -eux; \
         live-build \
         e2fsprogs \
         lintian \
+        config-package-dev \
         aptly \
         gnupg \
         shellcheck \
