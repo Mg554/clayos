@@ -120,22 +120,29 @@ name="clayos-build-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 user_args=(-u "$(id -u):$(id -g)" -e HOME=/tmp)
 [ "$run_as" = root ] && user_args=(-e HOME=/root)
 
-# When running as root, the container writes files as root. The host user cannot delete
-# them. The fix is a trap that runs chown on the bind mount on EXIT (including failure),
-# so the host user always regains ownership of everything the container wrote.
-# This is the ONLY way root-owned leftovers are avoided — no sudo, no manual cleanup.
-if [ "$run_as" = root ]; then
-	handover() {
-		chown -R "$(id -u):$(id -g)" "$repo" 2>/dev/null || true
-	}
-	trap handover EXIT
-fi
-
 printf '%s: %s in %s (repo %s, as %s)\n' "$PROG" "$*" "$name" "$repo" "$run_as" >&2
+
+# --- the handover, and WHERE it has to run ---------------------------------------
+# A --root run writes into the bind mount as container-root, so what it writes is root-owned
+# on the host and the host user cannot delete it. The fix is a chown back to the host user,
+# on EXIT, including failure. WHERE it runs is the whole point, and the first attempt got it
+# wrong (commit 4bf13df): `chown -R "$(id -u):$(id -g)" "$repo"` on the HOST cannot change the
+# owner of a root-owned file — only root can — and `2>/dev/null || true` swallowed the EPERM,
+# so the handover looked like it worked while leaving
+# packages/clayos-desktop-config_0.1.0_amd64.buildinfo and debian/.debhelper behind (measured
+# with `find /mnt/WD/clayos ! -user "$(id -u)"`). It must therefore run INSIDE the container,
+# as root, when the container exits. No sudo anywhere: sudo is refused (note C2-4).
+#
+# The wrapper also exports CLAYOS_HOST_UID/GID, because scripts that chown their OWN output
+# (c2-make-rootfs.sh) read those names. One source of truth, two spellings.
+if [ "$run_as" = root ]; then
+	wrapper=(bash -c 'trap "chown -R $HOST_UID:$HOST_GID /clayos" EXIT; export CLAYOS_HOST_UID="$HOST_UID" CLAYOS_HOST_GID="$HOST_GID"; "$@"' bash)
+else
+	wrapper=()
+fi
 
 # THE ONLY DOCKER COMMAND IN THIS PROJECT'S TOOLING. Do not add flags to it without
 # reading the DOCKER SAFETY rules in the C0 brief: no -p, ever; never a non-clayos name.
-set +e
 docker run --rm \
 	--name "$name" \
 	--memory "$mem" \
@@ -143,10 +150,11 @@ docker run --rm \
 	--volume "$repo:/clayos" \
 	--workdir /clayos \
 	"${user_args[@]}" \
-	-e CLAYOS_HOST_UID="$(id -u)" \
-	-e CLAYOS_HOST_GID="$(id -g)" \
+	-e HOST_UID="$(id -u)" \
+	-e HOST_GID="$(id -g)" \
 	-e CLAYOS_BUILD_IMAGE="$image" \
 	"$image" \
+	"${wrapper[@]+"${wrapper[@]}"}" \
 	"$@"
 rc=$?
 set -e
