@@ -1,3 +1,8 @@
 #!/usr/bin/make -f
+# config-package-dev's debhelper sequence is named config_package (that is the file,
+# Sequence/config_package.pm); dh_configpackage runs before dh_link and generates the
+# preinst/postinst/postrm snippets that divert, displace and un-divert. Nothing is
+# hand-written here on purpose: see note C2-5, where the hand-written preinst/postrm
+# removed greetd's own config on purge.
 %:
-	dh $@
+	dh $@ --with config_package

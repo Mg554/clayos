@@ -1,10 +1,20 @@
 # Managed by clayos-desktop-config.
 #
-# /etc/greetd/config.toml is OURS: dpkg installs it, and Debian's original is moved aside by the
-# own is kept alongside it as config.toml-debian, so a purge restores it byte for byte. There
-# is no include directive in greetd and this is a conffile, so there is nothing to merge with:
-# the only honest options are to overwrite (forbidden by the brief) or to divert. This is the
-# divert.
+# WHY THE FILE IS CALLED config.toml.clayos AND NOT config.toml — config-package-dev's
+# documented convention, not a preference. It displaces this file:
+#
+#   /etc/greetd/config.toml            -> a SYMLINK to this file (the name the tools read)
+#   /etc/greetd/config.toml.clayos     -> THIS file, installed by us, a dpkg conffile
+#   /etc/greetd/config.toml.clayos-orig -> greetd's own config, held by dpkg-divert
+#
+# greetd ships /etc/greetd/config.toml as a conffile and has no include directive, so there is
+# no drop-in to use: the only honest options are to overwrite (forbidden by the brief, and what
+# makes a Debian machine un-upgradeable) or to divert. The previous attempt did the diversion by
+# hand in preinst/postrm and could not get remove/purge right (see note C2-5: on purge the
+# hand-written postrm moved greetd's OWN config away and left no login screen at all).
+# config-package-dev's snippets are the maintained answer, and this package ships the evidence
+# that it works: the C2 gate purges this package in the guest and compares greetd's restored
+# file, sha256, against the file inside greetd's .deb.
 #
 #   vt = 1            greetd owns the first virtual terminal, which is what a machine boots to.
 #   initial_session   tuigreet, the greeter, as the "greeter" user. It is a TUI: it works on a

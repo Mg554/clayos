@@ -1,6 +1,5 @@
 etc/sway/config.d/50-clayos.conf etc/sway/config.d/
 etc/fonts/conf.d/99-clayos-arabic.conf etc/fonts/conf.d/
-etc/greetd/config.toml etc/greetd/
-usr/share/clayos/greetd/config.toml usr/share/clayos/greetd/
+etc/greetd/config.toml.clayos etc/greetd/
 usr/share/clayos/waybar/config.jsonc usr/share/clayos/waybar/
 usr/share/clayos/waybar/style.css usr/share/clayos/waybar/

@@ -3,11 +3,12 @@
 #
 # Format: <package>: <tag>
 
-# Reason: this package DIVORTS ANOTHER PACKAGE'S CONFFILE.
+# Reason: this package DISPLACES ANOTHER PACKAGE'S CONFFILE, with config-package-dev.
 # greetd ships /etc/greetd/config.toml as a conffile and has no include directive, so there is
-# no drop-in for it. The brief forbids overwriting another package's conffile, and dpkg-divert
-# is the documented Debian answer: preinst moves greetd's file to config.toml.debian before
-# dpkg installs ours, and postrm puts it back.
+# no drop-in for it. The brief forbids overwriting another package's conffile, and a diversion
+# is the documented Debian answer: greetd's file is renamed to config.toml.clayos-orig and held
+# by dpkg-divert, our file lands as config.toml.clayos, and /etc/greetd/config.toml becomes a
+# symlink to it.
 #
 # lintian's diversion-* tags are written for a package diverting a file OF ITS OWN — the
 # rename target is then a file the package ships, so lintian can look it up. Here the rename
@@ -15,21 +16,23 @@
 # alternative considered and rejected: overwriting greetd's conffile, which is the thing the
 # brief forbids and the thing that makes a Debian machine un-upgradeable.
 #
-# What replaces these tags as evidence: the C2 gate installs this package, purges it, and
-# asserts greetd's /etc/greetd/config.toml is back byte for byte, with its md5sum matching the
-# one dpkg recorded. A diversion that is not proved is not a diversion, it is a hope.
+# What replaces these tags as evidence: the C2 gate installs this package in the guest, then
+# removes it, purges it, and purges it again after an admin edit, and each time asserts
+# /etc/greetd/config.toml is byte-identical to the file inside greetd's .deb and that
+# `dpkg-divert --list` has no clayos entry left. It also mutates the postrm (one that moves
+# the file away) and requires that check to FAIL. A diversion that is not proved is a hope.
 clayos-desktop-config: diversion-for-unknown-file
 clayos-desktop-config: orphaned-diversion
 clayos-desktop-config: remove-of-unknown-diversion
 
-# Reason: a configuration package that installs a session's display manager has to enable it.
-# greetd IS Debian's display manager package — without it there is no session to log into and
-# nothing else in this package can matter. `systemctl enable` without `--now` is deliberate:
-# starting it during an install fights whatever the image is already doing, and in a chroot
-# (building an image, installing into a container) there is no systemd to talk to at all,
-# which is not a reason to fail.
+# Reason: greetd IS Debian's display-manager package and this package's whole purpose is the
+# desktop it starts, so it must be enabled; a config package that installs a display manager
+# and leaves it disabled ships a machine with no login screen.
 #
-# The alternative considered and rejected: a preset in the package's own
-# /usr/lib/systemd/system-preset directory. It is the same call in a place where nobody looks
-# for it, and its failure mode is silent.
+# NOTE: nothing in this package calls systemctl any more. The enable moved into the image
+# build (scripts/c2-make-rootfs.sh, a gate fixture) after note C2-2 item 5, because a
+# maintainer script calling systemctl has to be undone on purge and there is no honest way to
+# do that from a config package. If lintian starts reporting this tag again, the enable moved
+# back here; that is the signal to read, and until then this line is a leftover of a decision
+# that was reversed.
 clayos-desktop-config: maintainer-script-calls-systemctl

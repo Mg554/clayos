@@ -30,7 +30,8 @@ Section: admin
 Priority: optional
 Maintainer: CLAYOS contributors <clayos@clayos.example>
 Uploaders: CLAYOS contributors <clayos@clayos.example>
-Build-Depends: debhelper-compat (= 13)
+Build-Depends: debhelper-compat (= 13),
+               config-package-dev
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 Homepage: https://github.com/Mg554/clayos
