@@ -114,9 +114,23 @@ fi
 	check "remove leaves no clayos diversion" 1 "dpkg-divert --list still has $n clayos entry/entries"
 
 # --- 3. reinstall, admin edit, then purge ------------------------------------------
-in_chroot dpkg --install "$root/tmp/clayos-pkgs/$(basename "$deb")" >"$root/../install.log" 2>&1
+# The path handed to dpkg is the one INSIDE the chroot. This was "$root/tmp/clayson-pkgs/..."
+# first, which is the path on the container's side of the chroot: dpkg reported
+#     cannot access archive '/clayos-build/rt/tmp/clayos-pkgs/...': No such file or directory
+# and the reinstall silently did nothing, so the "admin edit" landed on greetd's own restored
+# file and the purge then failed to restore a file nobody had displaced. The trace above is
+# what made that visible; without it this reads as config-package-dev being broken.
+in_chroot dpkg --install "/tmp/clayos-pkgs/$(basename "$deb")" >"$root/../install.log" 2>&1
 rc_install=$?
 trace "after reinstall (dpkg --install rc=$rc_install: $(tail -1 "$root/../install.log" 2>/dev/null))"
+if [ "$rc_install" -ne 0 ] || [ -n "$(in_chroot dpkg-divert --list 2>/dev/null | grep clayos)" ]; then
+	check "reinstall displaces again" 0 "rc=$rc_install, $(in_chroot dpkg-divert --list 2>/dev/null | grep clayos)"
+else
+	check "reinstall displaces again" 1 "dpkg --install rc=$rc_install and no diversion is registered, so nothing after this point can be measured: $(tail -1 "$root/../install.log" 2>/dev/null)"
+	printf 'DIVERT CHECK RESULT pass=%s fail=%s\n' "$pass" "$fail"
+	printf 'DIVERT CHECK DONE FAILURES\n'
+	exit 0
+fi
 printf '# edited by the administrator\n' >>"$root/etc/greetd/config.toml"
 trace "after admin edit"
 edited=$(sha "$root/etc/greetd/config.toml")
