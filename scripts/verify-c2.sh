@@ -365,10 +365,34 @@ $guest_checks
 EOF
 fi
 
-# --- the screenshot, as an artifact -------------------------------------------------
+# --- the second boot, on plain VGA -------------------------------------------------
+# ONE QEMU at a time: the first boot is finished and its qemu is gone before this starts.
+if [ -f "$image" ]; then
+	report_file_vga="$tmp/selftest-std-vga.txt"
+	: >"$report_file_vga"
+	boot_and_collect "$report_file_vga" "$report_time" std-vga
+	if [ -s "$report_file_vga" ]; then
+		grep -E '^CHECK (PASS|FAIL)' "$report_file_vga" | grep -E 'screenshot' |
+			while read -r _ verdict name _; do
+			detail=$(grep -F "CHECK $verdict $name ::" "$report_file_vga" | head -1 | sed 's/.*:: //')
+			printf '  %-4s %-42s %s\n' "$verdict" "$name" "$detail"
+		done
+		# The guest's own verdict on the second boot, as a gate check of its own: the
+		# screenshot has to be non-blank on BOTH devices, and that is two measurements.
+		if grep -qF "CHECK PASS screenshot is not blank ::" "$report_file_vga"; then
+			report "screenshot on std VGA was taken" 0 "$(grep -F 'CHECK PASS screenshot is not blank ::' "$report_file_vga" | head -1 | sed 's/.*:: //' | cut -c1-80)"
+		else
+			report "screenshot on std VGA was taken" 1 "the guest did not report a screenshot on the std VGA boot"
+		fi
+	else
+		report "guest reported on std VGA" 1 "the guest produced no report on the second (std VGA) boot"
+	fi
+fi
+
+# --- the screenshots, as artifacts, from both boots -----------------------------------
 # The guest sends the PNG as base64 in its report; the host decodes it, writes it under the
-# work dir, and asks clayos-c2-pngcheck whether it is blank. The blankness is decided by
-# the HOST, from the pixels, and not by the guest that produced them.
+# work dir, and asks clayos-c2-pngcheck whether it is blank. The blankness is decided by the
+# HOST, from the pixels, and not by the guest that produced them.
 rule "C2.4 screenshots"
 artifacts="$work_root/artifacts"
 mkdir -p "$artifacts"
@@ -385,7 +409,7 @@ for label in virtio-gpu std-vga; do
 	rf="$tmp/selftest-$label.txt"
 	[ "$label" = virtio-gpu ] && rf="$report_file"
 	if [ ! -s "$rf" ]; then
-		# the second boot has not happened yet
+		report "screenshot on $label is not blank" 1 "the guest produced no report on the $label boot"
 		continue
 	fi
 	png="$artifacts/screenshot-$label.png"
@@ -399,23 +423,6 @@ for label in virtio-gpu std-vga; do
 		report "screenshot on $label is not blank" 1 "the guest sent no screenshot for $label"
 	fi
 done
-
-# --- the second boot, on plain VGA -------------------------------------------------
-# ONE QEMU at a time: the first boot is finished and its qemu is gone before this starts.
-if [ -f "$image" ]; then
-	report_file_vga="$tmp/selftest-std-vga.txt"
-	: >"$report_file_vga"
-	boot_and_collect "$report_file_vga" "$report_time" std-vga
-	if [ -s "$report_file_vga" ]; then
-		grep -E '^CHECK (PASS|FAIL)' "$report_file_vga" | grep -E 'screenshot' |
-			while read -r _ verdict name _; do
-			detail=$(grep -F "CHECK $verdict $name ::" "$report_file_vga" | head -1 | sed 's/.*:: //')
-			printf '  %-4s %-42s %s\n' "$verdict" "$name" "$detail"
-		done
-	else
-		report "guest reported on std VGA" 1 "the guest produced no report on the second (std VGA) boot"
-	fi
-fi
 
 # --- C2.9 safety -------------------------------------------------------------------
 rule "C2.9"
