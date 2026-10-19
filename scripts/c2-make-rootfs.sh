@@ -90,6 +90,13 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 	sh -c 'cd /tmp/clayos-pkgs && apt-get install -y ./clayos-base_*.deb ./clayos-desktop_*.deb ./clayos-desktop-config_*.deb'
 
+# jq is a self-test FIXTURE: the gate's self-test uses jq to parse sway's JSON (see
+# supervisor hint C2-11). It is installed into the IMAGE so the self-test can run jq.
+# It is NOT a clayos-* package dependency.
+chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
+	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+	apt-get install -y --no-install-recommends jq
+
 printf '== c2-make-rootfs: initramfs, and a user with no password\n'
 chroot_run update-initramfs -u -k all
 

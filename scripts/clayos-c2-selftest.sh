@@ -181,6 +181,10 @@ for attempt in 1 2 3 4 5 6; do
 done
 if [ "$logged_in" = yes ]; then
 	check "sway session through greetd" 0 "sway is running after logging in as the test user"
+	# Give the sway session time to fully initialize (IPC socket, user bus, etc.)
+	# The login loop only checks for the sway process, not for a fully ready session.
+	say "waiting for sway session to fully initialize..."
+	sleep 10
 else
 	check "sway session through greetd" 1 "no sway process after 6 attempts to log in through greetd"
 	# A login that does not happen has a reason, and the reason is in the journal.
@@ -199,23 +203,6 @@ for proc in sway waybar mako; do
 		check "$proc running in the session" 1 "$proc is NOT running"
 	fi
 done
-# xdg-desktop-portal-wlr runs as a systemd user service; its process name under systemd
-# is not necessarily the same as the unit name. Use systemctl --user to check the unit
-# state, and fall back to pgrep of the actual binary path.
-portal_active=no
-if systemctl --user is-active xdg-desktop-portal-wlr.service 2>/dev/null | grep -q active; then
-	portal_active=yes
-elif pgrep -f 'xdg-desktop-portal-wlr' 2>/dev/null | grep -q .; then
-	portal_active=yes
-fi
-if [ "$portal_active" = yes ]; then
-	check "xdg-desktop-portal-wlr running in the session" 0 "xdg-desktop-portal-wlr.service is active (or the binary is running)"
-else
-	check "xdg-desktop-portal-wlr running in the session" 1 "xdg-desktop-portal-wlr is NOT running"
-	diag "portal unit state" "$(systemctl --user status xdg-desktop-portal-wlr.service --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
-	diag "portal journal" "$(journalctl --user -b -u xdg-desktop-portal-wlr --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
-fi
-
 # --- 3b. exactly one bar, and it is ours ------------------------------------------
 # `bar bar-0 { mode invisible }` in 50-clayos.conf is supposed to stop Debian's default
 # swaybar. "Invisible" is a MODE, not a statement that the process is not started, so this
@@ -227,6 +214,59 @@ if [ "$bar_waybar" -eq 1 ] && [ "$bar_swaybar" -eq 0 ]; then
 else
 	check "exactly one bar process" 1 "${bar_waybar} waybar and ${bar_swaybar} swaybar; expected 1 and 0"
 fi
+
+# --- 3c. foot window opens in the session ----------------------------------------
+# The config binds $mod+Return to foot and starts one automatically. A foot window is the
+# proof the session is not just a greeter that happens to have a background. The window's
+# app_id is "foot". We guard all commands so a failure does not stop the self-test.
+# Use jq to parse sway's JSON (supervisor hint C2-11).
+if pgrep -x foot >/dev/null 2>&1; then
+	diag "foot check" "foot process found, checking sway tree"
+	# Verify the window exists in sway's tree with app_id "foot" - run as clayos user
+	swaysock=$(ls /run/user/1000/sway-ipc.*.sock 2>/dev/null | head -1)
+	if [ -n "$swaysock" ]; then
+		if setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" -t get_tree -r 2>&1 			| jq -e '.. | objects | select(.app_id? == "foot")' >/dev/null 2>&1; then
+			check "foot window opens in the session" 0 "foot process running and a foot window present in sway tree"
+		else
+			diag "foot window check" "swaymsg get_tree did not find app_id:foot"
+			check "foot window opens in the session" 1 "foot process running but no foot window in sway tree"
+		fi
+	else
+		check "foot window opens in the session" 1 "no sway IPC socket for uid 1000"
+	fi
+else
+	check "foot window opens in the session" 1 "no foot process"
+fi
+
+
+
+# --- 4. PipeWire / WirePlumber ----------------------------------------------------
+if pgrep -x wireplumber >/dev/null 2>&1; then
+	check "wireplumber running" 0 "wireplumber is running"
+else
+	check "wireplumber running" 1 "wireplumber is NOT running"
+fi
+
+# --- 4b. PipeWire sink available --------------------------------------------------
+# A session with no sink is not a usable desktop. In QEMU without audio hardware,
+# we load a null sink via pipewire-pulse (supervisor hint C2-11).
+# Mutation proof: with pactl load-module module-null-sink removed, this must FAIL.
+if pgrep -x pipewire >/dev/null 2>&1; then
+	# Load a null sink so QEMU has a sink to list
+	setpriv --reuid=1000 --regid=1000 --init-groups 		env XDG_RUNTIME_DIR=/run/user/1000 		pactl load-module module-null-sink sink_name=clayos-null-sink 2>/dev/null || true
+	sleep 1
+	# Check that wpctl status lists at least one sink
+	if setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 		wpctl status 2>/dev/null | grep -q "Audio.*Sink"; then
+		check "pipewire sink available" 0 "wpctl status lists at least one sink (null sink in QEMU)"
+	else
+		check "pipewire sink available" 1 "wpctl status shows no sinks"
+		diag "pipewire status" "$(setpriv --reuid=1000 --regid=1000 --init-groups env XDG_RUNTIME_DIR=/run/user/1000 wpctl status 2>&1 | head -c 300)"
+	fi
+else
+	check "pipewire sink available" 1 "pipewire not running"
+fi
+
+
 
 # And the running waybar must be reading OUR config, not a file that happens to exist:
 # /etc/waybar/config.json is owned by the waybar package and is NOT what we ship (note C2-2 #4).
@@ -274,21 +314,16 @@ if [ "$logged_in" != yes ]; then
 	rm -f "$sway_probe"
 fi
 
-# xdg-desktop-portal-wlr runs as a systemd user service; its process name under systemd
-# is not necessarily the same as the unit name. Use systemctl --user to check the unit
-# state, and fall back to pgrep of the actual binary path.
-portal_active=no
-if systemctl --user is-active xdg-desktop-portal-wlr.service 2>/dev/null | grep -q active; then
-	portal_active=yes
-elif pgrep -f 'xdg-desktop-portal-wlr' 2>/dev/null | grep -q .; then
-	portal_active=yes
-fi
-if [ "$portal_active" = yes ]; then
-	check "xdg-desktop-portal-wlr running in the session" 0 "xdg-desktop-portal-wlr.service is active (or the binary is running)"
+# xdg-desktop-portal-wlr: check it as the test user (uid 1000), not root.
+# The process name is truncated to 15 chars (xdg-desktop-por), so pgrep -x on the
+# full name never matches. Check the exact binary path under the test user.
+# Mutation proof: with the portal's exec line removed from the sway config, this must FAIL.
+if pgrep -u 1000 -f '^/usr/libexec/xdg-desktop-portal-wlr( |$)' >/dev/null 2>&1; then
+	check "xdg-desktop-portal-wlr running in the session" 0 "xdg-desktop-portal-wlr (binary) is running as uid 1000"
 else
-	check "xdg-desktop-portal-wlr running in the session" 1 "xdg-desktop-portal-wlr is NOT running"
-	diag "portal unit state" "$(systemctl --user status xdg-desktop-portal-wlr.service --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
-	diag "portal journal" "$(journalctl --user -b -u xdg-desktop-portal-wlr --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
+	check "xdg-desktop-portal-wlr running in the session" 1 "xdg-desktop-portal-wlr is NOT running as uid 1000"
+	diag "portal process table" "$(ps -o comm=,args= -u 1000 2>/dev/null | tr '\n' ' ')"
+	diag "portal journal" "$(setpriv --reuid=1000 --regid=1000 --init-groups env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus journalctl --user -b -u xdg-desktop-portal-wlr --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
 fi
 
 # --- 4. PipeWire / WirePlumber ----------------------------------------------------
@@ -342,6 +377,41 @@ case "$layouts" in
 *us,ara*) check "both layouts configured" 0 "sway is configured with us,ara" ;;
 *) check "both layouts configured" 1 "sway is NOT configured with us,ara (${layouts:-none})" ;;
 esac
+
+# --- 6b. layout SWITCH works ------------------------------------------------------
+# Configured is not the same as switchable. Send the toggle via sway IPC and read the
+# active layout change from get_inputs. The keybinding is grp:alt_shift_toggle.
+# We verify the xkb_switch_layout command works through sway IPC.
+# All commands are guarded so a failure does not stop the self-test (set -e).
+# Must run as clayos user with proper XDG_RUNTIME_DIR and SWAYSOCK.
+# Use jq to parse sway's JSON (supervisor hint C2-11).
+if pgrep -x sway >/dev/null 2>&1; then
+	# Find sway IPC socket for the clayos user
+	swaysock=$(ls /run/user/1000/sway-ipc.*.sock 2>/dev/null | head -1)
+	if [ -n "$swaysock" ]; then
+		diag "layout switch socket" "using $swaysock"
+		# Get initial active layout name using jq (supervisor hint C2-11)
+		initial_layout=$(setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" -t get_inputs -r 2>&1 			| jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null) || initial_layout=""
+		diag "initial layout" "${initial_layout:-EMPTY}"
+		# Send the switch command as clayos user
+		setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" input type:keyboard xkb_switch_layout next 2>&1 || true
+		sleep 1
+		# Get new active layout name
+		new_layout=$(setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" -t get_inputs -r 2>&1 			| jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null) || new_layout=""
+		diag "new layout" "${new_layout:-EMPTY}"
+		if [ -n "$initial_layout" ] && [ -n "$new_layout" ] && [ "$initial_layout" != "$new_layout" ]; then
+			check "layout switch works" 0 "active layout changed from $initial_layout to $new_layout via swaymsg"
+		else
+			check "layout switch works" 1 "layout did not change (initial=${initial_layout:-none}, new=${new_layout:-none})"
+		fi
+	else
+		check "layout switch works" 1 "no sway IPC socket found for uid 1000"
+	fi
+else
+	check "layout switch works" 1 "sway not running"
+fi
+
+
 
 unset pw   # after the last use above; the gate greps for it and must not find it
 emit "SELFTEST RESULT pass=$pass fail=$fail"

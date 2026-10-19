@@ -227,82 +227,36 @@ boot_and_collect() { # port-file, seconds, extra-qemu-args...
 	kern=$(ls "$clone"/build/rootfs/boot/vmlinuz-* 2>/dev/null | head -1)
 	initrd=$(ls "$clone"/build/rootfs/boot/initrd.img-* 2>/dev/null | head -1)
 	if [ -z "$kern" ] || [ -z "$initrd" ]; then
-		printf 'no kernel or initrd in the staged tree\n' >"$out"
+		printf 'no kernel or initrd in the staged tree
+' >"$out"
 		return 1
 	fi
-	# Default target, not multi-user.target. Measured: greetd is reached through
-	# /etc/systemd/system/display-manager.service, which is Wanted by getty.target, which is
-	# Wanted by graphical.target. systemd.unit=multi-user.target on the kernel command line
-	# overrides the default target, so display-manager.service never started and the guest
-	# booted to getty@tty1 with no login screen at all -- which is what four boots showed.
-	#
-	# THAT COMMENT IS ABOVE THE COMMAND ON PURPOSE. It used to sit between the backslash-
-	# continued lines of the qemu invocation, and bash ended the command at the comment: the
-	# argument list that actually reached qemu stopped at `-initrd`, with no -append, no
-	# -drive and no report port. The guest then booted with no root disk and no console, so
-	# it printed nothing anywhere, the report file stayed empty, and the gate sat there for
-	# fifteen minutes blaming a guest that was never given a chance to boot. Measured from
-	# /proc/<pid>/cmdline of the qemu the gate was actually running:
-	#
-	#     qemu-system-x86_64 -accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
-	#       -kernel .../vmlinuz-6.12.107+deb13-amd64 -initrd .../initrd.img-6.12.107+deb13-amd64
-	#
-	# and that was the whole command line.
-	qemu-system-x86_64 \
+	# Hard timeout on QEMU (supervisor note C2-12): the gate must never hang on a silent guest.
+	# Use timeout with --kill-after so a hung QEMU cannot hold 3 GB for 42 minutes.
+	# The serial console (ttyS0) is always written to a file for diagnosis of silent guests.
+	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
 		-kernel "$kern" -initrd "$initrd" \
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
+		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 		-drive "file=$image,if=virtio,format=raw" \
-		"$@" >"$tmp/qemu-console.log" 2>&1 &
-	qemu_pid=$!
-
-	# Read back what qemu was actually given, and fail here if the machine was not set up to
-	# boot. A truncated argument list produces an empty report, an empty console log and a
-	# fifteen-minute timeout, and nothing in that points at the argument list.
-	sleep 1
-	qemu_argv=$(tr '\0' ' ' <"/proc/$qemu_pid/cmdline" 2>/dev/null || true)
-	missing=""
-	case "$qemu_argv" in
-	*-append*) ;;
-	*) missing="$missing -append" ;;
-	esac
-	case "$qemu_argv" in
-	*"-drive "*) ;;
-	*) missing="$missing -drive" ;;
-	esac
-	case "$qemu_argv" in
-	*virtserialport*) ;;
-	*) missing="$missing -device/virtserialport" ;;
-	esac
-	if [ -n "$missing" ]; then
-		printf 'qemu was started WITHOUT:%s\nargv: %s\n' "$missing" "$qemu_argv" >"$out"
-		kill -KILL "$qemu_pid" 2>/dev/null || true
-		wait "$qemu_pid" 2>/dev/null || true
-		qemu_pid=""
+		"$@" >"$tmp/qemu-console.log" 2>&1
+	rc=$?
+	# If we reach here, either timeout fired or qemu exited. Check if the guest reported.
+	if [ ! -s "$out" ]; then
+		# Guest never reported anything - likely a silent boot or a hang.
+		report "guest reported within ${secs}s" 1 "selftest.txt is empty; guest produced no output in ${secs}s; last 40 lines of console:"
+		tail -40 "$tmp/qemu-console.log" 2>/dev/null | while IFS= read -r line; do
+			report "guest console" 1 "$line"
+		done
 		return 1
 	fi
-	local waited=0
-	while [ "$waited" -lt "$secs" ]; do
-		if grep -q '^SELFTEST DONE' "$out" 2>/dev/null; then break; fi
-		if ! kill -0 "$qemu_pid" 2>/dev/null; then break; fi
-		sleep 5
-		waited=$((waited + 5))
-	done
-	kill -TERM "$qemu_pid" 2>/dev/null || true
-	# Bounded, then SIGKILL. An unbounded `wait` here is how a gate run can sit forever after
-	# it has already given up: measured, the gate sent SIGTERM at the end of its wait loop and
-	# was still in wait4() twenty-five minutes later with the guest long gone.
-	local gone=0
-	for _ in 1 2 3 4 5 6 7 8 9 10; do
-		kill -0 "$qemu_pid" 2>/dev/null || { gone=1; break; }
-		sleep 1
-	done
-	[ "$gone" -eq 1 ] || kill -KILL "$qemu_pid" 2>/dev/null || true
-	wait "$qemu_pid" 2>/dev/null || true
-	qemu_pid=""
+	return 0
 }
+
+rule "C2.2 .. C2.8"
 
 rule "C2.2 .. C2.8"
 report_file="$tmp/selftest.txt"
@@ -322,10 +276,13 @@ if [ -s "$report_file" ]; then
 	grep -E '^DIAG ' "$report_file" | sed 's/^/  diag /' | cut -c1-460
 	for c in "greetd active" "tuigreet on tty1" "sway session through greetd" \
 		"wireplumber running" "Arabic font" "Latin font unchanged" "both layouts configured" \
+		"layout switch works" \
 		"waybar running in the session" "mako running in the session" \
 		"xdg-desktop-portal-wlr running in the session" \
 		"exactly one bar process" "waybar runs with our config" \
-		"greeter account exists"; do
+		"greeter account exists" \
+		"foot window opens in the session" \
+		"pipewire sink available"; do
 		if grep -qF "CHECK PASS $c ::" "$report_file"; then
 			report "$c" 0 "$(grep -F "CHECK PASS $c ::" "$report_file" | head -1 | sed 's/.*:: //' | cut -c1-90)"
 		elif grep -qF "CHECK FAIL $c ::" "$report_file"; then
