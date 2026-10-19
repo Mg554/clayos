@@ -319,7 +319,7 @@ if [ -s "$report_file" ]; then
 	# The guest's DIAG lines are the WHY behind a FAIL, and they used to live only in a file
 	# that the cleanup trap then deleted. Three runs in a row were spent re-deriving what the
 	# guest already said out loud.
-	grep -E '^DIAG ' "$report_file" | sed 's/^/  diag /' | cut -c1-200
+	grep -E '^DIAG ' "$report_file" | sed 's/^/  diag /' | cut -c1-460
 	for c in "greetd active" "tuigreet on tty1" "sway session through greetd" \
 		"wireplumber running" "Arabic font" "Latin font unchanged" "both layouts configured" \
 		"waybar running in the session" "mako running in the session" \
