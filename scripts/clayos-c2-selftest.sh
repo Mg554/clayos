@@ -248,8 +248,22 @@ if [ "$logged_in" != yes ]; then
 	if [ -s /var/log/clayos-session.log ]; then
 		diag "session's own log" "$(head -c 700 /var/log/clayos-session.log 2>/dev/null | tr '\n' ' ')"
 	fi
-	diag "sway config validity" "$(su -s /bin/sh -c 'sway --validate -c /etc/sway/config 2>&1 | head -5' clayos 2>&1 | tr '\n' ' ')"
+	# setpriv, not `su`: this script already runs as root inside the guest, so `su` bought
+	# nothing and cost the C2.0 privilege check a FAIL it deserved:
+	#   scripts/clayos-c2-selftest.sh:251: diag "sway config validity" "$(su -s /bin/sh …
+	# A diagnostic that trips the gate's own rule is a diagnostic that has to go.
+	diag "sway config validity" "$(setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 WLR_RENDERER=pixman \
+		sway --validate -c /etc/sway/config 2>&1 | head -6 | tr '\n' ' ')"
 	rm -f "$sway_probe"
+fi
+
+if ! pgrep -x xdg-desktop-portal-wlr >/dev/null 2>&1; then
+	# The portal dies on startup and says so in the user journal, which nobody outside the
+	# session can see. Ask it.
+	diag "portal's journal" "$(setpriv --reuid=1000 --regid=1000 --init-groups \
+		env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+		journalctl --user -b --no-pager 2>/dev/null | tail -6 | tr '\n' ' ')"
 fi
 
 # --- 4. PipeWire / WirePlumber ----------------------------------------------------
