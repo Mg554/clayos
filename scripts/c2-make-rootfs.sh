@@ -135,7 +135,7 @@ if [ -n "$missing_accounts" ]; then
 	printf '       greetd will start, fail to setuid, exit 0 and be restarted until systemd gives up.\n' >&2
 	exit 1
 fi
-default_user=$(awk '/^\[default_session\]/{s=1;next} /^\[/{s=0} s && /^[[:space:]]*user[[:space:]]*=/{gsub(/.*"([^"]+)".*/,"\1"); print; exit}' "$greetd_conf")
+default_user=$(awk -F'"' '/^\[default_session\]/{s=1;next} /^\[/{s=0} s && /user[[:space:]]*=/{print $2; exit}' "$greetd_conf")
 if [ -z "$default_user" ]; then
 	printf 'ERROR: [default_session] in %s names no user, and greetd defaults that to "greeter",\n' "${greetd_conf##*/}" >&2
 	printf '       an account Debian does not create. The greeter would restart-loop forever.\n' >&2
@@ -214,6 +214,9 @@ chown 1000:1000 "$work/home/clayos"
 # the only symptom is a service that never runs. Everything that belongs in the image is
 # written above this line.
 install -D -m 0755 "$clone/scripts/clayos-c2-selftest.sh" "$work/usr/local/sbin/clayos-c2-selftest"
+# The typer goes in with it: the self-test cannot log in without it, and a gate that fails
+# because a helper was forgotten is a gate that teaches the wrong lesson.
+install -D -m 0755 "$clone/scripts/clayos-c2-type" "$work/usr/local/sbin/clayos-c2-type"
 mkdir -p "$work/usr/lib/systemd/system"
 cat >"$work/usr/lib/systemd/system/clayos-c2-selftest.service" <<'UNIT'
 [Unit]

@@ -55,15 +55,17 @@ diag() { # label
 }
 journal_tail() { journalctl -b --no-pager -o short-monotonic "$@" 2>/dev/null | tail -12; }
 
-# The greeter's account, checked before anything is blamed on greetd. The restart loop this
-# catches looks like a healthy service from outside (the unit is green most of the time), and
-# its cause -- an account named in a configuration file that does not exist -- is one line of
-# grep away and four twenty-minute boots away.
-greeter_user=$(sed -n 's/^[[:space:]]*user[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /etc/greetd/config.toml 2>/dev/null | head -1)
-if [ -n "$greeter_user" ] && getent passwd "$greeter_user" >/dev/null 2>&1; then
-	check "greeter account exists" 0 "/etc/greetd/config.toml names ${greeter_user}, and that account exists"
+# The greeter's account, checked before anything is blamed on greetd. greetd(5) says the
+# [default_session] user "Defaults to \"greeter\"" — an account Debian does not create — so a
+# missing `user` line there is not a default, it is a restart loop that looks healthy from the
+# host: the unit is green most of the time and no greeter ever appears.
+default_user=$(awk -F'"' '/^\[default_session\]/{s=1;next} /^\[/{s=0} s && /user[[:space:]]*=/{print $2; exit}' /etc/greetd/config.toml 2>/dev/null)
+if [ -z "$default_user" ]; then
+	check "greeter account exists" 1 "/etc/greetd/config.toml's [default_session] names no user, so greetd would default it to \"greeter\" — an account Debian does not create"
+elif getent passwd "$default_user" >/dev/null 2>&1; then
+	check "greeter account exists" 0 "the greeter runs as ${default_user}, and that account exists"
 else
-	check "greeter account exists" 1 "/etc/greetd/config.toml names ${greeter_user:-nothing}, which does not exist in /etc/passwd — greetd will restart-loop"
+	check "greeter account exists" 1 "the greeter runs as ${default_user}, which does not exist in /etc/passwd — greetd will restart-loop"
 fi
 
 # --- 1. greetd is active and tuigreet is on tty1 ----------------------------------
@@ -82,6 +84,17 @@ tty1_of=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3=="tty1"{print
 tuigreet_running=$(pgrep -x tuigreet >/dev/null 2>&1 && echo yes || echo no)
 if [ "$tuigreet_running" = yes ]; then
 	check "tuigreet on tty1" 0 "tuigreet is running; greetd session tty1=${tty1_of:-none}"
+	# Which terminal is tuigreet actually reading and writing? This is asked because the
+	# guest's console log shows tuigreet's escape sequences on the SERIAL console (ttyS0),
+	# while greetd's session is on tty1 -- and writing to a terminal nobody is reading is
+	# exactly how six login attempts can fail without a single PAM line being logged.
+	tui_pid=$(pgrep -x tuigreet | head -1)
+	diag "tuigreet fds" "$(ls -l "/proc/$tui_pid/fd/" 2>/dev/null | awk 'NR>1{printf "%s->%s ", $9, $11}' | head -c 400)"
+	w1=$(printf 'X' >/dev/tty1 2>&1; printf 'rc=%s' "$?")
+	w0=$(printf 'X' >/dev/tty0 2>&1; printf 'rc=%s' "$?")
+	diag "tty writability" "write to /dev/tty1: $w1; write to /dev/tty0: $w0"
+	diag "active console" "fgconsole says $(fgconsole 2>&1); /dev/console is $(readlink /dev/console 2>&1)"
+	diag "who is on the vt" "$(who 2>&1 | tr '\n' ' ')"
 else
 	check "tuigreet on tty1" 1 "no tuigreet process; greetd session tty1=${tty1_of:-none}"
 fi
@@ -95,20 +108,71 @@ printf 'clayos:%s\n' "$pw" | chpasswd
 say "password set for the test user (value not recorded anywhere)"
 
 # --- 2. log in through greetd and get a sway session -------------------------------
-# tuigreet reads from tty1, so the only way to answer it is to write to tty1. A write to a
-# character device puts bytes in that terminal's INPUT queue, which is exactly what a greeter
-# reads — and it is not an exec with an argument, so nothing here is visible in `ps`.
+# ANSWERING TUIGREET'S CURSOR-POSITION QUERY. This is the thing that made six login attempts
+# into six minutes of watching a form nobody touched, and the evidence is in the console log:
 #
-# The password stays in $pw for the whole script and is never printed, never echoed and never
-# passed to a command. An earlier version unset it before the login loop and then referenced
-# `$pw2`, which does not exist: `printf '%s\n' ""` six times, and a login that can never
-# succeed, reported as a sway session that was not there.
+#     ESC]104  ESC[?7h  ESC[6n  ESC[32766;32766H  ESC[6n  ESC[32766;32766H  ESC[6n ...
+#
+# tuigreet asks the terminal where the cursor is (ESC[6n, the Device Status Report) and blocks
+# until something answers with ESC[row;colR. The gate boots with `-display none`, so there is no
+# terminal emulator on the other end of tty1 to answer it. tuigreet therefore sat in its
+# initialisation loop, never reading a key, and every one of those attempts failed for a reason
+# that had nothing to do with the greeter.
+#
+# So the test answers it: a CPR written into tty1's input queue is indistinguishable, to
+# tuigreet, from a terminal that answered. It does not bypass the greeter, does not skip
+# authentication and does not start a session — it only replies to the question tuigreet asked
+# before it would accept input at all.
+type_text() { # text, tty — types text into a terminal's INPUT queue; reports failure out loud
+	local text=$1 tty=${2:-/dev/tty1} err
+	# %b, not %s: %s prints the argument's backslashes verbatim, and the first version of this
+	# typed the literal ten characters \033[1;1R into the greeter's user field. greetd's journal
+	# said exactly what that was:
+	#     error: protocol error: invalid type: string "\033[1;1R\033[1;1R\033[1;1R..."
+	# which is also the proof that the keystrokes were arriving, since nothing else puts a
+	# username into greetd.
+	err=$(printf '%b' "$text" | /usr/local/sbin/clayos-c2-type "$tty" 2>&1) || {
+		emit "TYPE FAIL :: ${err:-unknown error} while typing into $tty"
+		return 1
+	}
+	return 0
+}
+# Is TIOCSTI available? Probed on tty2, WHICH IS THIS UNIT'S OWN TTY, and never on tty1: the
+# greeter is reading tty1, and every character injected there lands in its user field. A probe
+# word on tty1 is not a harmless diagnostic, it becomes the username, and greetd's journal
+# duly said "check pass; user unknown".
+if type_text 'probe' /dev/tty2 >/dev/null; then
+	diag "TIOCSTI" "pushing characters into a terminal's input queue works (probed on this unit's own tty2)"
+else
+	diag "TIOCSTI" "cannot push characters into a terminal's input queue — the login attempts below cannot work, and this is why"
+fi
+
+# NO cursor-position-answering responder. tuigreet asks the terminal where the cursor is
+# (ESC[6n) and waits for the reply, and answering it once a second from here injected those
+# bytes straight into the greeter's user field, where they became part of the username:
+#     pam_unix(greetd:auth): authentication failure; logname= uid=0 euid=0 tty=
+#     greetd[1378]: pam_unix(greetd:auth): check pass; user unknown
+# crossterm, which tuigreet is built on, times that query out and carries on without a reply,
+# which is how the form got drawn at all. Nothing here answers it.
+
+# tuigreet reads from tty1, so the only way to answer it is to put the keystrokes into tty1's
+# INPUT QUEUE. Writing to the device would print them on the screen instead — see
+# /usr/local/sbin/clayos-c2-type, which exists because that mistake was made six times.
+#
+# CARRIAGE RETURN, NOT NEWLINE. tuigreet is a TUI: it puts the terminal in raw mode, where the
+# Enter key arrives as CR (0x0D) and LF (0x0A) is Ctrl+J.
+#
+# The password is piped into the typer, never passed as an argument, so it is never in `ps`.
+# The password stays in $pw for the whole script and is never printed, never echoed. An earlier
+# version unset it before the login loop and then referenced `$pw2`, which does not exist:
+# `printf '%s\n' ""` six times, and a login that can never succeed, reported as a sway session
+# that was not there.
 logged_in=no
 for attempt in 1 2 3 4 5 6; do
-	printf 'clayos\n' >/dev/tty1 2>/dev/null || true
-	sleep 4
-	printf '%s\n' "$pw" >/dev/tty1 2>/dev/null || true
-	sleep 10
+	type_text 'clayos\r' >/dev/null || true
+	sleep 5
+	type_text "$(printf '%s\r' "$pw")" >/dev/null || true
+	sleep 12
 	if pgrep -x sway >/dev/null 2>&1; then
 		logged_in=yes
 		break
@@ -120,9 +184,10 @@ if [ "$logged_in" = yes ]; then
 else
 	check "sway session through greetd" 1 "no sway process after 6 attempts to log in through greetd"
 	# A login that does not happen has a reason, and the reason is in the journal.
-	diag "greeter journal" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'tuigreet|greetd' | tail -8 | tr '\n' ' ')"
+	diag "greeter journal" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'tuigreet|greetd|pam_unix|authentication' | tail -8 | tr '\n' ' ')"
 	diag "sessions after login attempts" "$(loginctl list-sessions --no-legend 2>/dev/null | tr '\n' ' ')"
 	diag "last auth lines" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'greetd|pam|login|sway' | tail -8 | tr '\n' ' ')"
+	diag "tty1 state" "$(stty -F /dev/tty1 -a 2>/dev/null | head -1 || echo 'cannot stat /dev/tty1')"
 fi
 
 # --- 3. the session's own processes ------------------------------------------------
@@ -162,6 +227,29 @@ if [ -n "$waybar_pid" ] && [ -r "/proc/$waybar_pid/cmdline" ]; then
 	esac
 else
 	check "waybar runs with our config" 1 "no readable /proc/<waybar pid>/cmdline (waybar not running?)"
+fi
+
+# --- 3b. why did sway not stay up? --------------------------------------------------------
+# The login itself is proven by PAM ("session opened for user clayos(uid=1000)"), and the
+# session's command still exits immediately. sway writes its diagnostics to the terminal it was
+# started on, which is the greeter's VT and therefore invisible to everybody, so the same
+# command is run once more with its output captured, as the user it would run as.
+# This is a DIAGNOSTIC, not a check: the check is the session above.
+if [ "$logged_in" != yes ]; then
+	sway_probe=/tmp/clayos-sway-probe.log
+	rm -f "$sway_probe"
+	chown 1000:1000 "$sway_probe" 2>/dev/null || true
+	setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos USER=clayos LOGNAME=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		SHELL=/bin/bash TERM=xterm-256color \
+		WLR_RENDERER=pixman \
+		timeout 8 sway --unsupported-gpu >"$sway_probe" 2>&1
+	diag "sway's own output" "$(head -c 700 "$sway_probe" 2>/dev/null | tr '\n' ' ')"
+	if [ -s /var/log/clayos-session.log ]; then
+		diag "session's own log" "$(head -c 700 /var/log/clayos-session.log 2>/dev/null | tr '\n' ' ')"
+	fi
+	diag "sway config validity" "$(su -s /bin/sh -c 'sway --validate -c /etc/sway/config 2>&1 | head -5' clayos 2>&1 | tr '\n' ' ')"
+	rm -f "$sway_probe"
 fi
 
 # --- 4. PipeWire / WirePlumber ----------------------------------------------------

@@ -1,0 +1,51 @@
+#!/usr/bin/perl
+# clayos-c2-type — push text into a terminal's INPUT queue.
+#
+# RUNS INSIDE THE GUEST, as root, in the C2 self-test.
+#
+# WHY THIS EXISTS, and why writing to a tty is not the same thing:
+#
+#   printf 'clayos\r' > /dev/tty1
+#
+# makes the characters appear ON THE SCREEN. A write to a tty device node goes to the terminal's
+# OUTPUT; the program reading that terminal reads its INPUT queue, which the UART and the
+# keyboard fill. Six login attempts typed this way produced six screenfuls of text, zero PAM
+# lines in the journal, and a self-test that reported "login attempt N did not produce a sway
+# session" — a true sentence about the wrong cause, six times.
+#
+# TIOCSTI is the ioctl that puts one character into the input queue, i.e. exactly "as if it had
+# been typed". Debian's kernel is built with CONFIG_LEGACY_TIOCSTI unset, which does not remove
+# the ioctl: it restricts it to processes with CAP_SYS_ADMIN, and the guest's root has it.
+#
+# THE TEXT ARRIVES ON STDIN, NEVER IN ARGV. The password is generated in the guest and typed
+# through this program; putting it in a command line would put it in `ps` for as long as the
+# command ran, which is the one thing the brief forbids and C2.9 checks.
+#
+# usage: clayos-c2-type <tty>      # the text to type is on stdin
+use strict;
+use warnings;
+use IO::Handle;
+
+my $TIOCSTI = 0x5412;
+
+my $tty = shift @ARGV;
+die "usage: clayos-c2-type <tty>   (the text to type is on stdin)\n" unless defined $tty;
+
+open(my $fh, '+<', $tty) or die "clayos-c2-type: cannot open $tty: $!\n";
+$fh->autoflush(1);
+
+local $/;
+my $text = <STDIN>;
+die "clayos-c2-type: no text on stdin\n" unless defined $text && length $text;
+
+my $n = 0;
+for my $c (split //, $text) {
+	# A fresh scalar per character: ioctl writes through the pointer, and a read-only value
+	# is not writable memory.
+	my $ch = $c;
+	if (!$fh->ioctl($TIOCSTI, $ch)) {
+		die "clayos-c2-type: TIOCSTI on $tty failed after $n characters: $!\n";
+	}
+	$n++;
+}
+exit 0;

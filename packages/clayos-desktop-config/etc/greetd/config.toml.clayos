@@ -55,9 +55,18 @@
 #            WLR_RENDERER=pixman and --unsupported-gpu are what make sway start on virtio-gpu
 #            AND on plain VGA with no driver at all (the C2 gate's two screenshots), and they
 #            belong where they can be read, not inside a desktop file's Exec=
+#
+#            `env` IS NOT DECORATION. Measured: with `--cmd 'WLR_RENDERER=pixman sway …'`, the
+#            authenticated session's first words were
+#                /bin/sh: 1: exec: WLR_RENDERER=pixman: not found
+#            greetd(5) says the *default_session* command is run by sh(1), but the session the
+#            GREETER asks for through the IPC socket is exec'd directly — no shell, so no
+#            `VAR=value command` prefix. tuigreet exited back to a login screen and the session
+#            died, and nothing in the guest's journal said why until the session's own stderr
+#            was captured.
 [terminal]
 vt = 1
 
 [default_session]
-command = "tuigreet --time --remember --remember-user-session --cmd 'WLR_RENDERER=pixman sway --unsupported-gpu'"
+command = "tuigreet --time --remember --remember-user-session --cmd 'env WLR_RENDERER=pixman sway --unsupported-gpu'"
 user = "_greetd"
