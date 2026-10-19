@@ -324,7 +324,8 @@ if [ -s "$report_file" ]; then
 		"wireplumber running" "Arabic font" "Latin font unchanged" "both layouts configured" \
 		"waybar running in the session" "mako running in the session" \
 		"xdg-desktop-portal-wlr running in the session" \
-		"exactly one bar process" "waybar runs with our config"; do
+		"exactly one bar process" "waybar runs with our config" \
+		"greeter account exists"; do
 		if grep -qF "CHECK PASS $c ::" "$report_file"; then
 			report "$c" 0 "$(grep -F "CHECK PASS $c ::" "$report_file" | head -1 | sed 's/.*:: //' | cut -c1-90)"
 		elif grep -qF "CHECK FAIL $c ::" "$report_file"; then

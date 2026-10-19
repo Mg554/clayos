@@ -17,11 +17,19 @@
 # file, sha256, against the file inside greetd's .deb.
 #
 #   vt = 1            greetd owns the first virtual terminal, which is what a machine boots to.
-#   initial_session   tuigreet, the greeter, as the "greeter" user. It is a TUI: it works on a
-#                     machine with any GPU and on one with none, which is what "any PC" needs
-#                     at a login screen.
+#   initial_session   tuigreet, the greeter, as _greetd -- the account Debian's greetd package
+#                     creates. It is `_greetd` and NOT "greeter" because "greeter" does not
+#                     exist on a Debian system, and that is not a warning, it is a restart
+#                     loop: greetd starts, cannot setuid to a user that is not there, exits 0,
+#                     and systemd starts it again. Measured, from the guest's own journal:
+#                       Result=success NRestarts=4 ActiveState=activating SubState=auto-restart
+#                       ExecStart=greetd (code=exited, status=0/SUCCESS)
+#                     Four boots went into that, and it looks like a healthy service because
+#                     the unit is green most of the time.
+#                     c2-make-rootfs.sh now asserts that every user named here exists in
+#                     /etc/passwd in the staged tree, so it cannot be built a fifth time.
 #   default_session   sway, as the USER WHO LOGGED IN. No `user =` line on purpose: setting it
-#                     to "greeter" here would run everyone's desktop as the greeter account.
+#                     to the greeter account would run everyone's desktop as that account.
 #
 # WLR_RENDERER=pixman and --unsupported-gpu: sway refuses to start on a GPU it does not
 # recognise unless --unsupported-gpu is given, and pixman is the software renderer. Together
@@ -36,4 +44,4 @@ command = "WLR_RENDERER=pixman sway --unsupported-gpu"
 
 [initial_session]
 command = "tuigreet --time --remember --remember-user-session"
-user = "greeter"
+user = "_greetd"

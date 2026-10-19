@@ -55,6 +55,17 @@ diag() { # label
 }
 journal_tail() { journalctl -b --no-pager -o short-monotonic "$@" 2>/dev/null | tail -12; }
 
+# The greeter's account, checked before anything is blamed on greetd. The restart loop this
+# catches looks like a healthy service from outside (the unit is green most of the time), and
+# its cause -- an account named in a configuration file that does not exist -- is one line of
+# grep away and four twenty-minute boots away.
+greeter_user=$(sed -n 's/^[[:space:]]*user[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /etc/greetd/config.toml 2>/dev/null | head -1)
+if [ -n "$greeter_user" ] && getent passwd "$greeter_user" >/dev/null 2>&1; then
+	check "greeter account exists" 0 "/etc/greetd/config.toml names ${greeter_user}, and that account exists"
+else
+	check "greeter account exists" 1 "/etc/greetd/config.toml names ${greeter_user:-nothing}, which does not exist in /etc/passwd — greetd will restart-loop"
+fi
+
 # --- 1. greetd is active and tuigreet is on tty1 ----------------------------------
 # Read from the running machine, not assumed from the image.
 greetd_active=$(systemctl is-active greetd 2>/dev/null || echo inactive)

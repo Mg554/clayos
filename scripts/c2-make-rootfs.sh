@@ -93,6 +93,38 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 printf '== c2-make-rootfs: initramfs, and a user with no password\n'
 chroot_run update-initramfs -u -k all
 
+# --- every account the desktop configuration names must EXIST, before an image is built ----
+# This check exists because of what it prevents, measured: clayos-desktop-config shipped
+# `user = "greeter"` in greetd's config, and no such account exists on a Debian system.
+# greetd then starts, cannot setuid to it, exits 0, and systemd restarts it:
+#     Result=success NRestarts=4 ActiveState=activating SubState=auto-restart
+#     ExecStart=greetd (code=exited, status=0/SUCCESS)
+# Four boots and twenty minutes each went into that, because from outside it looks like a
+# service that is up: the unit is green most of the time and the greeter never appears.
+#
+# The lesson is not "check the greeter user". It is that a configuration file naming a user
+# is an assertion about the machine, and nothing in the build was asserting it. So every
+# `user = "..."` in the greetd config we ship is checked against the staged /etc/passwd here,
+# where it costs a second and names itself.
+printf '== c2-make-rootfs: the accounts the desktop config names\n'
+greetd_conf=$work/etc/greetd/config.toml
+[ -e "$greetd_conf" ] || greetd_conf=$work/etc/greetd/config.toml.clayos
+missing_accounts=""
+for acct in $(grep -oE '^[[:space:]]*user[[:space:]]*=[[:space:]]*"[^"]+"' "$greetd_conf" 2>/dev/null |
+	sed -E 's/.*"([^"]+)"/\1/'); do
+	if grep -qE "^${acct}:" "$work/etc/passwd"; then
+		printf '   %-16s exists (uid %s)\n' "$acct" "$(grep -m1 -E "^${acct}:" "$work/etc/passwd" | cut -d: -f3)"
+	else
+		missing_accounts="$missing_accounts $acct"
+	fi
+done
+if [ -n "$missing_accounts" ]; then
+	printf 'ERROR: %s names account(s) that do not exist in the image:%s\n' \
+		"${greetd_conf##*/}" "$missing_accounts" >&2
+	printf '       greetd will start, fail to setuid, exit 0 and be restarted forever.\n' >&2
+	exit 1
+fi
+
 # A machine with no user is not a desktop. The PASSWORD IS NEVER SET HERE: the gate's
 # self-test generates one per run inside the guest, so no password is ever committed, ever
 # printed, and never on a command line.
