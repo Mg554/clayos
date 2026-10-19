@@ -325,6 +325,7 @@ foot window opens in the session
 pipewire sink available
 screenshot is not blank
 an Arabic line is rendered in foot
+waybar shows the current layout
 sway config has no errors
 key bindings resolve
 session locale is UTF-8

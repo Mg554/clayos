@@ -418,6 +418,31 @@ else
 	check "wireplumber running" 1 "wireplumber is NOT running"
 fi
 
+# --- 3d. the waybar shows the CURRENT keyboard layout --------------------------------
+# The brief wants the current layout on the bar, and the first version of the waybar config
+# had a custom module with a hard-coded "EN" - so the bar said EN while the Arabic layout
+# was active, and nobody could tell. The check asks two things:
+#   * the config uses waybar's own layout module (jq says modules-right contains
+#     "sway/language"), and
+#   * the layout that is active RIGHT NOW - which is the Arabic one, because the layout
+#     switch above has already switched to it - is the Arabic one.
+# Mutation: put the hard-coded custom/layout module back -> this must FAIL.
+wb_config=/usr/share/clayos/waybar/config.jsonc
+if jq -e '."modules-right" | index("sway/language")' "$wb_config" >/dev/null 2>&1; then
+	active_layout=""
+	if [ -n "$swaysock" ]; then
+		active_layout=$(setpriv --reuid=1000 --regid=1000 --init-groups \
+			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" swaymsg -t get_inputs 2>/dev/null |
+			jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null)
+	fi
+	case "$active_layout" in
+	*Arabic*) check "waybar shows the current layout" 0 "the bar's layout module is sway/language and the active layout is ${active_layout}" ;;
+	*) check "waybar shows the current layout" 1 "the bar uses sway/language but the active layout is ${active_layout:-unknown}, not Arabic" ;;
+	esac
+else
+	check "waybar shows the current layout" 1 "the waybar config does not use the sway/language module: $(grep -o 'modules-right.*' "$wb_config" 2>/dev/null | head -1 | cut -c1-80)"
+fi
+
 # --- 4b. PipeWire sink available --------------------------------------------------
 # A session with no sink is not a usable desktop. In QEMU without audio hardware,
 # we load a null sink via pipewire-pulse (supervisor hint C2-11).
@@ -807,6 +832,8 @@ HOSTAPD
 		done
 		diag "wifi" "wlan1 state after waiting: ${wlan_state:-unknown}"
 		diag "wifi" "device list: $(nmcli -t -f DEVICE,TYPE,STATE device status 2>&1 | tr '\n' ' ')"
+		diag "wifi" "wpa_supplicant: $(systemctl is-active wpa_supplicant 2>&1); the D-Bus service: $(ls /usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service 2>/dev/null || echo MISSING); the binary: $(ls -l /usr/sbin/wpa_supplicant 2>/dev/null | awk '{print $NF}' || echo MISSING)"
+		diag "wifi" "NM's wifi plugin: $(ls /usr/lib/*/NetworkManager/*/libnm-device-plugin-wifi.so 2>/dev/null | head -1 || echo MISSING); the NM journal: $(journalctl -u NetworkManager -b -o cat --no-pager 2>/dev/null | grep -iE 'wpa|plugin|wifi' | tail -4 | tr '\n' ' ')"
 		nmcli device wifi rescan ifname "$wlan1" >/dev/null 2>&1 || true
 		sleep 4
 		nmcli --wait 45 device wifi connect "$ssid" password "$psk" ifname "$wlan1" \

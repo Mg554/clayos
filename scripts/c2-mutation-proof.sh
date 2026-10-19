@@ -10,8 +10,8 @@
 # IT IS NOT THE GATE. The gate (scripts/verify-c2.sh) is unchanged and is what the milestone
 # is judged by. This is the instrument that shows the gate's checks bite.
 #
-# The guest-side mutations are applied to a CLONE, never to the working tree, and the
-# mutations are applied to the IMAGE's files, because that is where the guest reads them from.
+# The guest-side mutations are applied to a CLONE, never to the working tree, and they are
+# applied to the IMAGE's files, because that is where the guest reads them from.
 #
 # usage: c2-mutation-proof.sh <mutation-name> [...]
 set -uo pipefail
@@ -22,8 +22,20 @@ project_root=$(cd "$here/.." && pwd)
 work_root=${CLAYOS_C2_WORK:-/mnt/WD/clayos-work}
 mkdir -p "$work_root" || exit 1
 
+# The QEMU pidfile (supervisor note C2-21): every boot waits for the previous one BY PID.
+pidfile="$work_root/c2build/qemu.pid"
+wait_for_previous_boot() {
+	[ -f "$pidfile" ] || return 0
+	local old
+	old=$(cat "$pidfile" 2>/dev/null) || return 0
+	[ -n "$old" ] || return 0
+	kill -0 "$old" 2>/dev/null || return 0
+	printf 'waiting for the previous boot (pid %s)\n' "$old"
+	while kill -0 "$old" 2>/dev/null; do sleep 2; done
+}
+
 # --- the mutations ------------------------------------------------------------------
-# Each one: a name, the files it touches, and the check it is expected to break.
+# Each one: a name, what it changes, and the checks it is expected to break.
 apply_mutation() { # name, clone-dir
 	local name=$1 clone=$2
 	case "$name" in
@@ -56,27 +68,18 @@ apply_mutation() { # name, clone-dir
 		echo "wifi connects end to end"
 		echo "wifi rejects a wrong password"
 		;;
-	combined)
-		# ALL the guest-side mutations at once, in ONE boot. Each one is independent (they
-		# touch different files and different checks), so one boot proves all of them, and
-		# the report says exactly which checks broke. It is a fifth of the machine time of
-		# one boot per mutation, and the failing names are the same ones.
-		apply_mutation no-foot "$clone" >/dev/null
-		apply_mutation no-null-sink "$clone" >/dev/null
-		apply_mutation us-only "$clone" >/dev/null
-		apply_mutation no-waybar "$clone" >/dev/null
-		apply_mutation broken-hostapd "$clone" >/dev/null
-		apply_mutation leaky-package "$clone" >/dev/null
-		apply_mutation bad-config "$clone" >/dev/null
-		apply_mutation missing-binary "$clone" >/dev/null
-		apply_mutation no-locale "$clone" >/dev/null
-		echo "foot window opens in the session"
-		echo "pipewire sink available"
-		echo "layout switch works"
-		echo "waybar running in the session"
-		echo "exactly one bar process"
-		echo "wifi connects end to end"
-		echo "wifi rejects a wrong password"
+	leaky-package)
+		# The package's postinst writes a file that dpkg does not own, and the postrm
+		# leaves it behind: "uninstall leaves no file behind" must fail.
+		cat >"$clone/packages/clayos-desktop-config/debian/postinst" <<'EOF'
+#!/bin/sh
+set -e
+# MUTATION: a maintainer script that writes a file outside the package's manifest.
+mkdir -p /usr/share/clayos
+printf 'left behind by a maintainer script\n' >/usr/share/clayos/clayos-mutation-marker
+exit 0
+EOF
+		chmod 755 "$clone/packages/clayos-desktop-config/debian/postinst"
 		echo "uninstall leaves no file behind"
 		;;
 	bad-config)
@@ -86,6 +89,13 @@ apply_mutation() { # name, clone-dir
 # MUTATION: a command sway does not have.
 this-command-does-not-exist in sway
 EOF
+		echo "sway config has no errors"
+		;;
+	solid-fill)
+		# The background mode that is not a mode: the error the supervisor's screenshot
+		# showed. "sway config has no errors" must fail and quote "Error on line".
+		sed -i 's/^output \* bg #1c1c22 solid_color$/output * bg #1c1c22 solid_fill/' \
+			"$clone/packages/clayos-desktop-config/etc/sway/config.d/50-clayos.conf"
 		echo "sway config has no errors"
 		;;
 	missing-binary)
@@ -101,23 +111,39 @@ EOF
 			"$clone/scripts/c2-make-rootfs.sh"
 		echo "session locale is UTF-8"
 		;;
-	leaky-package)
-		# The package's postinst writes a file that dpkg does not own, and the postrm
-		# leaves it behind: "uninstall leaves no file behind" must fail.
-		mkdir -p "$clone/packages/clayos-desktop-config/debian"
-		cat >"$clone/packages/clayos-desktop-config/debian/postinst" <<'EOF'
-#!/bin/sh
-set -e
-# MUTATION: a maintainer script that writes a file outside the package's manifest.
-mkdir -p /usr/share/clayos
-printf 'left behind by a maintainer script\n' >/usr/share/clayos/clayos-mutation-marker
-exit 0
-EOF
-		chmod 755 "$clone/packages/clayos-desktop-config/debian/postinst"
+	no-arabic)
+		# The foot window with the Arabic line is not started: the screenshot would have
+		# no Arabic in it, and the check must fail.
+		sed -i '/^arabic_line=/,+8d' "$clone/scripts/clayos-c2-selftest.sh"
+		echo "an Arabic line is rendered in foot"
+		;;
+	combined)
+		# ALL the guest-side mutations at once, in ONE boot. Each one is independent (they
+		# touch different files and different checks), so one boot proves all of them, and
+		# the report says exactly which checks broke. It is a fifth of the machine time of
+		# one boot per mutation.
+		apply_mutation no-foot "$clone" >/dev/null
+		apply_mutation no-null-sink "$clone" >/dev/null
+		apply_mutation us-only "$clone" >/dev/null
+		apply_mutation no-waybar "$clone" >/dev/null
+		apply_mutation broken-hostapd "$clone" >/dev/null
+		apply_mutation leaky-package "$clone" >/dev/null
+		apply_mutation bad-config "$clone" >/dev/null
+		apply_mutation missing-binary "$clone" >/dev/null
+		apply_mutation no-locale "$clone" >/dev/null
+		apply_mutation no-arabic "$clone" >/dev/null
+		echo "foot window opens in the session"
+		echo "pipewire sink available"
+		echo "layout switch works"
+		echo "waybar running in the session"
+		echo "exactly one bar process"
+		echo "wifi connects end to end"
+		echo "wifi rejects a wrong password"
 		echo "uninstall leaves no file behind"
 		echo "sway config has no errors"
 		echo "key bindings resolve"
 		echo "session locale is UTF-8"
+		echo "an Arabic line is rendered in foot"
 		;;
 	*)
 		printf 'unknown mutation: %s\n' "$name" >&2
@@ -127,9 +153,8 @@ EOF
 }
 
 # --- build and boot, once per mutation -------------------------------------------------
-build_and_boot() { # mutation-name, expected-check...
+build_and_boot() { # mutation-name
 	local name=$1
-	shift
 	local clone="$work_root/mutation-$name"
 	rm -rf "$clone"
 	git clone --quiet --no-hardlinks "$project_root" "$clone" || return 1
@@ -159,9 +184,11 @@ build_and_boot() { # mutation-name, expected-check...
 	kern=$(ls "$clone"/build/rootfs/boot/vmlinuz-* 2>/dev/null | head -1)
 	initrd=$(ls "$clone"/build/rootfs/boot/initrd.img-* 2>/dev/null | head -1)
 	: >"$report"
-	# ONE QEMU AT A TIME, with the same hard timeout the gate uses.
+	wait_for_previous_boot
+	# ONE QEMU AT A TIME, with the same hard timeout the gate uses, and a snapshot so a
+	# crash cannot damage the image.
 	timeout --kill-after=30 900 qemu-system-x86_64 \
-		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
+		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot -snapshot \
 		-kernel "$kern" -initrd "$initrd" \
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$report" \
@@ -171,7 +198,11 @@ build_and_boot() { # mutation-name, expected-check...
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 		-device virtio-gpu-pci \
 		-drive "file=$clone/build/c2.img,if=virtio,format=raw" \
-		>"$work_root/mutation-$name.console.log" 2>&1
+		>"$work_root/mutation-$name.console.log" 2>&1 &
+	local qpid=$!
+	echo "$qpid" >"$pidfile"
+	wait "$qpid"
+	rm -f "$pidfile"
 	if [ ! -s "$report" ]; then
 		printf 'mutation %s: the guest reported nothing\n' "$name"
 		return 1
@@ -205,6 +236,7 @@ EOF
 if [ $# -eq 0 ]; then
 	printf 'usage: c2-mutation-proof.sh <mutation-name> [...]\n' >&2
 	printf 'known mutations: no-foot no-null-sink us-only no-waybar broken-hostapd leaky-package\n' >&2
+	printf '                 bad-config solid-fill missing-binary no-locale no-arabic combined\n' >&2
 	exit 2
 fi
 

@@ -1,17 +1,32 @@
 {
+    // CLAYOS's waybar.
+    //
+    // The formats here are waybar 0.12's, and every one of them was WRONG at least once:
+    //
+    //   * the clock's tooltip had two automatic "{:…}" fields, which ask for argument 0 and
+    //     argument 1, and the clock only passes ONE argument:
+    //         [error] clock: format error: invalid arg-id in format string
+    //     The explicit index "{0:…}" says which argument is meant.
+    //   * the memory module's field is not "{mem}":
+    //         [error] memory: argument not found
+    //     Its fields are percentage, total, used, avail, swap.
+    //   * the keyboard layout indicator was a custom module with a hard-coded "EN", so the
+    //     bar said EN while the Arabic layout was active, and "callbacks" is not a waybar key
+    //     (it is "on-click"). The brief wants the CURRENT layout on the bar, and waybar has a
+    //     module for that: sway/language.
     "layer": "top",
     "position": "top",
     "height": 30,
     "spacing": 6,
     "modules-left": ["sway/workspaces", "sway/mode"],
     "modules-center": ["clock"],
-    "modules-right": ["pulseaudio", "network", "cpu", "memory", "battery", "custom/layout", "tray"],
+    "modules-right": ["pulseaudio", "network", "cpu", "memory", "battery", "sway/language", "tray"],
 
     "sway/workspaces": { "disable-scroll": true },
     "clock": {
         "interval": 60,
-        "format": "{:%H:%M  %d/%m}",
-        "tooltip-format": "<big>{:%H:%M}</big>\n<small>{:%A, %d %B %Y}</small>"
+        "format": "{0:%H:%M  %d/%m}",
+        "tooltip-format": "<big>{0:%H:%M}</big>\n<small>{0:%A, %d %B %Y}</small>"
     },
 
     "network": {
@@ -28,7 +43,7 @@
     },
 
     "cpu": { "interval": 5 },
-    "memory": { "format": "{mem}G" },
+    "memory": { "format": "{used:0.1f}G" },
 
     "battery": {
         "format": "{icon} {percentage}%",
@@ -41,11 +56,11 @@
         }
     },
 
-    "tray": { "spacing": 6 },
+    // The CURRENT keyboard layout, and clicking it switches to the next one.
+    "sway/language": {
+        "format": "{short}",
+        "on-click": "swaymsg input type:keyboard xkb_switch_layout next"
+    },
 
-    "custom/layout": {
-        "format": "EN",
-        "callbacks": { "button": 1, "command": "swaymsg input type:keyboard:switch_layout next" },
-        "tooltip": true
-    }
+    "tray": { "spacing": 6 }
 }
