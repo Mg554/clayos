@@ -141,6 +141,29 @@ ls -l "$work/usr/share/clayos/" 2>/dev/null || true
 printf '== c2-make-rootfs: initramfs, and a user with no password\n'
 chroot_run update-initramfs -u -k all
 
+# --- the locale, the Debian way --------------------------------------------------------
+# The screenshot in the artifacts said it all:
+#     warning: foot: 'C' is not a UTF-8 locale, falling back to 'C.UTF-8'
+# The session had no locale at all, and a TUI that falls back to C.UTF-8 prints a warning
+# and can still be argued with, but a desktop that greets its user in the C locale is not
+# the bilingual desktop the brief asks for.
+#
+# THE DEBIAN WAY: the `locales` package (already in the image) provides update-locale and
+# locale-gen, and update-locale writes /etc/default/locale AND /etc/locale.conf. systemd
+# reads /etc/locale.conf into the system manager's environment, and a user session inherits
+# that environment through pam_systemd. So one update-locale sets the locale for the login
+# screen, the session and everything in it.
+#
+# C.UTF-8 and not en_US.UTF-8: C.UTF-8 is built into glibc, needs no locale to be
+# generated, and sorts in the C order, which is what a terminal wants. The Arabic keyboard
+# LAYOUT is a separate thing (the xkb_layout in 50-clayos.conf) and does not need an ar_*
+# locale to be selected.
+chroot_run update-locale LANG=C.UTF-8 LC_ALL=C.UTF-8
+chroot_run locale-gen C.UTF-8
+# PAM's own file, for the logins that do not go through systemd.
+printf 'LANG=C.UTF-8\nLC_ALL=C.UTF-8\n' >"$work/etc/environment"
+printf '   the locale is %s\n' "$(sed -n 's/^LANG=//p' "$work/etc/default/locale" 2>/dev/null | head -1)"
+
 # --- greetd's configuration must resolve, before an image is built ---------------------
 # This check exists because of what it prevents, and the bug it exists for was INVISIBLE from
 # outside. clayos-desktop-config put the greeter in [initial_session] and left [default_session]

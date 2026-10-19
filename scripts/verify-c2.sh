@@ -251,6 +251,11 @@ boot_and_collect() { # out-file, seconds, gpu-label, extra-qemu-args...
 	# output, not from the previous boot's file.
 	boot_image="$tmp/boot-$label.img"
 	cp "$clone/build/c2.img" "$boot_image" 2>/dev/null || cp "$image" "$boot_image"
+	# The credential file is written PER BOOT. QEMU opens a "file" chardev for writing and
+	# TRUNCATES it, so the second boot read an EMPTY password and the login silently failed
+	# (measured: the guest reported "no sway process after 6 attempts" and the greeter's own
+	# account was right). One write per boot, not one per run.
+	printf '%s\n' "$guest_pw" >"$cred_file"
 
 	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
@@ -319,6 +324,10 @@ greeter account exists
 foot window opens in the session
 pipewire sink available
 screenshot is not blank
+an Arabic line is rendered in foot
+sway config has no errors
+key bindings resolve
+session locale is UTF-8
 wifi connects end to end
 wifi rejects a wrong password
 uninstall: remove restores greetd's config

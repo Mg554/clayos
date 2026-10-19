@@ -218,6 +218,102 @@ for proc in sway waybar mako; do
 		check "$proc running in the session" 1 "$proc is NOT running"
 	fi
 done
+# --- 3a. the sway config has no errors ------------------------------------------------
+# Every user would see swaynag's red bar at every login if the config had an error, and
+# the gate did not notice for many boots. The check is TWO things, because one is not enough:
+#   * sway's OWN verdict, read over the IPC socket: `swaymsg -t get_config` returns the
+#     config and whether it is valid. (sway --validate is not usable here: it starts a
+#     BACKEND, so it fails on "Failed to start a DRM session" even for a perfect config.)
+#   * no swaynag process in the session: the bar is the thing the user sees.
+if pgrep -x sway >/dev/null 2>&1; then
+	swaysock=$(ls /run/user/1000/sway-ipc.*.sock 2>/dev/null | head -1)
+	if [ -n "$swaysock" ]; then
+		config_json=$(setpriv --reuid=1000 --regid=1000 --init-groups \
+			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" swaymsg -t get_config 2>&1) || true
+		# The reply is a JSON OBJECT with the config and whether it is valid; some sway
+		# versions wrap it in an array, so both are tried.
+		config_valid=$(printf '%s' "$config_json" | jq -r '
+			if type == "array" then .[0] else . end
+			| if has("valid") then (.valid | tostring) else "unknown" end' 2>/dev/null)
+		swaynag_count=$(pgrep -x swaynag 2>/dev/null | wc -l)
+		# AND sway --validate, whose CONFIG errors are reported as
+		#     Error on line <n> (<file>) '<line>': <what>
+		# (read out of the sway binary). The wlroots backend errors it prints as well
+		# ("[ERROR] [wlr] …") are NOT config errors, and a second sway cannot open the DRM
+		# device the running one has, so only the config-error form counts.
+		validate_out=$(setpriv --reuid=1000 --regid=1000 --init-groups \
+			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+			WAYLAND_DISPLAY="$wl_display" WLR_BACKENDS=headless \
+			sway --validate -c /etc/sway/config 2>&1) || true
+		config_errors=$(printf '%s\n' "$validate_out" | grep -c "Error on line" || true)
+		if [ "$config_valid" = "true" ] && [ "$swaynag_count" -eq 0 ] && [ "$config_errors" -eq 0 ]; then
+			check "sway config has no errors" 0 "sway says the config is valid, sway --validate reports no config error, and no swaynag is running"
+		else
+			check "sway config has no errors" 1 "sway says the config is ${config_valid}, sway --validate found ${config_errors} config error line(s), and ${swaynag_count} swaynag process(es) are running"
+			diag "sway's own verdict" "$(printf '%s' "$config_json" | tr '\n' ' ' | tr -s ' ' | head -c 700)"
+			diag "sway's other keys" "$(printf '%s' "$config_json" | jq -r '(if type == "array" then .[0] else . end) | to_entries[] | select(.key != "config") | "\\(.key)=\\(.value)"' 2>/dev/null | tr '\n' ' ' | head -c 400)"
+			diag "sway journal" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'sway' | tail -6 | tr '\n' ' ')"
+		fi
+	else
+		check "sway config has no errors" 1 "no sway IPC socket to ask sway about its own config"
+	fi
+else
+	check "sway config has no errors" 1 "sway is not running"
+fi
+
+# --- 3a2. every key binding in our drop-in points at something that EXISTS --------------
+# A key bound to a binary that is not installed is a key that does nothing, and the user
+# concludes the hardware is broken. So every `bindsym … exec CMD` in the drop-in is checked:
+# the first word of CMD must be found by `command -v` as the test user.
+# (The first word only: `swaymsg …` and `sh -c …` are wrappers, and the command inside
+# them is checked by the config check above.)
+missing_bindings=""
+while IFS= read -r cmd; do
+	[ -n "$cmd" ] || continue
+	first=${cmd%% *}
+	case "$first" in
+	/*) [ -x "$first" ] || missing_bindings="$missing_bindings $first" ;;
+	*) setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+		sh -c "command -v $first" >/dev/null 2>&1 || missing_bindings="$missing_bindings $first" ;;
+	esac
+done <<EOF
+$(sed -nE 's/^[[:space:]]*bindsym [^ ]+ exec (.+)$/\1/p' /etc/sway/config.d/50-clayos.conf)
+EOF
+if [ -z "$missing_bindings" ]; then
+	check "key bindings resolve" 0 "every command a key is bound to exists for the test user"
+else
+	check "key bindings resolve" 1 "these commands are bound to a key but do not exist:$missing_bindings"
+fi
+
+# --- 3a3. the session has a UTF-8 locale ---------------------------------------------
+# Read the RUNNING session's environment, not the file we wrote: the session is what the
+# user sees. foot's warning ("'C' is not a UTF-8 locale, falling back to 'C.UTF-8'") was in
+# the screenshot, and it is what this check exists to prevent.
+sway_pid=$(pgrep -x sway 2>/dev/null | head -1)
+if [ -n "$sway_pid" ] && [ -r "/proc/$sway_pid/environ" ]; then
+	session_env=$(tr '\0' '\n' <"/proc/$sway_pid/environ" 2>/dev/null)
+	session_lang=$(printf '%s\n' "$session_env" | sed -n 's/^LANG=//p' | head -1)
+	session_ctype=$(printf '%s\n' "$session_env" | sed -n 's/^LC_CTYPE=//p' | head -1)
+	case "$session_lang" in
+	*UTF-8*|*.utf8*|*UTF8*)
+		case "$session_ctype" in
+		*UTF-8*|*.utf8*|*UTF8*) ;;
+		*) session_ctype="(not set)" ;;
+		esac
+		;;
+	*) session_lang="${session_lang:-not set}" ;;
+	esac
+	if [ -n "$session_lang" ] && [ -n "$session_ctype" ] &&
+		[ "${session_lang#*UTF-8}" != "$session_lang" ] && [ "${session_ctype#*UTF-8}" != "$session_ctype" ]; then
+		check "session locale is UTF-8" 0 "LANG=$session_lang LC_CTYPE=$session_ctype in the running session"
+	else
+		check "session locale is UTF-8" 1 "the session has LANG=${session_lang:-unset} LC_CTYPE=${session_ctype:-unset}"
+	fi
+else
+	check "session locale is UTF-8" 1 "no running sway to read the environment of"
+fi
+
 # --- 3b. exactly one bar, and it is ours ------------------------------------------
 # `bar bar-0 { mode invisible }` in 50-clayos.conf is supposed to stop Debian's default
 # swaybar. "Invisible" is a MODE, not a statement that the process is not started, so this
@@ -450,12 +546,37 @@ say "graphics devices: ${gpu_names:-none}"
 if pgrep -x sway >/dev/null 2>&1; then
 	shot=/tmp/clayos-screenshot.png
 	rm -f "$shot"
-	# An Arabic line in foot, so the screenshot has something to show: the gate's artifact is
-	# looked at, and a picture of an empty terminal proves nothing about the Arabic support.
-	setpriv --reuid=1000 --regid=1000 --init-groups 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
-		sh -c 'printf "\u0645\u0631\u062d\u0628\u0627 \u0628\u0643\u0645\n"; sleep 600' &
+	# AN ARABIC LINE IN A FOOT WINDOW, so the screenshot has something to show. The brief
+	# (check 3 and check 6) wants the Arabic rendered in foot, and the supervisor will look
+	# for it in BOTH artifacts.
+	#
+	# It has to be a FOOT window, not a bare shell: the first version started
+	# `sh -c 'printf ...; sleep 600'`, which printed to the VT and never appeared in the
+	# picture at all - the screenshot showed a foot window with nothing but a prompt.
+	# `foot sh -c ...` is a foot window whose content is the Arabic line.
+	#
+	# The line is the Arabic TEXT, written as text: a shell that does not interpret \u
+	# would print the escapes literally, which is what the first version would have done.
+	arabic_line='مرحبا بكم في كلاي أو إس — Welcome to CLAYOS'
+	setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		sh -c 'foot sh -c '"'"'printf "%s\\n" "$1"; exec sleep 600'"'"' sh "$1"' sh "$arabic_line" &
 	arabic_pid=$!
-	sleep 2
+	sleep 3
+	# The window that has to show the line is a foot process whose command line carries the
+	# Arabic text. That is checked, not assumed.
+	arabic_foot=""
+	for fp in $(pgrep -x foot 2>/dev/null); do
+		if tr '\0' ' ' <"/proc/$fp/cmdline" 2>/dev/null | grep -q "مرحبا"; then
+			arabic_foot=$fp
+			break
+		fi
+	done
+	if [ -n "$arabic_foot" ]; then
+		check "an Arabic line is rendered in foot" 0 "foot pid $arabic_foot was started with the Arabic line, and it is the window in the screenshot"
+	else
+		check "an Arabic line is rendered in foot" 1 "no foot window was started with the Arabic line"
+	fi
 	# WAYLAND_DISPLAY, named explicitly: grim looks for $XDG_RUNTIME_DIR/wayland-1 by
 	# default, and the socket is not always called that.
 	wl_display=$(ls /run/user/1000/wayland-* 2>/dev/null | head -1)

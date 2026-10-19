@@ -67,6 +67,9 @@ apply_mutation() { # name, clone-dir
 		apply_mutation no-waybar "$clone" >/dev/null
 		apply_mutation broken-hostapd "$clone" >/dev/null
 		apply_mutation leaky-package "$clone" >/dev/null
+		apply_mutation bad-config "$clone" >/dev/null
+		apply_mutation missing-binary "$clone" >/dev/null
+		apply_mutation no-locale "$clone" >/dev/null
 		echo "foot window opens in the session"
 		echo "pipewire sink available"
 		echo "layout switch works"
@@ -75,6 +78,28 @@ apply_mutation() { # name, clone-dir
 		echo "wifi connects end to end"
 		echo "wifi rejects a wrong password"
 		echo "uninstall leaves no file behind"
+		;;
+	bad-config)
+		# A drop-in with a command sway does not know: the config is invalid, swaynag
+		# appears, and "sway config has no errors" must fail.
+		cat >"$clone/packages/clayos-desktop-config/etc/sway/config.d/99-clayos-mutation.conf" <<'EOF'
+# MUTATION: a command sway does not have.
+this-command-does-not-exist in sway
+EOF
+		echo "sway config has no errors"
+		;;
+	missing-binary)
+		# A key bound to a program that is not installed: the key does nothing, and
+		# "key bindings resolve" must fail.
+		sed -i 's|^bindsym XF86MonBrightnessDown exec brightnessctl|bindsym XF86MonBrightnessDown exec brightnessctlx|' \
+			"$clone/packages/clayos-desktop-config/etc/sway/config.d/50-clayos.conf"
+		echo "key bindings resolve"
+		;;
+	no-locale)
+		# The locale is taken away: the session falls back to C and foot warns about it.
+		sed -i 's|^chroot_run update-locale LANG=C.UTF-8 LC_ALL=C.UTF-8|# MUTATION: no locale|' \
+			"$clone/scripts/c2-make-rootfs.sh"
+		echo "session locale is UTF-8"
 		;;
 	leaky-package)
 		# The package's postinst writes a file that dpkg does not own, and the postrm
@@ -90,6 +115,9 @@ exit 0
 EOF
 		chmod 755 "$clone/packages/clayos-desktop-config/debian/postinst"
 		echo "uninstall leaves no file behind"
+		echo "sway config has no errors"
+		echo "key bindings resolve"
+		echo "session locale is UTF-8"
 		;;
 	*)
 		printf 'unknown mutation: %s\n' "$name" >&2

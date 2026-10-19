@@ -1,0 +1,24 @@
+#!/bin/sh
+# /usr/share/clayos/screenshot — take a screenshot where the user can find it.
+#
+# WHY A SCRIPT AND NOT A BINDING: grim has no -f option (its options are -s -g -t -q -l -o
+# -c), so a binding that says `grim … -f ~/Pictures/screenshot-….png` fails at the keypress.
+# It also does not create the directory, and writing into the working directory (which is what
+# Debian's own `bindsym Print exec grim` does) is not a screenshot anybody finds.
+#
+# usage: screenshot [region|full]
+#   region  the area the user drags with slurp (the default)
+#   full    the whole screen
+set -eu
+
+mode=${1:-region}
+pictures=$(xdg-user-dir PICTURES 2>/dev/null || true)
+[ -n "$pictures" ] || pictures="$HOME/Pictures"
+mkdir -p "$pictures"
+target="$pictures/screenshot-$(date +%Y%m%d-%H%M%S).png"
+
+case "$mode" in
+full) grim "$target" ;;
+region) grim -g "$(slurp)" "$target" ;;
+*) grim "$target" ;;
+esac
