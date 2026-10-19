@@ -109,41 +109,17 @@ chown 1000:1000 "$work/home/clayos"
 # copy tool every Debian system already has. -x keeps pseudo-filesystems out.
 tar -C "$work" -cf - --xattrs --acls --one-file-system . | tar -C "$stage" -xf -
 
-# --- the image, rootless ------------------------------------------------------
-# `mkfs.ext4 -d <dir> <file> <size>` populates the filesystem FROM A DIRECTORY: no mount, no
-# loop device, no partition table, no privilege on the host. Whole-disk ext4, so QEMU sees it
-# as /dev/vda and the kernel is told root=/dev/vda.
-printf '== c2-make-rootfs: the image\n'
-image=${3:?}
-mb=${CLAYOS_IMAGE_MB:-4096}
-rm -f "$image"
-mkfs.ext4 -q -F -L clayos -d "$work" "$image" "${mb}M"
-# The guest needs to write to /: ext4 is mounted read-only for everyone but root by default,
-# which is correct, and the gate's checks run as root in the guest except the desktop ones.
-
-# Hand the tree back to the host user, ON A TRAP and not only at the end. That is not tidiness.
-# A run that fails part-way leaves root-owned files behind; the next `rm -rf` of that tree then
-# fails as the host user, the clone silently does not happen, and the build re-runs against the
-# PREVIOUS tree. That happened twice before this trap existed, both times failing somewhere
-# with nothing to do with the real cause.
-handover() {
-	[ -n "${CLAYOS_HOST_UID:-}" ] || return 0
-	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage" 2>/dev/null || true
-	# The IMAGE too. Measured twice: the first build left a 4 GB root-owned image because
-	# only $stage was handed back, and the fix itself did nothing because inside a shell
-	# FUNCTION ${3:-} is the function's third argument, not the script's. The variable is
-	# the only thing that means what it looks like here.
-	chown "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$image" 2>/dev/null || true
-}
-trap handover EXIT
-handover
-
-# --- the gate's own self-test, run once at boot ----------------------------------
+# --- the gate's own self-test, and the greeter's VT ----------------------------
 # It lives in the image, not in the product: it is gate tooling, and the guest is the only
 # place from which "greetd is active and tuigreet is on tty1" can be read.
+#
+# BEFORE mkfs, not after. This is the second half of why the unit "was never created": these
+# writes happened below `mkfs.ext4 -d "$work"`, which reads the tree ONCE and is finished
+# before this block started. A file written after the image exists is not in the image, and
+# the only symptom is a service that never runs. Everything that belongs in the image is
+# written above this line.
 install -D -m 0755 "$clone/scripts/clayos-c2-selftest.sh" "$work/usr/local/sbin/clayos-c2-selftest"
-# Install the service unit in /usr/lib/systemd/system so systemd can find it.
-printf 'DEBUG: creating service unit at %s\n' "$work/usr/lib/systemd/system/clayos-c2-selftest.service"
+mkdir -p "$work/usr/lib/systemd/system"
 cat >"$work/usr/lib/systemd/system/clayos-c2-selftest.service" <<'UNIT'
 [Unit]
 Description=CLAYOS C2 gate self-test
@@ -161,11 +137,69 @@ ExecStart=/usr/local/sbin/clayos-c2-selftest
 [Install]
 WantedBy=multi-user.target
 UNIT
-# systemctl enable does not work in a chroot (no systemd running).
-# Create the symlinks directly in the staged tree.
-for svc in greetd.service clayos-c2-selftest.service; do
-	ln -sf "/usr/lib/systemd/system/$svc" "$work/etc/systemd/system/multi-user.target.wants/$svc" 2>/dev/null || true
-done
+
+# --- enable the greeter, and say which VT it takes ------------------------------
+# systemctl enable cannot be used here (no systemd in a chroot, and never in a maintainer
+# script on someone's machine), so the links are written into the tree. What they are is not
+# a guess: greetd 0.10.3-4's own unit, read out of its .deb, ends with
+#     [Install]
+#     Alias=display-manager.service
+# and has NO WantedBy=. So `systemctl enable greetd.service` creates exactly ONE link,
+# /etc/systemd/system/display-manager.service, and display-manager.service is what
+# getty.target pulls in. A link in multi-user.target.wants/greetd.service — which is what the
+# first version of this script wrote — starts greetd on a machine whose console getty has
+# already claimed the VT, which is a login screen that loses the VT.
+mkdir -p "$work/etc/systemd/system/multi-user.target.wants"
+ln -sf /usr/lib/systemd/system/clayos-c2-selftest.service \
+	"$work/etc/systemd/system/multi-user.target.wants/clayos-c2-selftest.service"
+ln -sf /usr/lib/systemd/system/greetd.service "$work/etc/systemd/system/display-manager.service"
+
+# greetd's unit conflicts with getty@tty7.service, which is upstream's own VT. Our config
+# puts the greeter on vt 1, and systemd's getty generator spawns getty@tty1 on any machine
+# whose console is tty1 — which is most of them. Conflicts= is a list merged across drop-ins,
+# so this is where it has to be said, and it belongs to the IMAGE, not to
+# clayos-desktop-config: it says which VT this image's greeter uses, and it has to be undone
+# with the image.
+mkdir -p "$work/etc/systemd/system/greetd.service.d"
+cat >"$work/etc/systemd/system/greetd.service.d/10-vt1.conf" <<'DROPIN'
+[Unit]
+Conflicts=getty@tty1.service
+DROPIN
+
+# --- the image, rootless ------------------------------------------------------
+# `mkfs.ext4 -d <dir> <file> <size>` populates the filesystem FROM A DIRECTORY: no mount, no
+# loop device, no partition table, no privilege on the host. Whole-disk ext4, so QEMU sees it
+# as /dev/vda and the kernel is told root=/dev/vda.
+printf '== c2-make-rootfs: the image\n'
+image=${3:?}
+mb=${CLAYOS_IMAGE_MB:-4096}
+rm -f "$image"
+mkfs.ext4 -q -F -L clayos -d "$work" "$image" "${mb}M"
+# The guest needs to write to /: ext4 is mounted read-only for everyone but root by default,
+# which is correct, and the gate's checks run as root in the guest except the desktop ones.
+
+# Hand the tree back to the host user, ON A TRAP and not only at the end. That is not tidiness.
+# A run that fails part-way leaves root-owned files behind; the next `rm -rf` of that tree then
+# fails as the host user, the clone silently does not happen, and the build re-runs against the
+# PREVIOUS tree. That happened twice before this trap existed, both times failing somewhere
+# with nothing to do with the real cause.
+#
+# in-build-env.sh --root now also hands the whole bind mount back when the container exits, as
+# container-root (note C2-5 §2: a host-side chown cannot touch a root-owned file, and the
+# `|| true` that hid the EPERM made that look like it worked). This trap is the earlier fix and
+# is kept because it hands back $stage and the IMAGE specifically, at the earliest moment they
+# exist.
+handover() {
+	[ -n "${CLAYOS_HOST_UID:-}" ] || return 0
+	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage" 2>/dev/null || true
+	# The IMAGE too. Measured twice: the first build left a 4 GB root-owned image because
+	# only $stage was handed back, and the fix itself did nothing because inside a shell
+	# FUNCTION ${3:-} is the function's third argument, not the script's. The variable is
+	# the only thing that means what it looks like here.
+	chown "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$image" 2>/dev/null || true
+}
+trap handover EXIT
+handover
 
 printf '== c2-make-rootfs: done, %s files staged\n' "$(find "$stage" | wc -l)"
 ls -l "$image"

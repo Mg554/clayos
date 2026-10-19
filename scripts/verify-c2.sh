@@ -28,7 +28,27 @@ export LC_ALL=C
 
 PROG=verify-c2.sh
 project_root=$(cd "$(dirname "$0")/.." && pwd)
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/clayos-c2-gate.XXXXXX") || exit 1
+
+# Scratch goes on the SSD, not on the system disk. Measured (note C2-6): a C2 run leaves a
+# 4 GB image plus a 3 GB staged rootfs behind, and /tmp/opencode had reached 56 GB on /.
+# TMPDIR still wins if the caller set it, so a run can be pointed anywhere on purpose.
+work_root=${CLAYOS_C2_WORK:-/mnt/WD/clayos-work}
+mkdir -p "$work_root" || exit 1
+tmp=$(mktemp -d "${TMPDIR:-$work_root}/clayos-c2-gate.XXXXXX") || exit 1
+
+# --keep-image leaves the image and the build log behind for inspection. Without it they go
+# with the temp dir, which is the normal case: 4 GB per run is not something to accumulate.
+keep_image=no
+for arg in "$@"; do
+	case $arg in
+	--keep-image) keep_image=yes ;;
+	*)
+		printf 'usage: %s [--keep-image]\n' "$PROG" >&2
+		exit 2
+		;;
+	esac
+done
+
 pass=0
 fail=0
 failed=()
@@ -48,7 +68,11 @@ cleanup() { # exit-code, 128+signal
 		done
 		kill -KILL "$qemu_pid" 2>/dev/null || true
 	fi
-	rm -rf "$tmp"
+	if [ "$keep_image" = yes ]; then
+		printf 'image and build log kept in %s\n' "$tmp"
+	else
+		rm -rf "$tmp"
+	fi
 	exit "$rc"
 }
 trap 'cleanup $?' EXIT
@@ -119,6 +143,29 @@ else
 	report "C2.0 no host privilege" 0 "no sudo/doas/pkexec/su, no mount/umount/losetup/kpartx, no privileged container, in any committed script"
 fi
 
+# --- C2.0b every root-writing script goes through the handover ----------------------
+# in-build-env.sh --root runs as container-root against the repo bind mount, so what it writes
+# is root-owned on the host and the host user cannot delete it. There is no sudo to clean up
+# after it (note C2-4), so the ONLY answer is that every --root run hands the tree back on
+# exit, from inside the container, as container-root — and in-build-env.sh is the one place
+# that does it. A script that writes as root into /clayos by any other route reintroduces the
+# problem, so it is named here rather than left to be rediscovered.
+#
+# Measured on the way to writing this check: a host-side `chown -R "$(id -u):$(id -g)"` in
+# in-build-env.sh could not touch a single root-owned file, and `2>/dev/null || true` hid the
+# EPERM, leaving 35 root-owned files in packages/clayos-desktop-config that the host user
+# could not remove.
+direct_docker=$(
+	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*docker[[:space:]]+run' --include='*.sh' "$project_root/scripts" 2>/dev/null |
+		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
+)
+if [ -n "$direct_docker" ]; then
+	printf '%s\n' "$direct_docker"
+	report "C2.0b root writes go through the handover" 1 "a committed script calls docker run directly, bypassing in-build-env.sh and its handover: $(printf '%s' "$direct_docker" | head -1 | cut -c1-90)"
+else
+	report "C2.0b root writes go through the handover" 0 "the only docker run in the tree is in in-build-env.sh, which chowns the bind mount back to the host user on exit"
+fi
+
 # --- C2.1 the image ------------------------------------------------------------------
 rule "C2.1"
 clone="$tmp/clone"
@@ -136,7 +183,7 @@ fi
 image="$tmp/c2.img"
 if "$clone/scripts/in-build-env.sh" --root --image "${CLAYOS_BUILD_IMAGE:-clayos-build-env:c2}" \
 	--repo "$clone" -- \
-	bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config; do (cd /\$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1); done && mkdir -p /clayos/build && cp /clayos/scripts/clayos-c2-selftest.sh /clayos/build/ && /clayos/scripts/c2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/c2.img" \
+	bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1); done && mkdir -p /clayos/build && cp /clayos/scripts/clayos-c2-selftest.sh /clayos/build/ && /clayos/scripts/c2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/c2.img" \
 	>"$tmp/build.log" 2>&1; then
 	cp "$clone/build/c2.img" "$image" 2>/dev/null || true
 	if [ -f "$image" ]; then
@@ -164,7 +211,13 @@ boot_and_collect() { # port-file, seconds, extra-qemu-args...
 	qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
 		-kernel "$kern" -initrd "$initrd" \
-		-append "root=/dev/vda rw console=ttyS0 systemd.unit=multi-user.target" \
+		# Default target, not multi-user.target. Measured: greetd is reached through
+		# /etc/systemd/system/display-manager.service, which is Wanted by getty.target, which
+		# is Wanted by graphical.target. systemd.unit=multi-user.target on the kernel command
+		# line overrides the default target, so display-manager.service never started and the
+		# guest booted to getty@tty1 with no login screen at all — which is exactly what the
+		# last four boots showed.
+		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
 		-drive "file=$image,if=virtio,format=raw" \
@@ -236,6 +289,18 @@ if [ "$net_before" = "$net_after" ]; then
 	report "C2.9 host network untouched" 0 "host addresses identical before and after"
 else
 	report "C2.9 host network untouched" 1 "the host's network configuration changed"
+fi
+
+# Everything this gate's --root build wrote under the clone — packages/*.deb, the staged
+# rootfs, the image — must belong to the host user again. A single root-owned file here is a
+# build output the maintainer can neither delete nor commit, and with sudo refused there is
+# only one way to fix it (a container). So it is checked, not promised (notes C2-4, C2-5).
+foreign_owned=$(find "$clone" ! -user "$(id -u)" 2>/dev/null | head -5)
+if [ -n "$foreign_owned" ]; then
+	printf '%s\n' "$foreign_owned"
+	report "C2.9 clone ownership returned" 1 "$(find "$clone" ! -user "$(id -u)" 2>/dev/null | wc -l) file(s) under the clone are not owned by uid $(id -u)"
+else
+	report "C2.9 clone ownership returned" 0 "every file under the clone, build outputs included, is owned by uid $(id -u)"
 fi
 
 # --- result ------------------------------------------------------------------------
