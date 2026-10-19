@@ -32,9 +32,21 @@ project_root=$(cd "$(dirname "$0")/.." && pwd)
 # Scratch goes on the SSD, not on the system disk. Measured (note C2-6): a C2 run leaves a
 # 4 GB image plus a 3 GB staged rootfs behind, and /tmp/opencode had reached 56 GB on /.
 # TMPDIR still wins if the caller set it, so a run can be pointed anywhere on purpose.
+# /mnt/WD itself is root-owned and NOT writable by the maintainer (measured: `touch
+# /mnt/WD/x` -> Permission denied), and with sudo refused there is no way to create the
+# directory note C2-6 asks for from here. So the gate tries, says what it fell back to, and
+# keeps one rule either way: the image does not outlive the run unless --keep-image is given.
 work_root=${CLAYOS_C2_WORK:-/mnt/WD/clayos-work}
-mkdir -p "$work_root" || exit 1
-tmp=$(mktemp -d "${TMPDIR:-$work_root}/clayos-c2-gate.XXXXXX") || exit 1
+if ! mkdir -p "$work_root" 2>/dev/null; then
+	work_root=${TMPDIR:-/tmp/opencode}
+	mkdir -p "$work_root" || {
+		printf 'no writable work directory (%s, %s)\n' "${CLAYOS_C2_WORK:-/mnt/WD/clayos-work}" "$work_root" >&2
+		exit 1
+	}
+	printf 'NOTE: %s is not writable by uid %s; scratch falls back to %s (the system disk)\n' \
+		"${CLAYOS_C2_WORK:-/mnt/WD/clayos-work}" "$(id -u)" "$work_root"
+fi
+tmp=$(mktemp -d "$work_root/clayos-c2-gate.XXXXXX") || exit 1
 
 # --keep-image leaves the image and the build log behind for inspection. Without it they go
 # with the temp dir, which is the normal case: 4 GB per run is not something to accumulate.
@@ -156,7 +168,12 @@ fi
 # EPERM, leaving 35 root-owned files in packages/clayos-desktop-config that the host user
 # could not remove.
 direct_docker=$(
-	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*docker[[:space:]]+run' --include='*.sh' "$project_root/scripts" 2>/dev/null |
+	# --exclude, because the file that IS allowed to call docker run is in-build-env.sh, and
+	# a check that cannot name its own exception is a check that fires on the handover it is
+	# protecting. Measured on the first run of this check: it failed with
+	#   in-build-env.sh:146:docker run --rm \
+	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*docker[[:space:]]+run' --include='*.sh' --exclude='in-build-env.sh' \
+		"$project_root/scripts" 2>/dev/null |
 		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
 )
 if [ -n "$direct_docker" ]; then

@@ -38,6 +38,23 @@ check() { # name, 0|1 rc, detail
 say "clayos-c2-selftest starting at $(date -u +%H:%M:%SZ)"
 emit "SELFTEST BEGIN"
 
+# --- 0. let the machine finish coming up --------------------------------------------
+# greetd.service and display-manager.service are wanted by targets that are still settling
+# when this unit starts, and `systemctl is-active` during a restart loop answers
+# "activating", which is a true answer to a question nobody asked. Five seconds of not
+# measuring, so that what is measured is a machine and not a race.
+sleep 5
+
+# --- diagnostics ---------------------------------------------------------------------
+# The guest can read its own journal; the host cannot, and guessing from the outside is how
+# four builds in a row produced confident conclusions about the wrong thing. Everything below
+# is only printed when a check FAILS, so a passing run stays short, and it is emitted (not
+# only logged) because /var/log is not what the host has.
+diag() { # label
+	emit "DIAG $1 :: $2"
+}
+journal_tail() { journalctl -b --no-pager -o short-monotonic "$@" 2>/dev/null | tail -12; }
+
 # --- 1. greetd is active and tuigreet is on tty1 ----------------------------------
 # Read from the running machine, not assumed from the image.
 greetd_active=$(systemctl is-active greetd 2>/dev/null || echo inactive)
@@ -45,6 +62,9 @@ if [ "$greetd_active" = active ]; then
 	check "greetd active" 0 "greetd.service is $greetd_active"
 else
 	check "greetd active" 1 "greetd.service is ${greetd_active:-unknown}"
+	diag "greetd state" "$(systemctl show greetd -p ActiveState -p SubState -p NRestarts -p Result -p ExecMainStatus 2>/dev/null | tr '\n' ' ')"
+	diag "greetd journal" "$(journal_tail -u greetd | tr '\n' ' ')"
+	diag "greetd cgroup" "$(systemctl status greetd --no-pager 2>/dev/null | tail -5 | tr '\n' ' ')"
 fi
 
 tty1_of=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3=="tty1"{print $1}' | head -1)
@@ -88,6 +108,10 @@ if [ "$logged_in" = yes ]; then
 	check "sway session through greetd" 0 "sway is running after logging in as the test user"
 else
 	check "sway session through greetd" 1 "no sway process after 6 attempts to log in through greetd"
+	# A login that does not happen has a reason, and the reason is in the journal.
+	diag "greeter journal" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'tuigreet|greetd' | tail -8 | tr '\n' ' ')"
+	diag "sessions after login attempts" "$(loginctl list-sessions --no-legend 2>/dev/null | tr '\n' ' ')"
+	diag "last auth lines" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'greetd|pam|login|sway' | tail -8 | tr '\n' ' ')"
 fi
 
 # --- 3. the session's own processes ------------------------------------------------
@@ -123,6 +147,17 @@ case "$en" in
 esac
 
 # --- 6. the keyboard layouts, read through sway -----------------------------------
+# Read the RUNNING sway's idea of the layout, not the text of the file we shipped: a config
+# that sway failed to parse is a config that configured nothing, and grepping our own file
+# would call that a pass.
+if pgrep -x sway >/dev/null 2>&1; then
+	running_layouts=$(su -c 'swaymsg -t get_inputs' clayos 2>/dev/null |
+		tr ',' '\n' | grep -o '"xkb_layout":"[^"]*"' | head -1)
+	diag "sway says the layout is" "${running_layouts:-swaymsg gave nothing back}"
+else
+	running_layouts=""
+	diag "sway says the layout is" "sway is not running, so there is no running layout to read"
+fi
 layouts=$(grep -ho '"xkb_layout"[^}]*' /etc/sway/config.d/50-clayos.conf 2>/dev/null | head -1)
 say "configured layouts: ${layouts:-none}"
 case "$layouts" in
