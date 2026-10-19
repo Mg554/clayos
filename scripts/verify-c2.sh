@@ -312,7 +312,9 @@ pipewire sink available
 screenshot is not blank
 wifi connects end to end
 wifi rejects a wrong password
-uninstall restores greetd's config
+uninstall: remove restores greetd's config
+uninstall: purge restores greetd's config
+uninstall: purge after an admin edit restores greetd's config
 uninstall leaves no file behind
 uninstall leaves no diversion"
 
@@ -331,6 +333,17 @@ if [ -s "$report_file" ]; then
 	# that the cleanup trap then deleted. Three runs in a row were spent re-deriving what the
 	# guest already said out loud.
 	grep -E '^DIAG ' "$report_file" | sed 's/^/  diag /' | cut -c1-460
+	# EVERY NAME MUST APPEAR EXACTLY ONCE. A name reported twice is two checks wearing
+	# one name, and a mutation table cannot say which one it broke; a name that never
+	# appears is a check that was never measured. Both are failures, and they are counted
+	# here rather than discovered later in a report.
+	report_names=$(grep -E '^CHECK (PASS|FAIL) ' "$report_file" | sed -E 's/^CHECK (PASS|FAIL) (.*) ::.*/\2/')
+	dupes=$(printf '%s\n' "$report_names" | sort | uniq -d)
+	if [ -n "$dupes" ]; then
+		report "every guest check is named once" 1 "the guest reported these names more than once: $(printf '%s' "$dupes" | tr '\n' ' ')"
+	else
+		report "every guest check is named once" 0 "no name is reported twice"
+	fi
 	while IFS= read -r c; do
 		[ -n "$c" ] || continue
 		if grep -qF "CHECK PASS $c ::" "$report_file"; then
