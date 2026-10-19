@@ -236,23 +236,56 @@ if pgrep -x sway >/dev/null 2>&1; then
 			if type == "array" then .[0] else . end
 			| if has("valid") then (.valid | tostring) else "unknown" end' 2>/dev/null)
 		swaynag_count=$(pgrep -x swaynag 2>/dev/null | wc -l)
-		# AND sway --validate, whose CONFIG errors are reported as
-		#     Error on line <n> (<file>) '<line>': <what>
-		# (read out of the sway binary). The wlroots backend errors it prints as well
-		# ("[ERROR] [wlr] …") are NOT config errors, and a second sway cannot open the DRM
-		# device the running one has, so only the config-error form counts.
-		validate_out=$(setpriv --reuid=1000 --regid=1000 --init-groups \
-			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
-			WAYLAND_DISPLAY="$wl_display" WLR_BACKENDS=headless \
-			sway --validate -c /etc/sway/config 2>&1) || true
-		config_errors=$(printf '%s\n' "$validate_out" | grep -c "Error on line" || true)
-		if [ "$config_valid" = "true" ] && [ "$swaynag_count" -eq 0 ] && [ "$config_errors" -eq 0 ]; then
-			check "sway config has no errors" 0 "sway says the config is valid, sway --validate reports no config error, and no swaynag is running"
+		# THE EVIDENCE IS swaynag AND THE JOURNAL, not `sway --validate`.
+		#
+		# `sway --validate` CANNOT see a config error here, and it is worth saying why
+		# rather than shipping a check that looks like it works: sway parses the config
+		# AFTER it has started a backend, so a second sway - which cannot open the DRM
+		# device the running one has - dies with
+		#     [ERROR] [wlr] [backend/drm/backend.c:249] Failed to query renderer texture formats
+		#     [ERROR] [wlr] [backend/backend.c:263] Failed to create DRM backend
+		# and never reaches the config. Measured: it reported 0 errors while the live
+		# session had one, and the difference between the two runs was the backend.
+		#
+		# The LIVE sway does parse the config, and it writes the error to its stderr,
+		# which the session's journal keeps:
+		#     [sway/config.c:830] Error on line 35 'output * bg #1c1c22 solid_fill':
+		#         Missing background scaling mode. (/etc/sway/config.d/50-clayos.conf)
+		#     [sway/config.c:440] Error(s) loading config!
+		# So the check asks the journal for that form, and asks whether swaynag is up.
+		# `-o cat`: the journal in its DEFAULT format carries binary fields, and grep
+		# treats that as a binary stream, so a plain `journalctl | grep -c` finds NOTHING in
+		# it. `-o cat` prints only the messages.
+		journal_errors=$(journalctl -b -o cat --no-pager 2>/dev/null | grep -c "Error on line" || true)
+		if [ "$swaynag_count" -eq 0 ] && [ "$journal_errors" -eq 0 ]; then
+			check "sway config has no errors" 0 "the journal has no sway config error and no swaynag is running"
 		else
-			check "sway config has no errors" 1 "sway says the config is ${config_valid}, sway --validate found ${config_errors} config error line(s), and ${swaynag_count} swaynag process(es) are running"
+			check "sway config has no errors" 1 "the journal has ${journal_errors} sway config error line(s) and ${swaynag_count} swaynag process(es) are running"
 			diag "sway's own verdict" "$(printf '%s' "$config_json" | tr '\n' ' ' | tr -s ' ' | head -c 700)"
+			# THE TAIL of the merged config is OUR drop-in, and sway reports the config
+			# it actually loaded (Debian's plus config.d). Whatever sway parsed is here.
+			diag "the merged config, tail" "$(printf '%s' "$config_json" | jq -r '.config // empty' 2>/dev/null | tail -c 1600 | tr '\n' ' ')"
 			diag "sway's other keys" "$(printf '%s' "$config_json" | jq -r '(if type == "array" then .[0] else . end) | to_entries[] | select(.key != "config") | "\\(.key)=\\(.value)"' 2>/dev/null | tr '\n' ' ' | head -c 400)"
-			diag "sway journal" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'sway' | tail -6 | tr '\n' ' ')"
+			# SWAYNAG'S OWN COMMAND LINE carries the error: sway starts it with the
+			# message. That is the error text, read from the process that is showing it.
+			diag "the session's own log" "$(tail -c 900 /var/log/clayos-session.log 2>/dev/null | tr '\n' ' ')"
+			# WHO started swaynag, and WHAT the config says when it is read again.
+			# A RELOAD re-parses the config and writes the error to the session's stderr,
+			# which is where the journal gets it. That is the same error the startup
+			# produced, read a second time.
+			for np in $(pgrep -x swaynag 2>/dev/null); do
+				ppid=$(awk '{print $4}' "/proc/$np/stat" 2>/dev/null)
+				gppid=$(awk '{print $4}' "/proc/$ppid/stat" 2>/dev/null)
+				diag "swaynag's parent" "pid $np, parent $ppid (sh), grandparent $gppid: $(tr '\0' ' ' <"/proc/$gppid/cmdline" 2>/dev/null | head -c 100); the session's sway is $sway_pid"
+			done
+			if [ -n "$swaysock" ]; then
+				setpriv --reuid=1000 --regid=1000 --init-groups \
+					env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+					swaymsg reload >/dev/null 2>&1 || true
+				sleep 2
+			fi
+			diag "swaynag says" "$(for np in $(pgrep -x swaynag 2>/dev/null); do tr '\0' ' ' <"/proc/$np/cmdline" 2>/dev/null; done | tr '\n' ' ' | head -c 400)"
+			diag "sway journal" "$(journalctl -b -o cat --no-pager 2>/dev/null | grep -iE 'sway|error' | tail -8 | tr '\n' ' ')"
 		fi
 	else
 		check "sway config has no errors" 1 "no sway IPC socket to ask sway about its own config"
@@ -304,11 +337,23 @@ if [ -n "$sway_pid" ] && [ -r "/proc/$sway_pid/environ" ]; then
 		;;
 	*) session_lang="${session_lang:-not set}" ;;
 	esac
-	if [ -n "$session_lang" ] && [ -n "$session_ctype" ] &&
-		[ "${session_lang#*UTF-8}" != "$session_lang" ] && [ "${session_ctype#*UTF-8}" != "$session_ctype" ]; then
-		check "session locale is UTF-8" 0 "LANG=$session_lang LC_CTYPE=$session_ctype in the running session"
+	# ASK THE C LIBRARY, not the variables. LANG=C.UTF-8 with LC_CTYPE unset IS a UTF-8
+	# session: POSIX says an unset LC_* follows LANG, and the check's first version
+	# required LC_CTYPE to be set explicitly and failed a perfectly good session.
+	# `locale charmap` is the question that matters, because it is what a program asks.
+	charmap=$(setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		$(printf '%s' "$session_env" | tr '\n' ' ') locale charmap 2>/dev/null | tr -d '\r\n')
+	# AND foot must not have warned about the locale. foot's warning was in the
+	# screenshot: "warning: foot: 'C' is not a UTF-8 locale, falling back to 'C.UTF-8'".
+	foot_locale_warning=0
+	if [ -s /tmp/clayos-foot-stderr.log ]; then
+		foot_locale_warning=$(grep -c "not a UTF-8 locale" /tmp/clayos-foot-stderr.log || true)
+	fi
+	if [ "$charmap" = "UTF-8" ] && [ "$foot_locale_warning" -eq 0 ]; then
+		check "session locale is UTF-8" 0 "locale charmap in the running session is UTF-8 (LANG=$session_lang) and foot warned about no locale"
 	else
-		check "session locale is UTF-8" 1 "the session has LANG=${session_lang:-unset} LC_CTYPE=${session_ctype:-unset}"
+		check "session locale is UTF-8" 1 "locale charmap is ${charmap:-unknown} (LANG=${session_lang:-unset}) and foot printed ${foot_locale_warning} locale warning(s)"
 	fi
 else
 	check "session locale is UTF-8" 1 "no running sway to read the environment of"
@@ -558,9 +603,14 @@ if pgrep -x sway >/dev/null 2>&1; then
 	# The line is the Arabic TEXT, written as text: a shell that does not interpret \u
 	# would print the escapes literally, which is what the first version would have done.
 	arabic_line='مرحبا بكم في كلاي أو إس — Welcome to CLAYOS'
+	# The command is built in a VARIABLE and passed as ONE argument, because the first
+	# version nested three levels of shell quoting and the foot that started was the
+	# PRODUCT's foot (its command line was just "foot"), not the one with the Arabic text.
+	arabic_cmd="printf '%s\\n' '$arabic_line'; exec sleep 600"
+	rm -f /tmp/clayos-foot-stderr.log
 	setpriv --reuid=1000 --regid=1000 --init-groups \
 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
-		sh -c 'foot sh -c '"'"'printf "%s\\n" "$1"; exec sleep 600'"'"' sh "$1"' sh "$arabic_line" &
+		sh -c 'foot sh -c "$1" 2>/tmp/clayos-foot-stderr.log' sh "$arabic_cmd" &
 	arabic_pid=$!
 	sleep 3
 	# The window that has to show the line is a foot process whose command line carries the
@@ -576,6 +626,8 @@ if pgrep -x sway >/dev/null 2>&1; then
 		check "an Arabic line is rendered in foot" 0 "foot pid $arabic_foot was started with the Arabic line, and it is the window in the screenshot"
 	else
 		check "an Arabic line is rendered in foot" 1 "no foot window was started with the Arabic line"
+		diag "the foot processes" "$(for fp in $(pgrep -x foot 2>/dev/null); do printf '[%s] ' "$fp"; tr '\0' ' ' <"/proc/$fp/cmdline" 2>/dev/null; done | head -c 400)"
+		diag "the foot's own stderr" "$(head -c 400 /tmp/clayos-foot-stderr.log 2>/dev/null | tr '\n' ' ')"
 	fi
 	# WAYLAND_DISPLAY, named explicitly: grim looks for $XDG_RUNTIME_DIR/wayland-1 by
 	# default, and the socket is not always called that.
