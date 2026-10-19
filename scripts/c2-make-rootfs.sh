@@ -142,7 +142,9 @@ handover
 # It lives in the image, not in the product: it is gate tooling, and the guest is the only
 # place from which "greetd is active and tuigreet is on tty1" can be read.
 install -D -m 0755 "$clone/scripts/clayos-c2-selftest.sh" "$work/usr/local/sbin/clayos-c2-selftest"
-cat >"$work/etc/systemd/system/clayos-c2-selftest.service" <<'UNIT'
+# Install the service unit in /usr/lib/systemd/system so systemd can find it.
+printf 'DEBUG: creating service unit at %s\n' "$work/usr/lib/systemd/system/clayos-c2-selftest.service"
+cat >"$work/usr/lib/systemd/system/clayos-c2-selftest.service" <<'UNIT'
 [Unit]
 Description=CLAYOS C2 gate self-test
 # After the display manager, and on its own terminal: the test logs in through greetd on tty1,
@@ -159,7 +161,11 @@ ExecStart=/usr/local/sbin/clayos-c2-selftest
 [Install]
 WantedBy=multi-user.target
 UNIT
-chroot_run systemctl enable clayos-c2-selftest.service >/dev/null 2>&1 || true
+# systemctl enable does not work in a chroot (no systemd running).
+# Create the symlinks directly in the staged tree.
+for svc in greetd.service clayos-c2-selftest.service; do
+	ln -sf "/usr/lib/systemd/system/$svc" "$work/etc/systemd/system/multi-user.target.wants/$svc" 2>/dev/null || true
+done
 
 printf '== c2-make-rootfs: done, %s files staged\n' "$(find "$stage" | wc -l)"
 ls -l "$image"

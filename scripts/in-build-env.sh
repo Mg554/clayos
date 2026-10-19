@@ -120,6 +120,17 @@ name="clayos-build-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 user_args=(-u "$(id -u):$(id -g)" -e HOME=/tmp)
 [ "$run_as" = root ] && user_args=(-e HOME=/root)
 
+# When running as root, the container writes files as root. The host user cannot delete
+# them. The fix is a trap that runs chown on the bind mount on EXIT (including failure),
+# so the host user always regains ownership of everything the container wrote.
+# This is the ONLY way root-owned leftovers are avoided — no sudo, no manual cleanup.
+if [ "$run_as" = root ]; then
+	handover() {
+		chown -R "$(id -u):$(id -g)" "$repo" 2>/dev/null || true
+	}
+	trap handover EXIT
+fi
+
 printf '%s: %s in %s (repo %s, as %s)\n' "$PROG" "$*" "$name" "$repo" "$run_as" >&2
 
 # THE ONLY DOCKER COMMAND IN THIS PROJECT'S TOOLING. Do not add flags to it without
