@@ -95,9 +95,11 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 #   jq       - parses sway's JSON (supervisor hint C2-11)
 #   hostapd  - the AP for the end-to-end Wi-Fi test (prompt-c2.md check 5)
 #   dnsmasq  - the DHCP server for the same test
+#   iproute2 - `ip netns`, `ip addr`: the network namespace the AP lives in
+#   iputils-ping - pinging the AP
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	apt-get install -y --no-install-recommends jq hostapd dnsmasq
+	apt-get install -y --no-install-recommends jq hostapd dnsmasq iproute2 iputils-ping
 
 # The .debs the self-test needs for the uninstall test (prompt-c2.md check 7):
 #   clayos-desktop-config's own .deb, so it can be installed again after a remove; and
