@@ -47,7 +47,15 @@ Architecture: all
 #      wireplumber, xdg-desktop-portal-wlr, network-manager: the session itself.
 #   3. fonts-noto-core is the Latin default that already exists and must not be broken;
 #      fonts-hosny-amiri (Amiri) is the Arabic family CLAYOS renders Arabic with.
-#   4. wl-clipboard and brightnessctl, because this package's sway config BINDS keys to
+#   4. login, because greetd's own PAM stack is `@include login`: greetd ships
+#      /etc/pam.d/greetd and /etc/pam.d/greetd-greeter, both of which start with that line, and
+#      /etc/pam.d/login comes from the login package. Measured on a booted image without it:
+#          PAM _pam_load_conf_file: unable to open config for /etc/pam.d/login
+#          error: authentication error: abort error: pam_start: ABORT
+#          unable to start greeter: session start failed: authentication error
+#      greetd then exits 1 and is restarted until systemd's start limit stops it — the same
+#      shape as the account bug, one layer further in.
+#   5. wl-clipboard and brightnessctl, because this package's sway config BINDS keys to
 #      `wl-copy` and `brightnessctl`. A keybinding to a binary that is not installed does not
 #      complain: the key does nothing, and a user presses it and concludes the hardware is
 #      broken. Shipping the config means shipping what it calls.
@@ -77,6 +85,7 @@ Depends: ${misc:Depends},
  wireplumber,
  xdg-desktop-portal-wlr,
  network-manager,
+ login,
  wl-clipboard,
  brightnessctl,
  fonts-noto-core,

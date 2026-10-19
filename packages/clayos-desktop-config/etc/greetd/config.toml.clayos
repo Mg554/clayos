@@ -10,38 +10,54 @@
 # greetd ships /etc/greetd/config.toml as a conffile and has no include directive, so there is
 # no drop-in to use: the only honest options are to overwrite (forbidden by the brief, and what
 # makes a Debian machine un-upgradeable) or to divert. The previous attempt did the diversion by
-# hand in preinst/postrm and could not get remove/purge right (see note C2-5: on purge the
+# hand in preinst/postrm and could not get remove/purge right (note C2-5: on purge the
 # hand-written postrm moved greetd's OWN config away and left no login screen at all).
 # config-package-dev's snippets are the maintained answer, and this package ships the evidence
 # that it works: the C2 gate purges this package in the guest and compares greetd's restored
 # file, sha256, against the file inside greetd's .deb.
 #
-#   vt = 1            greetd owns the first virtual terminal, which is what a machine boots to.
-#   initial_session   tuigreet, the greeter, as _greetd -- the account Debian's greetd package
-#                     creates. It is `_greetd` and NOT "greeter" because "greeter" does not
-#                     exist on a Debian system, and that is not a warning, it is a restart
-#                     loop: greetd starts, cannot setuid to a user that is not there, exits 0,
-#                     and systemd starts it again. Measured, from the guest's own journal:
-#                       Result=success NRestarts=4 ActiveState=activating SubState=auto-restart
-#                       ExecStart=greetd (code=exited, status=0/SUCCESS)
-#                     Four boots went into that, and it looks like a healthy service because
-#                     the unit is green most of the time.
-#                     c2-make-rootfs.sh now asserts that every user named here exists in
-#                     /etc/passwd in the staged tree, so it cannot be built a fifth time.
-#   default_session   sway, as the USER WHO LOGGED IN. No `user =` line on purpose: setting it
-#                     to the greeter account would run everyone's desktop as that account.
+# WHAT greetd's TWO SECTIONS ACTUALLY ARE — measured from greetd 0.10.3's own documentation,
+# because getting this wrong is silent and fatal:
 #
-# WLR_RENDERER=pixman and --unsupported-gpu: sway refuses to start on a GPU it does not
-# recognise unless --unsupported-gpu is given, and pixman is the software renderer. Together
-# they are what makes the desktop start on virtio-gpu AND on plain VGA with no driver at all,
-# which is the C2 gate's second screenshot. This is the "any PC" requirement, at the one place
-# it is easiest to get wrong.
+#   greetd(1): "There are two types of preconfigured sessions: The default session, also known
+#   as the GREETER, and the optional initial session, serving the purpose of AUTO-LOGIN."
+#
+#   * [default_session] is the GREETER. greetd(5): `user` is "The user to use for running the
+#     greeter. DEFAULTS TO "greeter"." That default is a trap and it cost four boots: with no
+#     `user` line here, greetd ran the greeter as an account called "greeter", which does not
+#     exist on a Debian system, and the guest's own journal said only
+#         greetd[414]: error: configured default session user 'greeter' not found
+#         greetd.service: Deactivated successfully.
+#         greetd.service: Start request repeated too quickly.
+#     systemd restarted greetd five times and then gave up, which from the outside looks like a
+#     service that is working: the unit is green most of the time and no greeter ever appears.
+#
+#   * [initial_session] is AUTO-LOGIN: greetd(5) says it "will only be executed during the first
+#     run of greetd since boot", and greetd(1) explains it exists "to prevent security issues
+#     whenever greetd or the greeter exit". CLAYOS has no auto-login and must not have one: a
+#     desktop that logs itself in before the greeter draws cannot be signed out of, and the
+#     C2 gate's own test logs in through the greeter. So there is deliberately NO
+#     [initial_session] section here at all.
+#
+#   vt = 1   greetd owns the first virtual terminal, which is what a machine boots to. greetd's
+#            unit ships `Conflicts=getty@tty7.service` for upstream's own VT; the image adds the
+#            matching getty@tty1 exclusion as a drop-in, because on a machine whose console is
+#            tty1 the generator's getty would otherwise take the VT from the login screen.
+#
+#   user = "_greetd"   the account Debian's greetd package creates
+#            (_greetd:x:100:101::/var/lib/greetd:/usr/sbin/nologin). Not an invented "greeter"
+#            account: inventing one to satisfy a config file hides the fact that the config was
+#            wrong.
+#
+#   command  tuigreet, as a TUI, so the login screen works on a machine with any GPU and on one
+#            with none — which is what "any PC" needs at a login screen. `--cmd` names the
+#            session explicitly instead of letting tuigreet parse a desktop file's Exec line:
+#            WLR_RENDERER=pixman and --unsupported-gpu are what make sway start on virtio-gpu
+#            AND on plain VGA with no driver at all (the C2 gate's two screenshots), and they
+#            belong where they can be read, not inside a desktop file's Exec=
 [terminal]
 vt = 1
 
 [default_session]
-command = "WLR_RENDERER=pixman sway --unsupported-gpu"
-
-[initial_session]
-command = "tuigreet --time --remember --remember-user-session"
+command = "tuigreet --time --remember --remember-user-session --cmd 'WLR_RENDERER=pixman sway --unsupported-gpu'"
 user = "_greetd"

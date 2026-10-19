@@ -93,22 +93,33 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 printf '== c2-make-rootfs: initramfs, and a user with no password\n'
 chroot_run update-initramfs -u -k all
 
-# --- every account the desktop configuration names must EXIST, before an image is built ----
-# This check exists because of what it prevents, measured: clayos-desktop-config shipped
-# `user = "greeter"` in greetd's config, and no such account exists on a Debian system.
-# greetd then starts, cannot setuid to it, exits 0, and systemd restarts it:
-#     Result=success NRestarts=4 ActiveState=activating SubState=auto-restart
-#     ExecStart=greetd (code=exited, status=0/SUCCESS)
-# Four boots and twenty minutes each went into that, because from outside it looks like a
-# service that is up: the unit is green most of the time and the greeter never appears.
+# --- greetd's configuration must resolve, before an image is built ---------------------
+# This check exists because of what it prevents, and the bug it exists for was INVISIBLE from
+# outside. clayos-desktop-config put the greeter in [initial_session] and left [default_session]
+# with no `user` line. greetd(1) says the default session IS the greeter, and greetd(5) says its
+# user "Defaults to \"greeter\"" -- so greetd ran the greeter as an account that does not exist
+# on a Debian system and said, in the guest's own journal:
+#     greetd[414]: error: configured default session user 'greeter' not found
+#     greetd.service: Deactivated successfully.
+#     greetd.service: Start request repeated too quickly.
+# systemd restarted it five times and then stopped. From the host that looks like a service
+# that is UP: the unit is green most of the time, and the only symptom is that no login screen
+# appears. Four boots and eighty minutes went into that.
 #
-# The lesson is not "check the greeter user". It is that a configuration file naming a user
-# is an assertion about the machine, and nothing in the build was asserting it. So every
-# `user = "..."` in the greetd config we ship is checked against the staged /etc/passwd here,
-# where it costs a second and names itself.
-printf '== c2-make-rootfs: the accounts the desktop config names\n'
+# So the lesson is not "check the greeter user". A configuration file naming an account is an
+# assertion about the machine, and nothing was asserting it. Here, where it costs a second:
+#
+#   1. every account named in the config must exist in the staged /etc/passwd;
+#   2. [default_session] must name an account EXPLICITLY, because greetd's built-in default for
+#      it is the literal string "greeter" and a missing line is not an error — it is a user
+#      that does not exist.
+printf '== c2-make-rootfs: the greetd configuration resolves\n'
 greetd_conf=$work/etc/greetd/config.toml
 [ -e "$greetd_conf" ] || greetd_conf=$work/etc/greetd/config.toml.clayos
+if [ ! -e "$greetd_conf" ]; then
+	printf 'ERROR: no greetd configuration in the staged tree\n' >&2
+	exit 1
+fi
 missing_accounts=""
 for acct in $(grep -oE '^[[:space:]]*user[[:space:]]*=[[:space:]]*"[^"]+"' "$greetd_conf" 2>/dev/null |
 	sed -E 's/.*"([^"]+)"/\1/'); do
@@ -121,9 +132,48 @@ done
 if [ -n "$missing_accounts" ]; then
 	printf 'ERROR: %s names account(s) that do not exist in the image:%s\n' \
 		"${greetd_conf##*/}" "$missing_accounts" >&2
-	printf '       greetd will start, fail to setuid, exit 0 and be restarted forever.\n' >&2
+	printf '       greetd will start, fail to setuid, exit 0 and be restarted until systemd gives up.\n' >&2
 	exit 1
 fi
+default_user=$(awk '/^\[default_session\]/{s=1;next} /^\[/{s=0} s && /^[[:space:]]*user[[:space:]]*=/{gsub(/.*"([^"]+)".*/,"\1"); print; exit}' "$greetd_conf")
+if [ -z "$default_user" ]; then
+	printf 'ERROR: [default_session] in %s names no user, and greetd defaults that to "greeter",\n' "${greetd_conf##*/}" >&2
+	printf '       an account Debian does not create. The greeter would restart-loop forever.\n' >&2
+	exit 1
+fi
+printf '   [default_session] runs the greeter as %s\n' "$default_user"
+
+# And greetd's PAM stack must PARSE, which is a different kind of assertion: greetd's own
+# /etc/pam.d/greetd and /etc/pam.d/greetd-greeter both begin with `@include login`, and
+# /etc/pam.d/login is shipped by the login package. An image without it boots, greetd starts,
+# and then the guest's journal says:
+#     PAM _pam_load_conf_file: unable to open config for /etc/pam.d/login
+#     error: authentication error: abort error: pam_start: ABORT
+#     unable to start greeter: session start failed: authentication error
+# and greetd exits 1 until systemd's start limit stops it. Same shape as the account bug, one
+# layer further in, and only findable by booting.
+#
+# So every `@include X` in every PAM service file in the image must resolve to a file that is
+# in the image. It costs a second here and it is the difference between a build failure with a
+# name in it and a boot that fails in the same way it failed four times before.
+printf '== c2-make-rootfs: every PAM @include resolves\n'
+dangling_includes=""
+for pamfile in "$work"/etc/pam.d/*; do
+	[ -f "$pamfile" ] || continue
+	while read -r inc; do
+		[ -n "$inc" ] || continue
+		if [ ! -f "$work/etc/pam.d/$inc" ]; then
+			dangling_includes="$dangling_includes ${pamfile##*/}->$inc"
+		fi
+	done < <(sed -nE 's/^[[:space:]]*@include[[:space:]]+([^[:space:]]+).*/\1/p' "$pamfile")
+done
+if [ -n "$dangling_includes" ]; then
+	printf 'ERROR: PAM @include(s) that resolve to nothing:%s\n' "$dangling_includes" >&2
+	printf '       whatever PAM service includes them will abort. Find the package that ships the\n' >&2
+	printf '       included file (for /etc/pam.d/login that is the login package) and depend on it.\n' >&2
+	exit 1
+fi
+printf '   all @include lines under /etc/pam.d resolve\n'
 
 # A machine with no user is not a desktop. The PASSWORD IS NEVER SET HERE: the gate's
 # self-test generates one per run inside the guest, so no password is ever committed, ever
@@ -139,7 +189,20 @@ chown 1000:1000 "$work/home/clayos"
 # tar, not rsync: the build container has no rsync (measured: "rsync: command not found"),
 # and adding it to the toolchain image for one copy would be a worse trade than using the
 # copy tool every Debian system already has. -x keeps pseudo-filesystems out.
-tar -C "$work" -cf - --xattrs --acls --one-file-system . | tar -C "$stage" -xf -
+#
+# THE COPY-OUT BELOW IS NOT HERE ANY MORE. It used to run at this point, which meant $stage
+# was a snapshot of everything written SO FAR: the gate's self-test unit, its enable symlink
+# and the greetd VT drop-in were all written afterwards, straight into $work, so they reached
+# the image and never reached the staged tree. Measured on a gate run's own artifacts:
+#
+#   $ ls -l <tmp>/clone/build/rootfs/etc/systemd/system/multi-user.target.wants/ | grep selftest
+#   (nothing)
+#   $ ls -l <tmp>/clone/build/rootfs/etc/systemd/system/display-manager.service
+#   display-manager.service -> /usr/lib/systemd/system/greetd.service
+#
+# A staged tree that is not the image is worse than no staged tree: it is an artifact that
+# looks authoritative and is wrong. The copy-out is now the last write before mkfs, so the
+# two are the same tree by construction.
 
 # --- the gate's own self-test, and the greeter's VT ----------------------------
 # It lives in the image, not in the product: it is gate tooling, and the guest is the only
@@ -199,6 +262,11 @@ Conflicts=getty@tty1.service
 DROPIN
 
 # --- the image, rootless ------------------------------------------------------
+# Everything that belongs in the image is written above this line, and the staged tree is
+# copied out here, AFTER the last write and BEFORE mkfs, so that the tree and the image are
+# the same tree.
+tar -C "$work" -cf - --xattrs --acls --one-file-system . | tar -C "$stage" -xf -
+
 # `mkfs.ext4 -d <dir> <file> <size>` populates the filesystem FROM A DIRECTORY: no mount, no
 # loop device, no partition table, no privilege on the host. Whole-disk ext4, so QEMU sees it
 # as /dev/vda and the kernel is told root=/dev/vda.
