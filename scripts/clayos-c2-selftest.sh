@@ -124,6 +124,35 @@ for proc in sway waybar mako xdg-desktop-portal-wlr; do
 	fi
 done
 
+# --- 3b. exactly one bar, and it is ours ------------------------------------------
+# `bar bar-0 { mode invisible }` in 50-clayos.conf is supposed to stop Debian's default
+# swaybar. "Invisible" is a MODE, not a statement that the process is not started, so this
+# measures rather than assumes (note C2-5 §3): exactly one bar process, no swaybar at all.
+bar_waybar=$(pgrep -x waybar 2>/dev/null | wc -l)
+bar_swaybar=$(pgrep -x swaybar 2>/dev/null | wc -l)
+if [ "$bar_waybar" -eq 1 ] && [ "$bar_swaybar" -eq 0 ]; then
+	check "exactly one bar process" 0 "1 waybar, 0 swaybar"
+else
+	check "exactly one bar process" 1 "${bar_waybar} waybar and ${bar_swaybar} swaybar; expected 1 and 0"
+fi
+
+# And the running waybar must be reading OUR config, not a file that happens to exist:
+# /etc/waybar/config.json is owned by the waybar package and is NOT what we ship (note C2-2 #4).
+waybar_pid=$(pgrep -x waybar 2>/dev/null | head -1)
+if [ -n "$waybar_pid" ] && [ -r "/proc/$waybar_pid/cmdline" ]; then
+	waybar_argv=$(tr '\0' ' ' <"/proc/$waybar_pid/cmdline" 2>/dev/null)
+	case "$waybar_argv" in
+	*/usr/share/clayos/waybar/config.jsonc*)
+		check "waybar runs with our config" 0 "pid $waybar_pid: $waybar_argv"
+		;;
+	*)
+		check "waybar runs with our config" 1 "pid $waybar_pid cmdline is: $waybar_argv"
+		;;
+	esac
+else
+	check "waybar runs with our config" 1 "no readable /proc/<waybar pid>/cmdline (waybar not running?)"
+fi
+
 # --- 4. PipeWire / WirePlumber ----------------------------------------------------
 if pgrep -x wireplumber >/dev/null 2>&1; then
 	check "wireplumber running" 0 "wireplumber is running"
@@ -151,11 +180,18 @@ esac
 # that sway failed to parse is a config that configured nothing, and grepping our own file
 # would call that a pass.
 if pgrep -x sway >/dev/null 2>&1; then
-	running_layouts=$(su -c 'swaymsg -t get_inputs' clayos 2>/dev/null |
-		tr ',' '\n' | grep -o '"xkb_layout":"[^"]*"' | head -1)
-	diag "sway says the layout is" "${running_layouts:-swaymsg gave nothing back}"
+	# SWAYSOCK, not `su`. This script already runs as root inside the guest, so `su -c ... clayos`
+	# bought nothing and cost the C2.0 privilege check a FAIL it deserved:
+	#   scripts/clayos-c2-selftest.sh:154: running_layouts=$(su -c 'swaymsg -t get_inputs' clayos
+	# sway's IPC socket is a unix socket in the user's runtime directory and root may open it
+	# directly; the only thing `su` was hiding is the SWAYSOCK environment variable.
+	swaysock=$(ls /run/user/*/sway-ipc.*.sock 2>/dev/null | head -1)
+	if [ -n "$swaysock" ]; then
+		running_layouts=$(SWAYSOCK="$swaysock" swaymsg -t get_inputs 2>/dev/null |
+			tr ',' '\n' | grep -o '"xkb_layout":"[^"]*"' | head -1)
+	fi
+	diag "sway says the layout is" "${running_layouts:-swaymsg gave nothing back (socket ${swaysock:-none})}"
 else
-	running_layouts=""
 	diag "sway says the layout is" "sway is not running, so there is no running layout to read"
 fi
 layouts=$(grep -ho '"xkb_layout"[^}]*' /etc/sway/config.d/50-clayos.conf 2>/dev/null | head -1)
