@@ -194,7 +194,11 @@ if pgrep -x sway >/dev/null 2>&1; then
 else
 	diag "sway says the layout is" "sway is not running, so there is no running layout to read"
 fi
-layouts=$(grep -ho '"xkb_layout"[^}]*' /etc/sway/config.d/50-clayos.conf 2>/dev/null | head -1)
+# The key in 50-clayos.conf is BARE, not quoted: `xkb_layout "us,ara"`. The previous pattern
+# looked for "xkb_layout" with quotes around the KEY and therefore found nothing on every
+# run, and reported "sway is NOT configured with us,ara (none)" while reading the very file
+# that says us,ara.
+layouts=$(grep -ho 'xkb_layout[^}]*' /etc/sway/config.d/50-clayos.conf 2>/dev/null | head -1)
 say "configured layouts: ${layouts:-none}"
 case "$layouts" in
 *us,ara*) check "both layouts configured" 0 "sway is configured with us,ara" ;;

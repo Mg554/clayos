@@ -110,7 +110,12 @@ printf 'temp dir    %s (removed on exit)\n' "$tmp"
 
 # --- the host before anything starts ------------------------------------------------
 containers_before=$(docker ps -a --format '{{.Names}}' | LC_ALL=C sort)
-net_before=$(ip -o addr show 2>/dev/null | LC_ALL=C sort)
+# The network snapshot is taken by a script, not inline: the normalisation has rules in it
+# (drop the lease countdown, drop veth pairs, drop the user's `proto kernel … linkdown`
+# routes) and each of those rules was measured on this host, which is 9 veth links, 8 docker
+# bridges and 14 linkdown routes we did not create.
+net_before="$tmp/net-before.txt"
+"$project_root/scripts/clayos-net-snapshot.sh" >"$net_before" 2>/dev/null || : >"$net_before"
 qemu_before=$(pgrep -c -x qemu-system-x86_64 2>/dev/null || echo 0)
 
 # --- C2.0 no host privilege ----------------------------------------------------------
@@ -311,6 +316,10 @@ if [ -s "$report_file" ]; then
 		detail=$(grep -F "CHECK $verdict $name ::" "$report_file" | head -1 | sed 's/.*:: //')
 		printf '  %-4s %-42s %s\n' "$verdict" "$name" "$detail"
 	done
+	# The guest's DIAG lines are the WHY behind a FAIL, and they used to live only in a file
+	# that the cleanup trap then deleted. Three runs in a row were spent re-deriving what the
+	# guest already said out loud.
+	grep -E '^DIAG ' "$report_file" | sed 's/^/  diag /' | cut -c1-200
 	for c in "greetd active" "tuigreet on tty1" "sway session through greetd" \
 		"wireplumber running" "Arabic font" "Latin font unchanged" "both layouts configured" \
 		"waybar running in the session" "mako running in the session" \
@@ -349,11 +358,22 @@ else
 	report "C2.9 no foreign container" 0 "no container that is not clayos-* was created"
 fi
 
-net_after=$(ip -o addr show 2>/dev/null | LC_ALL=C sort)
-if [ "$net_before" = "$net_after" ]; then
-	report "C2.9 host network untouched" 0 "host addresses identical before and after"
+net_after="$tmp/net-after.txt"
+"$project_root/scripts/clayos-net-snapshot.sh" >"$net_after" 2>/dev/null || : >"$net_after"
+if "$project_root/scripts/clayos-net-diff.sh" "$net_before" "$net_after"; then
+	report "C2.9 host network untouched" 0 "addresses, links and routes identical before and after ($(wc -l <"$net_after") lines; lease countdown, veth pairs and the user's Docker routes normalised out)"
 else
-	report "C2.9 host network untouched" 1 "the host's network configuration changed"
+	report "C2.9 host network untouched" 1 "the host's network configuration changed — diff printed above"
+fi
+
+# The comparison above is only worth anything if it can still fail, so the gate runs its own
+# unit test: a countdown ticks, a veth pair disappears and a tap0 appears are three different
+# things and only the third one must fail (note C2-8).
+if net_test_out=$("$project_root/scripts/c2-net-check-test.sh" 2>&1); then
+	report "C2.9 network check still bites" 0 "$(printf '%s' "$net_test_out" | tail -1 | cut -c1-60), including: a new tap0 fails, a new default route fails, a lease countdown and veth churn pass"
+else
+	printf '%s\n' "$net_test_out"
+	report "C2.9 network check still bites" 1 "the comparison cannot tell a lease countdown from a real change"
 fi
 
 # Everything this gate's --root build wrote under the clone — packages/*.deb, the staged
