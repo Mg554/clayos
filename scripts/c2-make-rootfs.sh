@@ -99,7 +99,28 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 #   iputils-ping - pinging the AP
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	apt-get install -y --no-install-recommends jq hostapd dnsmasq iproute2 iputils-ping
+	apt-get install -y --no-install-recommends jq hostapd dnsmasq iproute2 iputils-ping iw
+
+# THE RECOMMENDS ARE NOT OPTIONAL. clayos-desktop RECOMMENDS wpasupplicant, and
+# NetworkManager's Wi-Fi support is a D-Bus plugin that talks to wpa_supplicant: without it
+# NetworkManager marks every wireless device UNAVAILABLE and nmcli says
+#
+#     Device 'wlan1' was not recognized as a Wi-Fi device, check NetworkManager Wi-Fi plugin.
+#
+# The clayos packages are installed with a PLAIN `apt-get install`, so their Recommends are
+# installed the way a user would get them. The gate's own test tools keep
+# --no-install-recommends, because they are not what a user gets.
+#
+# The assertion below is what keeps that true. It can fail, and it has: the image was built
+# with --no-install-recommends for the clayos packages and this check did not exist, and the
+# Wi-Fi test could not run at all.
+if [ ! -x "$work/usr/sbin/wpa_supplicant" ]; then
+	printf 'ERROR: wpa_supplicant is not installed in the image, so NetworkManager has no\n' >&2
+	printf '       Wi-Fi support and every wireless device is UNAVAILABLE. The clayos packages\n' >&2
+	printf '       must be installed WITH their Recommends.\n' >&2
+	exit 1
+fi
+printf '   wpa_supplicant is installed (the Wi-Fi plugin of NetworkManager needs it)\n'
 
 # The .debs the self-test needs for the uninstall test (prompt-c2.md check 7):
 #   clayos-desktop-config's own .deb, so it can be installed again after a remove; and
