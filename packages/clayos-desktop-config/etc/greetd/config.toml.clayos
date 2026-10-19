@@ -52,9 +52,9 @@
 #   command  tuigreet, as a TUI, so the login screen works on a machine with any GPU and on one
 #            with none — which is what "any PC" needs at a login screen. `--cmd` names the
 #            session explicitly instead of letting tuigreet parse a desktop file's Exec line:
-#            WLR_RENDERER=pixman and --unsupported-gpu are what make sway start on virtio-gpu
-#            AND on plain VGA with no driver at all (the C2 gate's two screenshots), and they
-#            belong where they can be read, not inside a desktop file's Exec=
+#            The session's compositor is /usr/share/clayos/sway-session, which runs sway with
+#            the pixman renderer and --unsupported-gpu (so it starts on virtio-gpu AND on
+#            plain VGA) and sends everything sway says to the journal under the tag "sway".
 #
 #            `env` IS NOT DECORATION. Measured: with `--cmd 'WLR_RENDERER=pixman sway …'`, the
 #            authenticated session's first words were
@@ -68,5 +68,5 @@
 vt = 1
 
 [default_session]
-command = "tuigreet --time --remember --remember-user-session --cmd 'env WLR_RENDERER=pixman sway --unsupported-gpu'"
+command = "tuigreet --time --remember --remember-user-session --cmd '/usr/share/clayos/sway-session'"
 user = "_greetd"

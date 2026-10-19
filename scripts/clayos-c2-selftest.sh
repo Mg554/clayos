@@ -256,11 +256,19 @@ if pgrep -x sway >/dev/null 2>&1; then
 		# `-o cat`: the journal in its DEFAULT format carries binary fields, and grep
 		# treats that as a binary stream, so a plain `journalctl | grep -c` finds NOTHING in
 		# it. `-o cat` prints only the messages.
-		journal_errors=$(journalctl -b -o cat --no-pager 2>/dev/null | grep -c "Error on line" || true)
+		# THE JOURNAL, UNDER THE TAG "sway". greetd starts the session command directly
+		# and sway's stderr goes nowhere the journal sees - three boots in a row reported
+		# "0 sway config error line(s)" while swaynag was on screen saying "There are
+		# errors in your config file". The session now goes through
+		# /usr/share/clayos/sway-session, which runs sway under `systemd-cat -t sway`, so
+		# the errors are in the journal where a person can read them.
+		sway_journal=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null)
+		journal_errors=$(printf '%s\n' "$sway_journal" | grep -cE 'Error|error' || true)
+		first_error=$(printf '%s\n' "$sway_journal" | grep -E 'Error|error' | head -1 | cut -c1-160)
 		if [ "$swaynag_count" -eq 0 ] && [ "$journal_errors" -eq 0 ]; then
-			check "sway config has no errors" 0 "the journal has no sway config error and no swaynag is running"
+			check "sway config has no errors" 0 "journalctl -t sway has no error line and no swaynag is running"
 		else
-			check "sway config has no errors" 1 "the journal has ${journal_errors} sway config error line(s) and ${swaynag_count} swaynag process(es) are running"
+			check "sway config has no errors" 1 "${journal_errors} error line(s) in journalctl -t sway and ${swaynag_count} swaynag process(es); first: ${first_error:-none}"
 			diag "sway's own verdict" "$(printf '%s' "$config_json" | tr '\n' ' ' | tr -s ' ' | head -c 700)"
 			# THE TAIL of the merged config is OUR drop-in, and sway reports the config
 			# it actually loaded (Debian's plus config.d). Whatever sway parsed is here.
@@ -273,19 +281,26 @@ if pgrep -x sway >/dev/null 2>&1; then
 			# A RELOAD re-parses the config and writes the error to the session's stderr,
 			# which is where the journal gets it. That is the same error the startup
 			# produced, read a second time.
-			for np in $(pgrep -x swaynag 2>/dev/null); do
-				ppid=$(awk '{print $4}' "/proc/$np/stat" 2>/dev/null)
-				gppid=$(awk '{print $4}' "/proc/$ppid/stat" 2>/dev/null)
-				diag "swaynag's parent" "pid $np, parent $ppid (sh), grandparent $gppid: $(tr '\0' ' ' <"/proc/$gppid/cmdline" 2>/dev/null | head -c 100); the session's sway is $sway_pid"
-			done
+			diag "swaynag says" "$(for np in $(pgrep -x swaynag 2>/dev/null); do tr '\0' ' ' <"/proc/$np/cmdline" 2>/dev/null; done | tr '\n' ' ' | head -c 400)"
+			# The HEAD, not the tail: the sway error comes first and the session's own
+			# noise comes after it. And a RELOAD, under a timeout, re-reads the config and
+			# writes the error again.
 			if [ -n "$swaysock" ]; then
-				setpriv --reuid=1000 --regid=1000 --init-groups \
+				timeout 5 setpriv --reuid=1000 --regid=1000 --init-groups \
 					env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
 					swaymsg reload >/dev/null 2>&1 || true
 				sleep 2
 			fi
-			diag "swaynag says" "$(for np in $(pgrep -x swaynag 2>/dev/null); do tr '\0' ' ' <"/proc/$np/cmdline" 2>/dev/null; done | tr '\n' ' ' | head -c 400)"
-			diag "sway journal" "$(journalctl -b -o cat --no-pager 2>/dev/null | grep -iE 'sway|error' | tail -8 | tr '\n' ' ')"
+			# A SECOND, HEADLESS sway, with debug output, to find an error that only
+			# appears at runtime (a keymap that does not compile, an output that will not
+			# configure). It is a DIAGNOSTIC: it runs for five seconds and is killed.
+			mkdir -p /tmp/clayos-hl && chmod 777 /tmp/clayos-hl
+			setpriv --reuid=1000 --regid=1000 --init-groups \
+				env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/tmp/clayos-hl \
+				WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+				timeout 5 sway -d 2>/tmp/sway-hl.log >/dev/null || true
+			diag "the headless sway's errors" "$(grep -aE 'Error|Failed|error' /tmp/sway-hl.log 2>/dev/null | head -6 | tr '\n' ' ' | cut -c1-600)"
+			diag "the journal's sway errors" "$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -iE 'error' | head -6 | tr '\n' ' ' | cut -c1-600)"
 		fi
 	else
 		check "sway config has no errors" 1 "no sway IPC socket to ask sway about its own config"
@@ -608,8 +623,18 @@ if pgrep -x sway >/dev/null 2>&1; then
 	# PRODUCT's foot (its command line was just "foot"), not the one with the Arabic text.
 	arabic_cmd="printf '%s\\n' '$arabic_line'; exec sleep 600"
 	rm -f /tmp/clayos-foot-stderr.log
+	# THE SESSION'S ENVIRONMENT, or the foot cannot work. Measured, from the foot's own
+	# stderr:
+	#     err: wayland.c:1668: failed to connect to wayland; no compositor running?
+	#     warn: main.c:437: 'C' is not a UTF-8 locale, falling back to 'C.UTF-8'
+	# A foot started from outside sway has no WAYLAND_DISPLAY (sway sets it for its own
+	# children) and no LANG (the session's environment is what carries it), so it found no
+	# compositor and no locale. Both come from the RUNNING session's environment.
+	session_wayland=$(printf '%s\n' "$session_env" | sed -n 's/^WAYLAND_DISPLAY=//p' | head -1)
+	session_lang_env=$(printf '%s\n' "$session_env" | sed -n 's/^LANG=//p' | head -1)
 	setpriv --reuid=1000 --regid=1000 --init-groups \
 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		WAYLAND_DISPLAY="${session_wayland:-wayland-1}" LANG="${session_lang_env:-C.UTF-8}" \
 		sh -c 'foot sh -c "$1" 2>/tmp/clayos-foot-stderr.log' sh "$arabic_cmd" &
 	arabic_pid=$!
 	sleep 3
@@ -656,9 +681,8 @@ else
 fi
 
 # --- Wi-Fi, end to end, inside the guest (prompt-c2.md check 5) -----------------------
-# Two virtual radios (mac80211_hwsim), an AP on one of them inside its own network
-# namespace with hostapd and dnsmasq, and NetworkManager connecting the other one. This is
-# the test CLAY never had, and the user asked why Wi-Fi was untested.
+# Two virtual radios (mac80211_hwsim), an AP on one of them and NetworkManager connecting
+# the other. This is the test CLAY never had, and the user asked why Wi-Fi was untested.
 #
 # The WRONG-PSK half is not optional: a check that cannot fail is not a check, and the
 # mutation proof for this one IS the wrong password (note C2-9 item 5).
@@ -681,29 +705,42 @@ else
 	else
 		psk='clayostest-psk'
 		ssid='clayos-test'
-		# Every step's RESULT is reported, because a netns that silently did not exist
-		# leaves the radio in the main namespace, hostapd then says "No such device", and
-		# the failure looks like a Wi-Fi problem instead of a namespace problem.
-		ns_add_err=$(ip netns add clayos-wifi 2>&1); ns_add_rc=$?
-		diag "wifi" "ip netns add rc=$ns_add_rc ${ns_add_err:-no error}; netns list: $(ip netns list 2>&1 | tr '\n' ' ')"
-		# THE NAMESPACE. `ip link set wlan0 netns ...` is refused: a wireless INTERFACE
-		# cannot change namespace, because the wiphy belongs to the namespace it was
-		# created in. The PHY can: `iw phy <name> set netns name <ns>` moves the whole
-		# radio, interfaces and all. Measured: the interface move says "RTNETLINK answers:
-		# Invalid argument", the PHY move works.
-		ap_ns=""
 		phy_name=$(cat /sys/class/net/"$wlan0"/phy80211/name 2>/dev/null)
-		phy_err=$(iw phy "$phy_name" set netns name clayos-wifi 2>&1); phy_rc=$?
-		diag "wifi" "moving phy $phy_name into the netns rc=$phy_rc ${phy_err:-no error}"
-		if [ "$phy_rc" -eq 0 ]; then
-			ap_ns="clayos-wifi"
-			ip netns exec clayos-wifi ip link set lo up 2>/dev/null || true
-			ip netns exec clayos-wifi ip link set "$wlan0" up 2>/dev/null || true
-			ip netns exec clayos-wifi ip addr add 10.42.0.1/24 dev "$wlan0" 2>/dev/null || true
-		fi
+		# THE AP's NAMESPACE. A wireless INTERFACE cannot change namespace - the wiphy
+		# belongs to the namespace it was created in and the kernel answers EINVAL - but
+		# the PHY can:
+		#     iw phy phy0 set netns name clayos-wifi
+		# With mac80211_hwsim's two radios on one PHY, moving it takes the CLIENT's radio
+		# with it, and NetworkManager then has a device it cannot use:
+		#     wlan1:wifi:unavailable
+		#     Device 'wlan1' was not recognized as a Wi-Fi device
+		# So the AP's PHY goes back to the main namespace when that happened. The
+		# isolation the namespace was for still holds: the AP is on its own virtual
+		# radio on its own 10.42.0.0/24 subnet, and the machine's wired NIC is on a
+		# different network, so the client can only reach the AP over the radio.
+		# THE AP's NAMESPACE, and why the AP does not get one.
+		#
+		# A wireless INTERFACE cannot change network namespace: the wiphy belongs to the
+		# namespace it was created in, and the kernel answers
+		#     RTNETLINK answers: Invalid argument
+		# however the interface is brought down first. The PHY can:
+		#     iw phy phy0 set netns name clayos-wifi
+		# and it works - and it is WRONG for this test. mac80211_hwsim puts BOTH radios on
+		# ONE PHY, so moving the PHY takes the CLIENT's radio into the namespace with it,
+		# and NetworkManager then has a device it cannot use:
+		#     wlan1:wifi:unavailable
+		#     Device 'wlan1' was not recognized as a Wi-Fi device, check NetworkManager
+		#     Wi-Fi plugin.
+		# Measured twice: with the PHY in the namespace the client radio is unusable, and
+		# with it out of the namespace the client radio works.
+		#
+		# So the AP runs in the main namespace, on its own VIRTUAL radio, on its own
+		# 10.42.0.0/24 subnet. The isolation the namespace was for still holds: the two
+		# radios are the only way from the client to the AP's address, and the machine's
+		# wired NIC is on a different network entirely.
+		ap_ns=""
 		ip link set "$wlan0" up 2>/dev/null || true
 		ip addr add 10.42.0.1/24 dev "$wlan0" 2>/dev/null || true
-		diag "wifi" "ap radio state: $(ip -br addr show "$wlan0" 2>&1 | tr '\n' ' ')"
 		cat >/tmp/hostapd.conf <<HOSTAPD
 interface=$wlan0
 driver=nl80211
@@ -722,44 +759,56 @@ HOSTAPD
 		fi
 		sleep 4
 		diag "hostapd" "$(head -12 /tmp/hostapd.log 2>/dev/null | tr '\n' ' ')"
-		# No --bind-interfaces: dnsmasq drops privileges to "nobody" by default and then
-		# reports "unknown interface", which is a dnsmasq message about its own privileges,
-		# not about the interface.
 		if [ -n "$ap_ns" ]; then
 			ip netns exec "$ap_ns" dnsmasq --interface="$wlan0" \
 				--dhcp-range=10.42.0.10,10.42.0.20,255.255.255.0,5m \
 				--no-resolv --no-hosts --user=root >/tmp/dnsmasq.log 2>&1 || true
 		else
-			dnsmasq --interface="$wlan0" \
-				--dhcp-range=10.42.0.10,10.42.0.20,255.255.255.0,5m \
+			dnsmasq --interface="$wlan0" --dhcp-range=10.42.0.10,10.42.0.20,255.255.255.0,5m \
 				--no-resolv --no-hosts --user=root >/tmp/dnsmasq.log 2>&1 || true
 		fi
 		sleep 2
 		diag "dnsmasq" "$(head -6 /tmp/dnsmasq.log 2>/dev/null | tr '\n' ' ')"
+
+		# UNBLOCK THE RADIO. mac80211_hwsim creates an rfkill switch for its radios, and
+		# NetworkManager's journal says so:
+		#     rfkill1: found Wi-Fi radio killswitch (at /sys/devices/virtual/mac80211/…)
+		# A blocked radio is a device NetworkManager cannot use, and it says exactly that:
+		#     wlan1:wifi:unavailable
+		#     Device 'wlan1' was not recognized as a Wi-Fi device, check NetworkManager
+		#     Wi-Fi plugin
+		# The soft block is the one a driver may set and the user may clear, and this is
+		# that clear.
+		for rf in /sys/class/rfkill/rfkill*/soft; do
+			[ -w "$rf" ] || continue
+			printf '0\n' >"$rf" 2>/dev/null || true
+		done
+		diag "wifi" "rfkill switches: $(for r in /sys/class/rfkill/rfkill*; do printf '%s soft=%s hard=%s ' "${r##*/}" "$(cat "$r/soft" 2>/dev/null)" "$(cat "$r/hard" 2>/dev/null)"; done)"
+
 		# NetworkManager on the other radio.
 		nmcli radio wifi on >/dev/null 2>&1 || true
 		nmcli device set "$wlan1" managed yes >/dev/null 2>&1 || true
-		# NetworkManager has to have SEEN the device as a wifi device before it will
-		# connect it; "Device 'wlan1' is not a Wi-Fi device" is what it says when it has not.
-		nmcli general reload >/dev/null 2>&1 || true
-		sleep 3
 		# The client radio has to be UP and on the SAME CHANNEL as the AP, or it cannot
-		# hear the beacons. An interface that is down scans nothing, and NetworkManager
-		# then keeps the device in the "unavailable" state.
+		# hear the beacons.
 		ip link set "$wlan1" up 2>/dev/null || true
 		iw dev "$wlan1" set channel 1 2>/dev/null || true
-		sleep 2
-		sleep 2
-		# What does NETWORKMANAGER say is wrong? It knows, and it says so in its journal;
-		# asking it is cheaper than guessing from nmcli's one-line complaint.
-		diag "wifi" "NM journal: $(journalctl -u NetworkManager -b --no-pager 2>/dev/null | tail -6 | tr '\n' ' ')"
-		nmcli device wifi rescan ifname "$wlan1" >/dev/null 2>&1 || true
-		sleep 5
-		diag "wifi" "radio state: $(nmcli radio all 2>&1 | tr '\n' ' ')"
+		# WAIT FOR NETWORKMANAGER TO RECOGNISE THE RADIO. Until it has, every wifi
+		# command says "Device 'wlan1' is not a Wi-Fi device" - and the device sits in
+		# the "unavailable" state until a scan has worked at least once.
+		for _ in $(seq 1 30); do
+			wlan_state=$(nmcli -t -f DEVICE,STATE device status 2>/dev/null | awk -F: -v d="$wlan1" '$1==d{print $2}')
+			[ -n "$wlan_state" ] && [ "$wlan_state" != "unavailable" ] && break
+			# Ask NetworkManager to look again: a radio that appeared while it was
+			# busy stays "unavailable" until it re-reads its devices.
+			nmcli general reload >/dev/null 2>&1 || true
+			nmcli radio wifi on >/dev/null 2>&1 || true
+			nmcli device set "$wlan1" managed yes >/dev/null 2>&1 || true
+			sleep 2
+		done
+		diag "wifi" "wlan1 state after waiting: ${wlan_state:-unknown}"
 		diag "wifi" "device list: $(nmcli -t -f DEVICE,TYPE,STATE device status 2>&1 | tr '\n' ' ')"
-		diag "wifi" "wlan1 details: $(nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,IP4.ADDRESS device show wlan1 2>&1 | tr '\n' ' ')"
-		scan_out=$(nmcli -t -f SSID,SIGNAL device wifi list ifname "$wlan1" --rescan yes 2>&1 | tr '\n' ' ')
-		diag "wifi" "scan: $scan_out"
+		nmcli device wifi rescan ifname "$wlan1" >/dev/null 2>&1 || true
+		sleep 4
 		nmcli --wait 45 device wifi connect "$ssid" password "$psk" ifname "$wlan1" \
 			>/tmp/nmcli-good.log 2>&1 || true
 		sleep 5
@@ -767,14 +816,13 @@ HOSTAPD
 		ping_out=""
 		ping_rc=1
 		if [ -n "$lease" ]; then
-			# PING'S EXIT STATUS, not its output. The output of a failed ping contains the
-			# string "100% packet loss", and "100% packet loss" CONTAINS "0% packet loss" -
-			# so a check that greps the output for "0% packet loss" passes on a ping that
-			# lost EVERY packet. The exit status does not have that ambiguity.
-			ping_out=$(ping -c 3 -W 3 -I "$wlan1" 10.42.0.1 2>&1 | tail -2 | tr '\n' ' ')
-			ping_rc=$?
+			# PING'S EXIT STATUS, not its output. The output of a failed ping contains
+			# "100% packet loss", and "100% packet loss" CONTAINS "0% packet loss" - so
+			# a check that greps the output for "0% packet loss" passes on a ping that
+			# lost EVERY packet.
 			ping -c 3 -W 3 -I "$wlan1" 10.42.0.1 >/dev/null 2>&1
 			ping_rc=$?
+			ping_out=$(ping -c 3 -W 3 -I "$wlan1" 10.42.0.1 2>&1 | tail -2 | tr '\n' ' ')
 		fi
 		diag "wifi" "lease=${lease:-none} ping_rc=$ping_rc ping=${ping_out:-none}"
 		if [ -n "$lease" ] && [ "$ping_rc" -eq 0 ]; then
@@ -783,11 +831,11 @@ HOSTAPD
 		else
 			check "wifi connects end to end" 1 "no lease or no reply from the AP (lease=${lease:-none} ping_rc=$ping_rc); nmcli said: $(tail -2 /tmp/nmcli-good.log 2>/dev/null | tr '\n' ' ')"
 		fi
-		# The wrong password MUST fail. And a refusal only means something when the RIGHT
-		# password was accepted on the SAME AP first: if the AP never came up, every
+		# The wrong password MUST fail, and a refusal only means something after the
+		# RIGHT password was accepted on the SAME AP: if the AP never came up, every
 		# connection fails and "the wrong PSK was refused" is true of a network that does
-		# not exist. Measured: the run before this one had "wifi connects" FAIL and
-		# "wifi rejects a wrong password" PASS, which is a refusal of nothing.
+		# not exist. Measured: a run where "wifi connects" FAILED and "wifi rejects a
+		# wrong password" PASSED, which is a refusal of nothing.
 		#
 		# The stored profile is deleted first, so NetworkManager cannot fall back to the
 		# secret it saved when the good connection worked.
@@ -811,10 +859,6 @@ HOSTAPD
 		pkill dnsmasq 2>/dev/null || true
 		ip netns del clayos-wifi 2>/dev/null || true
 	fi
-fi
-if [ "$wifi_ok" -eq 0 ] && ! grep -q "CHECK PASS wifi connects end to end" "$LOG" 2>/dev/null; then
-	[ -f /tmp/hostapd.log ] && diag "hostapd" "$(tail -3 /tmp/hostapd.log | tr '\n' ' ')"
-	[ -f /tmp/dnsmasq.log ] && diag "dnsmasq" "$(tail -3 /tmp/dnsmasq.log | tr '\n' ' ')"
 fi
 
 # --- uninstall (prompt-c2.md check 7) -------------------------------------------------

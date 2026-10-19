@@ -1,0 +1,25 @@
+#!/bin/sh
+# /usr/share/clayos/sway-session — the session's compositor, with everything it says in the
+# journal.
+#
+# WHY THIS EXISTS. greetd starts the session command directly, and sway's stderr — where the
+# config errors ("Error on line 35 …") and the runtime errors (a keymap that does not compile,
+# an output that will not configure) are printed — goes NOWHERE the journal sees. That is
+# why three boots in a row could report "0 sway config error line(s)" while swaynag was on
+# screen saying "There are errors in your config file": the error was real and the journal
+# was blind to it.
+#
+# systemd-cat -t sway copies the command's output into the journal with the tag "sway", so
+# `journalctl -t sway` shows what the compositor said. That is worth keeping for more than
+# the gate: it is what a person debugging a real machine needs, and it is the difference
+# between "the desktop came up and something is wrong" and a line that names the file and
+# the line number.
+#
+# The pixman renderer and --unsupported-gpu are here for the same reason they were in the
+# greetd config: sway has to start on virtio-gpu AND on plain VGA (software rendering), on
+# any machine, with no GPU-specific setup.
+#
+# The configuration is CLAYOS's own (/etc/sway/config.clayos) and not Debian's: Debian's bar
+# block has a status_command that sway 1.9 rejects as a format string, and a drop-in cannot
+# reach the default bar. That file says why, in full.
+exec systemd-cat -t sway -- env WLR_RENDERER=pixman sway -c /etc/sway/config.clayos --unsupported-gpu "$@"

@@ -1,0 +1,38 @@
+# CLAYOS's own sway configuration.
+#
+# WHY THIS FILE EXISTS, and why the session does not use Debian's /etc/sway/config.
+#
+# Debian's config works, with one exception that a DROP-IN cannot reach. Its bar block is
+#
+#     bar {
+#         position top
+#         status_command while date +'%Y-%m-%d %X'; do sleep 1; done
+#         ...
+#     }
+#
+# and sway 1.9 parses a status_command as a FORMAT STRING, so the %X in it is an
+# "invalid arg-id":
+#
+#     [error] clock: format error: invalid arg-id in format string
+#     [error] memory: argument not found
+#
+# which sway counts as a CONFIG ERROR, and a config error is what puts swaynag on the screen:
+# the red "There are errors in your config file" bar that every user saw at every login.
+#
+# A drop-in cannot fix it. /etc/sway/config.d/ is included at the END of Debian's config, so
+# our block there runs AFTER Debian's bar has been created, and a bar block in a drop-in either
+# updates a bar by its id - and the default bar has no id to name - or creates another bar
+# beside it. Measured, all of it:
+#
+#     bar bar-0 { … status_command true }   -> the error was still there, and no swaybar ran
+#     bar bar-0 … bar bar-3 { … }            -> the error was still there
+#     bar { … status_command true }           -> a SECOND bar appeared, and the error stayed
+#
+# so CLAYOS brings its own configuration file. It is a NEW file: Debian's /etc/sway/config is
+# not modified, not diverted and not overwritten, and anyone who wants Debian's configuration
+# still has it.
+#
+# The settings themselves live in the drop-in, which this file includes, so there is one place
+# where the session is described and one place where it is read.
+
+include /etc/sway/config.d/50-clayos.conf
