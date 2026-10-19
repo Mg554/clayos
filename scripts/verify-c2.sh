@@ -472,6 +472,16 @@ else
 	report "C2.9 network check still bites" 1 "the comparison cannot tell a lease countdown from a real change"
 fi
 
+# The static checks, and the ownership check and the leak check, are proved against MUTATIONS
+# by a unit test the gate runs, in the same spirit as c2-net-check-test.sh: a grep that has
+# never been seen to match is a grep that might not be able to.
+if static_test_out=$("$project_root/scripts/c2-static-mutation-test.sh" 2>&1); then
+	report "C2.0/C2.9 checks can fail" 0 "$(printf '%s' "$static_test_out" | tail -1 | cut -c1-60): sudo, a direct docker run, a foreign file and a leaked password are all detected"
+else
+	printf '%s\n' "$static_test_out"
+	report "C2.0/C2.9 checks can fail" 1 "a mutation of the tree was NOT detected"
+fi
+
 # The test user's password must not be in the gate's own log, nor in a ps snapshot taken
 # while the guest was logging in with it (note C2-9 item 9). The gate generated it, so the
 # gate can grep for it - which is the whole reason it is generated on the host and handed
