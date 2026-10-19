@@ -225,21 +225,59 @@ boot_and_collect() { # port-file, seconds, extra-qemu-args...
 		printf 'no kernel or initrd in the staged tree\n' >"$out"
 		return 1
 	fi
+	# Default target, not multi-user.target. Measured: greetd is reached through
+	# /etc/systemd/system/display-manager.service, which is Wanted by getty.target, which is
+	# Wanted by graphical.target. systemd.unit=multi-user.target on the kernel command line
+	# overrides the default target, so display-manager.service never started and the guest
+	# booted to getty@tty1 with no login screen at all -- which is what four boots showed.
+	#
+	# THAT COMMENT IS ABOVE THE COMMAND ON PURPOSE. It used to sit between the backslash-
+	# continued lines of the qemu invocation, and bash ended the command at the comment: the
+	# argument list that actually reached qemu stopped at `-initrd`, with no -append, no
+	# -drive and no report port. The guest then booted with no root disk and no console, so
+	# it printed nothing anywhere, the report file stayed empty, and the gate sat there for
+	# fifteen minutes blaming a guest that was never given a chance to boot. Measured from
+	# /proc/<pid>/cmdline of the qemu the gate was actually running:
+	#
+	#     qemu-system-x86_64 -accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
+	#       -kernel .../vmlinuz-6.12.107+deb13-amd64 -initrd .../initrd.img-6.12.107+deb13-amd64
+	#
+	# and that was the whole command line.
 	qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
 		-kernel "$kern" -initrd "$initrd" \
-		# Default target, not multi-user.target. Measured: greetd is reached through
-		# /etc/systemd/system/display-manager.service, which is Wanted by getty.target, which
-		# is Wanted by graphical.target. systemd.unit=multi-user.target on the kernel command
-		# line overrides the default target, so display-manager.service never started and the
-		# guest booted to getty@tty1 with no login screen at all — which is exactly what the
-		# last four boots showed.
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
 		-drive "file=$image,if=virtio,format=raw" \
 		"$@" >"$tmp/qemu-console.log" 2>&1 &
 	qemu_pid=$!
+
+	# Read back what qemu was actually given, and fail here if the machine was not set up to
+	# boot. A truncated argument list produces an empty report, an empty console log and a
+	# fifteen-minute timeout, and nothing in that points at the argument list.
+	sleep 1
+	qemu_argv=$(tr '\0' ' ' <"/proc/$qemu_pid/cmdline" 2>/dev/null || true)
+	missing=""
+	case "$qemu_argv" in
+	*-append*) ;;
+	*) missing="$missing -append" ;;
+	esac
+	case "$qemu_argv" in
+	*"-drive "*) ;;
+	*) missing="$missing -drive" ;;
+	esac
+	case "$qemu_argv" in
+	*virtserialport*) ;;
+	*) missing="$missing -device/virtserialport" ;;
+	esac
+	if [ -n "$missing" ]; then
+		printf 'qemu was started WITHOUT:%s\nargv: %s\n' "$missing" "$qemu_argv" >"$out"
+		kill -KILL "$qemu_pid" 2>/dev/null || true
+		wait "$qemu_pid" 2>/dev/null || true
+		qemu_pid=""
+		return 1
+	fi
 	local waited=0
 	while [ "$waited" -lt "$secs" ]; do
 		if grep -q '^SELFTEST DONE' "$out" 2>/dev/null; then break; fi
@@ -248,6 +286,15 @@ boot_and_collect() { # port-file, seconds, extra-qemu-args...
 		waited=$((waited + 5))
 	done
 	kill -TERM "$qemu_pid" 2>/dev/null || true
+	# Bounded, then SIGKILL. An unbounded `wait` here is how a gate run can sit forever after
+	# it has already given up: measured, the gate sent SIGTERM at the end of its wait loop and
+	# was still in wait4() twenty-five minutes later with the guest long gone.
+	local gone=0
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		kill -0 "$qemu_pid" 2>/dev/null || { gone=1; break; }
+		sleep 1
+	done
+	[ "$gone" -eq 1 ] || kill -KILL "$qemu_pid" 2>/dev/null || true
 	wait "$qemu_pid" 2>/dev/null || true
 	qemu_pid=""
 }
