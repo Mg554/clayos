@@ -191,22 +191,6 @@ chroot_run update-alternatives --set xdg-desktop-portal /usr/libexec/xdg-desktop
 mkdir -p "$work/etc/systemd/user/default.target.wants"
 ln -sf /usr/lib/systemd/user/xdg-desktop-portal-wlr.service \
 	"$work/etc/systemd/user/default.target.wants/xdg-desktop-portal-wlr.service"
-#
-# AND THE GENERIC PORTAL IS MASKED, because in a Wayland session it is the X11 one and it
-# HANGS. Measured, from the portal's own words:
-#     [error] Error calling StartServiceByName for org.freedesktop.portal.Desktop:
-#             Timeout was reached
-#     [ERROR] - dbus: failed to acquire service name: File exists
-# The first line is D-Bus activating the portal for a caller that is waiting; the second
-# is the wlroots portal finding the name ALREADY TAKEN by the X11 one, which had grabbed it
-# and was waiting for a display that does not exist. The caller then waited 25 seconds for
-# a portal that was never going to answer, and waybar - a GTK application - sat in that
-# wait with one line of log and no bar.
-#
-# Masking the generic unit makes the activation FAIL FAST instead of timing out, and the
-# session starts the wlroots portal itself (50-clayos.conf), which owns the name.
-mkdir -p "$work/etc/systemd/user"
-ln -sf /dev/null "$work/etc/systemd/user/xdg-desktop-portal.service"
 
 # --- greetd's configuration must resolve, before an image is built ---------------------
 # This check exists because of what it prevents, and the bug it exists for was INVISIBLE from
