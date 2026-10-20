@@ -230,13 +230,35 @@ else
 fi
 
 image="$tmp/c2.img"
-if "$clone/scripts/in-build-env.sh" --root --image "${CLAYOS_BUILD_IMAGE:-clayos-build-env:c2}" \
+# THE BUILD IMAGE IS BUILT FROM THE CLONE'S OWN build-env/Dockerfile, AND IT IS TAGGED
+# BY THAT DOCKERFILE'S HASH - the same rule verify-c1.sh now follows.
+#
+# Measured: this gate defaulted to the image TAG "clayos-build-env:c2", an image built
+# before the Dockerfile changed. A gate that runs on an image the commit does not
+# describe is measuring something else. The tag is the hash of the Dockerfile: an
+# unchanged Dockerfile reuses the cached image, and a changed one CANNOT be skipped by a
+# stale tag. CLAYOS_BUILD_IMAGE may still override it, and the detail line says which
+# image was used and where it came from.
+dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
+build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
+if [ -n "${CLAYOS_BUILD_IMAGE:-}" ]; then
+	image_source="the caller's CLAYOS_BUILD_IMAGE ($build_image)"
+else
+	image_source="the clone's build-env/Dockerfile, sha256 ${dockerfile_sha} (the tag is the hash, so a changed Dockerfile cannot be skipped by a stale tag)"
+fi
+if docker build --quiet --file "$clone/build-env/Dockerfile" --tag "$build_image" "$clone" >"$tmp/build-image.log" 2>&1; then
+	report "C2.1 build image" 0 "built $build_image from $image_source"
+else
+	report "C2.1 build image" 1 "docker build failed; last line: $(tail -3 "$tmp/build-image.log" | tr '\n' ' ')"
+fi
+
+if "$clone/scripts/in-build-env.sh" --root --image "$build_image" \
 	--repo "$clone" -- \
 	bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1); done && mkdir -p /clayos/build && cp /clayos/scripts/clayos-c2-selftest.sh /clayos/build/ && /clayos/scripts/c2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/c2.img" \
 	>"$tmp/build.log" 2>&1; then
 	cp "$clone/build/c2.img" "$image" 2>/dev/null || true
 	if [ -f "$image" ]; then
-		report "C2.1 image builds" 0 "$(du -h "$image" | cut -f1) ext4 image with clayos-desktop-config installed, built rootlessly in the container"
+		report "C2.1 image builds" 0 "$(du -h "$image" | cut -f1) ext4 image with clayos-desktop-config installed, built rootlessly in $build_image, which came from $image_source"
 	else
 		report "C2.1 image builds" 1 "the build reported success but produced no image"
 	fi

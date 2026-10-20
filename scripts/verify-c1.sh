@@ -123,7 +123,19 @@ trap 'cleanup 129' HUP
 trap 'cleanup 130' INT
 trap 'cleanup 143' TERM
 clone="$tmp/clone"
-image=${CLAYOS_GATE_IMAGE:-clayos-build-env:c0}
+# THE BUILD IMAGE IS BUILT FROM THE CLONE'S OWN build-env/Dockerfile, AND IT IS TAGGED
+# BY THAT DOCKERFILE'S HASH.
+#
+# Measured: the gate defaulted to the image TAG "clayos-build-env:c0" - an image built
+# before C2 changed the Dockerfile - so the gate was NOT using the build environment the
+# commit describes. The C2 configuration package's build dependency (config-package-dev,
+# which the Dockerfile installs) was simply not in the image, and the gate failed five
+# checks with "no .deb for clayos-desktop-config".
+#
+# The tag is the hash of the Dockerfile: an unchanged Dockerfile reuses the cached image,
+# and a changed one CANNOT be skipped by a stale tag. CLAYOS_GATE_IMAGE may still
+# override it, and the detail line says which image was used and where it came from.
+image=""
 
 printf '%s — CLAYOS C1 gate\n' "$PROG"
 printf 'repository %s\n' "$project_root"
@@ -204,6 +216,20 @@ if [ -z "$base_digest" ]; then
 	base_digest="sha256:0000000000000000000000000000000000000000000000000000000000000000"
 else
 	report "C1.1 base digest" 0 "$base_digest (read from build-env/Dockerfile, not repeated here)"
+fi
+
+# THE IMAGE, from the clone's Dockerfile, tagged by its hash.
+dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
+image=${CLAYOS_GATE_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
+if [ -n "${CLAYOS_GATE_IMAGE:-}" ]; then
+	image_source="the caller's CLAYOS_GATE_IMAGE ($image)"
+else
+	image_source="the clone's build-env/Dockerfile, sha256 ${dockerfile_sha} (the tag is the hash, so a changed Dockerfile cannot be skipped by a stale tag)"
+fi
+if docker build --quiet --file "$clone/build-env/Dockerfile" --tag "$image" "$clone" >"$tmp/build-image.log" 2>&1; then
+	report "C1.1 build image" 0 "built $image from $image_source"
+else
+	report "C1.1 build image" 1 "docker build failed; last line: $(tail -3 "$tmp/build-image.log" | tr '\n' ' ')"
 fi
 
 env_run() {
