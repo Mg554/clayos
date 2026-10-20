@@ -126,7 +126,10 @@ trap 'cleanup 130' INT
 trap 'cleanup 143' TERM
 
 clone="$tmp/clone"
-image=${CLAYOS_GATE_IMAGE:-clayos-build-env:c0}
+# The build image is TAGGED BY THE HASH of the clone's build-env/Dockerfile, so an
+# unchanged Dockerfile reuses the cached image and a changed one cannot be skipped by a
+# stale tag. The same rule as verify-c1.sh and verify-c2.sh.
+image=""
 
 printf '%s — CLAYOS C0 gate\n' "$PROG"
 printf 'repository %s\n' "$project_root"
@@ -207,9 +210,11 @@ fi
 report "C0.2 clean clone" "$rc" "$detail"
 
 if [ "$rc" -eq 0 ]; then
-	if docker build --quiet --file "$clone/build-env/Dockerfile" --tag "$image" "$clone" >"$tmp/build.log" 2>&1; then
+	dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
+image=${CLAYOS_GATE_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
+if docker build --quiet --file "$clone/build-env/Dockerfile" --tag "$image" "$clone" >"$tmp/build.log" 2>&1; then
 		rc=0
-		detail="built $image from the clean clone ($(docker images --format '{{.Size}}' "$image" | head -1))"
+		detail="built $image from the clean clone, sha256 ${dockerfile_sha} of its build-env/Dockerfile ($(docker images --format '{{.Size}}' "$image" | head -1))"
 	else
 		rc=1
 		detail="docker build failed; last line: $(tail -3 "$tmp/build.log" | tr '\n' ' ')"
