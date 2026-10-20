@@ -242,13 +242,6 @@ if pgrep -x sway >/dev/null 2>&1; then
 	if [ -n "$swaysock" ]; then
 		config_json=$(setpriv --reuid=1000 --regid=1000 --init-groups \
 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" swaymsg -t get_config 2>&1) || true
-		# The reply is a JSON OBJECT with the config and whether it is valid; some sway
-		# versions wrap it in an array, so both are tried.
-		# shellcheck disable=SC2034
-	# config_valid is read by the check below, in a different scope.
-	config_valid=$(printf '%s' "$config_json" | jq -r '
-			if type == "array" then .[0] else . end
-			| if has("valid") then (.valid | tostring) else "unknown" end' 2>/dev/null)
 		swaynag_count=$(pgrep -x swaynag 2>/dev/null | wc -l)
 		# THE EVIDENCE IS swaynag AND THE JOURNAL, not `sway --validate`.
 		#
@@ -799,8 +792,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 		# layout on the bar, and the picture is the evidence, so the layout is put back
 		# to Arabic - by switching, the same way a person switches it.
 		switched_to_arabic=no
-		# shellcheck disable=SC2034
-	for try in 1 2 3 4; do
+	for _ in 1 2 3 4; do
 			cur=$(setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" -t get_inputs -r 2>&1 			| jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null) || cur=""
 			case "$cur" in
 			*Arab*|*arab*) switched_to_arabic=yes; break ;;
@@ -888,8 +880,6 @@ for card in /sys/class/drm/card*/device; do
 	*) gpu_names="$gpu_names vendor-$vendor" ;;
 	esac
 done
-# shellcheck disable=SC2034
-gpu_name=$(printf '%s' "$gpu_names" | tr -d ' ')
 say "graphics devices: ${gpu_names:-none}"
 
 if pgrep -x sway >/dev/null 2>&1; then
