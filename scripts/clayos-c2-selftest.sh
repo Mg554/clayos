@@ -184,6 +184,18 @@ fi
 # that was not there.
 logged_in=no
 for attempt in 1 2 3 4 5 6; do
+	# A SESSION THAT IS ALREADY UP MUST NOT BE STARTED A SECOND TIME. Two sessions mean
+	# two sway processes, and every sway process runs the config's exec lines - so two
+	# waybars, and TWO BARS ON THE SCREEN. The picture showed exactly that: two bands
+	# of the bar's colour, one at rows 0-29 and one at rows 30-59, and the check that
+	# counts the bars was counting them at a moment when there was only one.
+	#
+	# So the check is made BEFORE every keystroke, not only after it.
+	if pgrep -x sway >/dev/null 2>&1; then
+		logged_in=yes
+		say "a sway session is already up before attempt $attempt"
+		break
+	fi
 	type_text 'clayos\r' >/dev/null || true
 	sleep 5
 	type_text "$(printf '%s\r' "$pw")" >/dev/null || true
@@ -378,17 +390,18 @@ else
 	check "session locale is UTF-8" 1 "no running sway to read the environment of"
 fi
 
-# --- 3b. exactly one bar, and it is ours ------------------------------------------
+# --- 3b. the bar processes, EARLY ---------------------------------------------------
 # `bar bar-0 { mode invisible }` in 50-clayos.conf is supposed to stop Debian's default
 # swaybar. "Invisible" is a MODE, not a statement that the process is not started, so this
-# measures rather than assumes (note C2-5 §3): exactly one bar process, no swaybar at all.
+# measures rather than assumes (note C2-5 §3).
+#
+# This is only a DIAGNOSIS here. The CHECK is made at the moment of the screenshot, with
+# the picture, because that is the moment the count has to be right: the check was made
+# here, in the first seconds of the session, and it said "1 waybar" while the picture
+# showed TWO BARS.
 bar_waybar=$(pgrep -x waybar 2>/dev/null | wc -l)
 bar_swaybar=$(pgrep -x swaybar 2>/dev/null | wc -l)
-if [ "$bar_waybar" -eq 1 ] && [ "$bar_swaybar" -eq 0 ]; then
-	check "exactly one bar process" 0 "1 waybar, 0 swaybar"
-else
-	check "exactly one bar process" 1 "${bar_waybar} waybar and ${bar_swaybar} swaybar; expected 1 and 0"
-fi
+diag "the bar processes at the start" "${bar_waybar} waybar, ${bar_swaybar} swaybar"
 
 # --- 3c. foot window opens in the session ----------------------------------------
 # The config binds $mod+Return to foot and starts one automatically. A foot window is the
@@ -512,7 +525,20 @@ elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' 
 			>/tmp/waybar-debug.log 2>&1 &
 		wb_probe=$!
 		sleep 8
+		# THE DEBUG WAYBAR MUST NOT BE ON THE SCREEN. It draws a second bar, with our
+		# own config and our own style, exactly like the product's - and the picture
+		# then shows two bars, which is what the supervisor saw. So it is killed, and
+		# its DEATH IS CHECKED: a waybar that is still alive after the kill would draw
+		# its bar over the product's, and the layout indicator would be the debug
+		# instance's.
 		kill "$wb_probe" 2>/dev/null || true
+		sleep 1
+		kill -9 "$wb_probe" 2>/dev/null || true
+		sleep 1
+		debug_bars=$(for wp in $(pgrep -x waybar 2>/dev/null); do
+			tr '\0' ' ' <"/proc/$wp/cmdline" 2>/dev/null | grep -q -- '-l debug' && printf '%s ' "$wp"
+		done)
+		diag "the debug waybar" "probe pid $wb_probe; waybars still running with -l debug: ${debug_bars:-none}"
 		diag "waybar's debug output" "$(tail -10 /tmp/waybar-debug.log 2>/dev/null | tr '\n' ' ' | cut -c1-600)"
 	fi
 
@@ -723,6 +749,21 @@ if pgrep -x sway >/dev/null 2>&1; then
 		else
 			check "layout switch works" 1 "layout did not change (initial=${initial_layout:-none}, new=${new_layout:-none})"
 		fi
+		# AND THE LAYOUT ON THE BAR, WHEN THE PICTURE IS TAKEN, MUST BE THE ARABIC ONE.
+		# The switch above goes to the NEXT layout, which on this machine is the English
+		# one, so the bar would say "en" in the picture. The brief wants the CURRENT
+		# layout on the bar, and the picture is the evidence, so the layout is put back
+		# to Arabic - by switching, the same way a person switches it.
+		switched_to_arabic=no
+		for try in 1 2 3 4; do
+			cur=$(setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" -t get_inputs -r 2>&1 			| jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null) || cur=""
+			case "$cur" in
+			*Arab*|*arab*) switched_to_arabic=yes; break ;;
+			esac
+			setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" input type:keyboard xkb_switch_layout next 2>&1 >/dev/null || true
+			sleep 1
+		done
+		diag "the layout when the picture is taken" "${cur:-unknown} (arabic: $switched_to_arabic)"
 	else
 		check "layout switch works" 1 "no sway IPC socket found for uid 1000"
 	fi
@@ -833,6 +874,41 @@ if pgrep -x sway >/dev/null 2>&1; then
 	else
 		check "an Arabic notification is shown" 1 "mako is not showing the Arabic notification"
 		diag "mako's notifications" "$(setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 makoctl list 2>&1 | head -c 200)"
+	fi
+
+	# THE BARS, AT THE MOMENT OF THE PICTURE. This is the count that has to be right:
+	# the picture is what the user sees, and a count made in the first seconds of the
+	# session is a count of a different moment. The supervisor's picture showed TWO bars
+	# - two bands of the bar's own colour, rows 0-29 and rows 30-59 - while the check
+	# said "1 waybar".
+	#
+	# So: the processes are counted HERE, and WHO they are and WHO STARTED THEM is
+	# reported, because "two" is not a diagnosis.
+	shot_waybar=$(pgrep -x waybar 2>/dev/null | wc -l)
+	shot_swaybar=$(pgrep -x swaybar 2>/dev/null | wc -l)
+	if [ "$shot_waybar" -eq 1 ] && [ "$shot_swaybar" -eq 0 ]; then
+		check "exactly one bar process" 0 "1 waybar, 0 swaybar, at the moment of the picture"
+	else
+		check "exactly one bar process" 1 "${shot_waybar} waybar and ${shot_swaybar} swaybar at the moment of the picture; expected 1 and 0"
+	fi
+	diag "the waybar processes" "$(for wp in $(pgrep -x waybar 2>/dev/null); do printf '[%s ppid=%s] ' "$wp" "$(awk '{print $4}' "/proc/$wp/stat" 2>/dev/null)"; tr '\0' ' ' <"/proc/$wp/cmdline" 2>/dev/null; printf ' '; done | cut -c1-400)"
+	diag "the sway processes" "$(for sp in $(pgrep -x sway 2>/dev/null); do printf '[%s ppid=%s] ' "$sp" "$(awk '{print $4}' "/proc/$sp/stat" 2>/dev/null)"; tr '\0' ' ' <"/proc/$sp/cmdline" 2>/dev/null | cut -c1-60; printf ' '; done | cut -c1-400)"
+	diag "the sway sockets" "$(ls -1 /run/user/1000/sway-ipc.*.sock 2>/dev/null | tr '\n' ' ')"
+	diag "the greetd sessions" "$(loginctl list-sessions --no-legend 2>/dev/null | tr '\n' ' ')"
+	diag "the user manager's waybar units" "$(setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/home/clayos XDG_RUNTIME_DIR=/run/user/1000 systemctl --user list-units --all --no-legend 2>/dev/null | grep -i waybar | tr '\n' ' ')"
+	# AND THE PRODUCT'S WAYBAR MUST BE ABLE TO REACH SWAY'S IPC: the language module
+	# reads the layout through SWAYSOCK, and a waybar without it draws an EMPTY layout
+	# indicator - which is what the bar in the picture showed.
+	prod_waybar=""
+	for wp in $(pgrep -x waybar 2>/dev/null); do
+		if tr '\0' ' ' <"/proc/$wp/cmdline" 2>/dev/null | grep -q -- '-l debug'; then continue; fi
+		prod_waybar=$wp
+		break
+	done
+	if [ -n "$prod_waybar" ]; then
+		diag "the product waybar's environment" "$(tr '\0' '\n' <"/proc/$prod_waybar/environ" 2>/dev/null | grep -E '^(SWAYSOCK|WAYLAND_DISPLAY|XDG_CURRENT_DESKTOP|LANG)=' | tr '\n' ' ')"
+	else
+		diag "the product waybar's environment" "no waybar without -l debug is running"
 	fi
 
 	# WAYLAND_DISPLAY, named explicitly: grim looks for $XDG_RUNTIME_DIR/wayland-1 by

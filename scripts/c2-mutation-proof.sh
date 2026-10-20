@@ -60,6 +60,18 @@ apply_mutation() { # name, clone-dir
 		echo "waybar running in the session"
 		echo "exactly one bar process"
 		;;
+	two-waybars)
+		# A SECOND bar: the session's config starts waybar twice, so there are two
+		# bars on the screen, and the count made at the moment of the picture must
+		# fail. The picture in the supervisor's note had exactly this - two bands of
+		# the bar's colour, rows 0-29 and rows 30-59.
+		cat >>"$clone/packages/clayos-desktop-config/etc/sway/config.d/50-clayos.conf" <<'EOF'
+
+# MUTATION: a second bar.
+exec --no-startup-id waybar -c /usr/share/clayos/waybar/config.jsonc -s /usr/share/clayos/waybar/style.css
+EOF
+		echo "exactly one bar process"
+		;;
 	broken-hostapd)
 		# The AP cannot start: the Wi-Fi checks must BOTH fail, and the "rejects a wrong
 		# password" one must say "not measured" rather than pass on a network that is not
@@ -114,8 +126,11 @@ EOF
 	no-arabic)
 		# The foot window with the Arabic line is not started: the screenshot would have
 		# no Arabic in it, and the check must fail.
-		sed -i '/^arabic_line=/,+8d' "$clone/scripts/clayos-c2-selftest.sh"
-		echo "an Arabic line is rendered in foot"
+		# The assignment is INDENTED in the self-test, so the pattern has to allow for
+		# leading whitespace: the first version of this mutation was a NO-OP, and a
+		# mutation that changes nothing proves nothing.
+		sed -i '/^[[:space:]]*arabic_line=/,+8d' "$clone/scripts/clayos-c2-selftest.sh"
+		echo "an Arabic line was sent to foot"
 		;;
 	combined)
 		# ALL the guest-side mutations at once, in ONE boot. Each one is independent (they
@@ -125,6 +140,9 @@ EOF
 		apply_mutation no-foot "$clone" >/dev/null
 		apply_mutation no-null-sink "$clone" >/dev/null
 		apply_mutation us-only "$clone" >/dev/null
+		# NOT two-waybars here: no-waybar DELETES the exec line and two-waybars ADDS
+		# one, so together they would leave exactly one bar and the check would pass.
+		# The two-waybars mutation is run on its own.
 		apply_mutation no-waybar "$clone" >/dev/null
 		apply_mutation broken-hostapd "$clone" >/dev/null
 		apply_mutation leaky-package "$clone" >/dev/null
@@ -143,7 +161,7 @@ EOF
 		echo "sway config has no errors"
 		echo "key bindings resolve"
 		echo "session locale is UTF-8"
-		echo "an Arabic line is rendered in foot"
+		echo "an Arabic line was sent to foot"
 		;;
 	*)
 		printf 'unknown mutation: %s\n' "$name" >&2
@@ -166,12 +184,23 @@ build_and_boot() { # mutation-name
 
 	(
 		cd "$clone" || exit 1
-		for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config; do
-			(cd "$p" && dpkg-buildpackage -us -uc -b >/tmp/mutation-build.log 2>&1) ||
-				{ printf 'BUILD FAILED for %s\n' "$p"; tail -5 /tmp/mutation-build.log; exit 1; }
-		done
-		mkdir -p build
-		/clayos/scripts/c2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/c2.img
+		# THE BUILD RUNS IN THE BUILD CONTAINER, and the container gets the MUTATED tree:
+		# in-build-env.sh --repo binds the clone at /clayos, so /clayos IS the mutated
+		# tree, and the packages and the image are built from it. (Running the build on
+		# the host would need a chroot and a root that the host does not give.)
+		"$clone/scripts/in-build-env.sh" --root --image "${CLAYOS_BUILD_IMAGE:-clayos-build-env:c2}" \
+			--repo "$clone" -- bash -c '
+				cd /clayos || exit 1
+				for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config; do
+					(cd "$p" && dpkg-buildpackage -us -uc -b >/tmp/mutation-build.log 2>&1) || {
+						echo "BUILD FAILED for $p"
+						tail -5 /tmp/mutation-build.log
+						exit 1
+					}
+				done
+				mkdir -p build
+				/clayos/scripts/c2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/c2.img
+			'
 	) >"$work_root/mutation-$name.build.log" 2>&1
 	if [ ! -f "$clone/build/c2.img" ]; then
 		printf 'mutation %s: the BUILD failed, so nothing was measured\n' "$name"

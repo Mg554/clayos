@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# clayos-c2-pngcheck-test.sh — the unit test for the PNG decoder.
+#
+# WHAT IT IS. scripts/clayos-c2-pngcheck decodes a PNG (a screenshot) on the host, and
+# every screenshot check in the C2 gate depends on it. A decoder that decodes WRONG is
+# invisible: the picture still comes out, with plausible numbers, and the checks believe
+# it.
+#
+# The bug this test was written for, measured: the Up (2), Average (3) and Paeth (4)
+# filters were decoded with the wrong predictor, so 743 of the 800 rows of a real
+# screenshot came out wrong, the bar's background looked like "one opaque line with a
+# transparent surface" when it in fact fills thirty rows, and the bar check was then
+# LOOSENED to fit the wrong pixels.
+#
+# So the test builds pictures whose pixels are KNOWN, in each of the five filter types, in
+# RGB and in RGBA, decodes them with clayos-c2-pngcheck, and compares EVERY pixel. The
+# pictures are built here, from bytes, with python3 and zlib - the same two things a PNG
+# needs - so the test does not depend on a gate run having happened first.
+#
+# verify-c2.sh runs this BEFORE it builds an image and boots anything.
+set -uo pipefail
+export LC_ALL=C
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+project_root=$(cd -- "$here/.." && pwd)
+# The checker under test. C2_PNGCHECK points the test at a MUTATED copy of it, which is
+# how the mutation proof works: a decoder with a broken filter has to make this test fail.
+checker=${C2_PNGCHECK:-$project_root/scripts/clayos-c2-pngcheck}
+
+pass=0
+fail=0
+ok() {
+	pass=$((pass + 1))
+	printf 'PASS  %s\n' "$1"
+}
+no() {
+	fail=$((fail + 1))
+	printf 'FAIL  %s\n' "$1"
+}
+
+if [ ! -x "$checker" ]; then
+	printf 'FAIL  the PNG checker exists and is executable: %s\n' "$checker"
+	printf '\n0 passed, 1 failed\n'
+	exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+	printf 'FAIL  python3 is available to build the test pictures\n'
+	printf '\n0 passed, 1 failed\n'
+	exit 1
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# --- build the pictures ----------------------------------------------------------------
+# For each filter type and each colour type: a picture with known pixels, written with
+# that filter, and the raw pixel bytes it must decode to.
+python3 -I - "$tmp" <<'PYEOF'
+import struct, sys, zlib, os
+
+tmp = sys.argv[1]
+
+def chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+
+def write_png(path, w, h, colourtype, raw):
+    out = b"\x89PNG\r\n\x1a\n"
+    out += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, colourtype, 0, 0, 0))
+    out += chunk(b"IDAT", zlib.compress(raw, 6))
+    out += chunk(b"IEND", b"")
+    with open(path, "wb") as fh:
+        fh.write(out)
+
+def paeth(a, b, c):
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+def encode(rows, colourtype, filt):
+    """rows: a list of byte strings, one per row, already in pixel order."""
+    nch = {2: 3, 6: 4}[colourtype]
+    w = len(rows[0]) // nch
+    prev = bytes(len(rows[0]))
+    out = bytearray()
+    for row in rows:
+        line = bytearray()
+        for i, value in enumerate(row):
+            a = row[i - nch] if i >= nch else 0
+            b = prev[i]
+            c = prev[i - nch] if i >= nch else 0
+            if filt == 0:
+                f = value
+            elif filt == 1:
+                f = (value - a) & 0xff
+            elif filt == 2:
+                f = (value - b) & 0xff
+            elif filt == 3:
+                f = (value - ((a + b) >> 1)) & 0xff
+            else:
+                f = (value - paeth(a, b, c)) & 0xff
+            line.append(f)
+        out.append(filt)
+        out += line
+        prev = row
+    return bytes(out)
+
+FILTERS = {0: "None", 1: "Sub", 2: "Up", 3: "Average", 4: "Paeth"}
+
+for colourtype, nch, name in ((2, 3, "rgb"), (6, 4, "rgba")):
+    w, h = 7, 5
+    rows = []
+    for y in range(h):
+        row = bytearray()
+        for x in range(w):
+            base = (x * 37 + y * 11) % 256
+            for c in range(nch):
+                row.append((base + c * 61 + y * 7) % 256)
+        rows.append(bytes(row))
+    for filt, fname in FILTERS.items():
+        raw = encode(rows, colourtype, filt)
+        write_png(os.path.join(tmp, f"{name}-{fname.lower()}.png"), w, h, colourtype, raw)
+        with open(os.path.join(tmp, f"{name}-{fname.lower()}.expected"), "wb") as fh:
+            fh.write(b"".join(rows))
+print("pictures written")
+PYEOF
+if [ $? -ne 0 ]; then
+	no "the test pictures were written"
+else
+	ok "the test pictures were written"
+fi
+
+# --- decode them and compare EVERY pixel ------------------------------------------------
+for png in "$tmp"/*.png; do
+	name=$(basename "$png" .png)
+	expected="$tmp/$name.expected"
+	if [ ! -f "$expected" ]; then
+		no "$name: the expected pixels are there"
+		continue
+	fi
+	if ! "$checker" --dump "$png" >"$tmp/$name.actual" 2>"$tmp/$name.err"; then
+		no "$name: the checker decoded it ($(head -c 120 "$tmp/$name.err" | tr '\n' ' '))"
+		continue
+	fi
+	if cmp -s "$expected" "$tmp/$name.actual"; then
+		ok "$name: every pixel decodes exactly"
+	else
+		no "$name: the decoded pixels differ from the pixels that were written"
+	fi
+done
+
+# --- and the two the bar check needs -----------------------------------------------------
+# A picture with a thirty-row bar band, and one with a single row of the bar's colour.
+# The first is a bar; the second is NOT, and the check has to say so.
+python3 -I - "$tmp" <<'PYEOF'
+import struct, sys, zlib, os
+tmp = sys.argv[1]
+
+def chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+
+def write_png(path, w, h, rows):
+    raw = b"".join(b"\0" + row for row in rows)
+    out = b"\x89PNG\r\n\x1a\n"
+    out += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    out += chunk(b"IDAT", zlib.compress(raw, 6))
+    out += chunk(b"IEND", b"")
+    with open(path, "wb") as fh:
+        fh.write(out)
+
+w, h = 64, 80
+bar = bytes((0x2e, 0x2e, 0x3c)) * w
+desk = bytes((0x1c, 0x1c, 0x22)) * w
+rows = [bar if y < 30 else desk for y in range(h)]
+write_png(os.path.join(tmp, "bar-band.png"), w, h, rows)
+rows = [bar if y == 0 else desk for y in range(h)]
+write_png(os.path.join(tmp, "bar-one-row.png"), w, h, rows)
+print("bar pictures written")
+PYEOF
+
+if "$checker" --bar-colour 2e2e3c "$tmp/bar-band.png" >/dev/null 2>&1; then
+	ok "a picture with a thirty-row bar band is read as a bar"
+else
+	no "a picture with a thirty-row bar band is read as a bar"
+fi
+
+if "$checker" --bar-colour 2e2e3c "$tmp/bar-one-row.png" >/dev/null 2>&1; then
+	no "a picture with ONE row of the bar's colour is NOT read as a bar"
+else
+	ok "a picture with ONE row of the bar's colour is NOT read as a bar"
+fi
+
+if "$checker" --bar-band 2e2e3c "$tmp/bar-band.png" >/dev/null 2>&1; then
+	ok "the bar band of a thirty-row band is one band"
+else
+	no "the bar band of a thirty-row band is one band"
+fi
+
+# A picture with TWO bands - the two-bar defect - must be refused by the bar check, and
+# its band must not read as one bar.
+python3 -I - "$tmp" <<'PYEOF'
+import struct, sys, zlib, os
+tmp = sys.argv[1]
+
+def chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+
+def write_png(path, w, h, rows):
+    raw = b"".join(b"\0" + row for row in rows)
+    out = b"\x89PNG\r\n\x1a\n"
+    out += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    out += chunk(b"IDAT", zlib.compress(raw, 6))
+    out += chunk(b"IEND", b"")
+    with open(path, "wb") as fh:
+        fh.write(out)
+
+w, h = 64, 80
+bar = bytes((0x2e, 0x2e, 0x3c)) * w
+desk = bytes((0x1c, 0x1c, 0x22)) * w
+rows = [bar if (y < 30 or 30 <= y < 60) else desk for y in range(h)]
+write_png(os.path.join(tmp, "two-bars.png"), w, h, rows)
+print("two-bar picture written")
+PYEOF
+
+if "$checker" --bar-colour 2e2e3c "$tmp/two-bars.png" >/dev/null 2>&1; then
+	no "a picture with TWO bars is NOT read as one bar"
+else
+	ok "a picture with TWO bars is NOT read as one bar"
+fi
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ] || exit 1
+exit 0

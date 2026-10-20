@@ -188,6 +188,33 @@ else
 	report "C2.0b root writes go through the handover" 0 "the only docker run in the tree is in in-build-env.sh, which chowns the bind mount back to the host user on exit"
 fi
 
+# --- the gate's OWN decisions, proved BEFORE anything is booted -------------------------
+# A gate that decides wrongly about a failure is worse than no gate. Two of this gate's
+# decisions are made by its own code and not by the guest:
+#
+#   * how a named check's verdict is read out of the guest's report (a FAIL has to win
+#     over a PASS for the same name - supervisor note C2-16, item 1); and
+#   * whether a bar is drawn in a picture, which is measured from the PNG's pixels.
+#
+# Both have a unit test, and both run HERE, before an image is built and a machine is
+# booted, so a decoder that cannot tell a bar from no bar is caught in seconds instead of
+# after a forty-minute run.
+if parser_test_out=$("$project_root/scripts/c2-report-parser-test.sh" 2>&1); then
+	report "the report parser gives a failure the last word" 0 "$(printf '%s' "$parser_test_out" | tail -1 | cut -c1-70)"
+else
+	printf '%s\n' "$parser_test_out"
+	report "the report parser gives a failure the last word" 1 "the parser's unit test failed"
+fi
+
+if png_test_out=$("$project_root/scripts/clayos-c2-pngcheck-test.sh" 2>&1); then
+	report "the PNG decoder decodes every filter exactly" 0 "$(printf '%s' "$png_test_out" | grep -c 'every pixel decodes exactly') pictures decoded pixel for pixel, in all five filters, in RGB and in RGBA"
+	report "the bar measurement tells a bar from no bar" 0 "a thirty-row band is a bar, one row of the bar's colour is not, and two bars are not one bar"
+else
+	printf '%s\n' "$png_test_out"
+	report "the PNG decoder decodes every filter exactly" 1 "the decoder's unit test failed"
+	report "the bar measurement tells a bar from no bar" 1 "the bar measurement's unit test failed"
+fi
+
 # --- C2.1 the image ------------------------------------------------------------------
 rule "C2.1"
 clone="$tmp/clone"
@@ -374,8 +401,12 @@ if [ -s "$report_file" ]; then
 	# one name, and a mutation table cannot say which one it broke; a name that never
 	# appears is a check that was never measured. Both are failures, and they are counted
 	# here rather than discovered later in a report.
-	report_names=$(grep -E '^CHECK (PASS|FAIL) ' "$report_file" | sed -E 's/^CHECK (PASS|FAIL) (.*) ::.*/\2/')
-	dupes=$(printf '%s\n' "$report_names" | sort | uniq -d)
+	# THE PARSER IS ONE FILE, and it is the file the unit test (above) exercises:
+	# scripts/c2-parse-report.sh. A copy of the rule in the gate and a copy in a test
+	# drift apart, and the drift is invisible - the test would be green over a gate that
+	# reads a failure as a pass.
+	report_names=$("$project_root/scripts/c2-parse-report.sh" --names "$report_file")
+	dupes=$("$project_root/scripts/c2-parse-report.sh" --duplicates "$report_file")
 	if [ -n "$dupes" ]; then
 		report "every guest check is named once" 1 "the guest reported these names more than once: $(printf '%s' "$dupes" | tr '\n' ' ')"
 	else
@@ -383,13 +414,15 @@ if [ -s "$report_file" ]; then
 	fi
 	while IFS= read -r c; do
 		[ -n "$c" ] || continue
-		if grep -qF "CHECK PASS $c ::" "$report_file"; then
-			report "$c" 0 "$(grep -F "CHECK PASS $c ::" "$report_file" | head -1 | sed 's/.*:: //' | cut -c1-90)"
-		elif grep -qF "CHECK FAIL $c ::" "$report_file"; then
-			report "$c" 1 "$(grep -F "CHECK FAIL $c ::" "$report_file" | head -1 | sed 's/.*:: //' | cut -c1-90)"
-		else
-			report "$c" 1 "the guest never reported this check"
-		fi
+		# A FAIL WINS over a PASS for the same name (supervisor note C2-16, item 1):
+		# the parser decides, and the parser is the file the unit test exercises.
+		verdict=$("$project_root/scripts/c2-parse-report.sh" --result "$report_file" "$c")
+		detail=$("$project_root/scripts/c2-parse-report.sh" --detail "$report_file" "$c" | cut -c1-90)
+		case "$verdict" in
+		PASS) report "$c" 0 "$detail" ;;
+		FAIL) report "$c" 1 "$detail" ;;
+		*) report "$c" 1 "the guest never reported this check" ;;
+		esac
 	done <<EOF
 $guest_checks
 EOF
@@ -472,9 +505,18 @@ for label in virtio-gpu std-vga; do
 		# bar's own colour has to be there, across the top of the screen, and not in the
 		# window area. The colour is the one in the package's style.css.
 		if "$project_root/scripts/clayos-c2-pngcheck" --bar-colour 2e2e3c "$png" >/dev/null 2>&1; then
-			report "waybar draws a bar on $label" 0 "the bar's own colour (#2e2e3c) is across the top of $png, and not in the window area"
+			report "waybar draws a bar on $label" 0 "the bar's own colour (#2e2e3c) is the most common colour in at least 25 of the top 30 rows of $png, and it is not in the window area"
 		else
 			report "waybar draws a bar on $label" 1 "no bar in the pixels of $png"
+		fi
+		# AND EXACTLY ONE BAR: the bar band must be about thirty rows tall. Two bars
+		# stacked - which the picture really had, rows 0-29 and rows 30-59 - are about
+		# sixty rows, and the check above catches that too, because the bar's colour is
+		# then IN the window area.
+		if "$project_root/scripts/clayos-c2-pngcheck" --bar-band 2e2e3c "$png" >/dev/null 2>&1; then
+			report "exactly one bar is drawn on $label" 0 "the bar band in $png is one band, about thirty rows tall"
+		else
+			report "exactly one bar is drawn on $label" 1 "the bar band in $png is not one band of about thirty rows"
 		fi
 	else
 		report "screenshot on $label is not blank" 1 "the guest sent no screenshot for $label"
