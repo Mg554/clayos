@@ -536,6 +536,15 @@ elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' 
 		gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
 		--method org.freedesktop.DBus.ListNames 2>/dev/null | grep -c "portal.Desktop" || true)
 	diag "the portal's bus name" "org.freedesktop.portal.Desktop is listed ${portal_names:-0} time(s) on the session bus"
+	# AND THE ACTIVATION ENVIRONMENT, which is the USER MANAGER's: the portal's frontend is
+	# started by D-Bus, which asks the user manager to start it, so the environment it
+	# decides the backend with is the user manager's - not sway's.
+	diag "the user manager's environment" "$(setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		systemctl --user show-environment 2>/dev/null | grep -E 'XDG_CURRENT_DESKTOP|WAYLAND_DISPLAY|SWAYSOCK|DBUS_SESSION' | tr '\n' ' ')"
+	diag "the portal's unit" "$(setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		systemctl --user status xdg-desktop-portal.service --no-pager 2>&1 | head -4 | tr '\n' ' ')"
 	if [ -n "$swaysock" ]; then
 		setpriv --reuid=1000 --regid=1000 --init-groups \
 			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \

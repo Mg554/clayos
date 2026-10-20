@@ -30,6 +30,21 @@
 # session bus of its own - there is no display manager to start one - but the systemd USER
 # bus is there (pam_systemd opened the user session), and it IS a session bus. The same
 # trick the portal needs, for the same reason.
+#
+# XDG_CURRENT_DESKTOP=sway, because the portal's D-Bus ACTIVATED frontend needs it. The
+# frontend (/usr/libexec/xdg-desktop-portal) starts the real backend, and it picks the
+# backend from the environment; the wlroots one is the backend for a sway session, and the
+# portal's own words when it cannot decide are:
+#     [error] Error calling StartServiceByName for org.freedesktop.portal.Desktop:
+#             Timeout was reached
+# which is a waybar - a GTK application - waiting 25 seconds for a portal that was never
+# going to answer, and it is why waybar drew no bar at all.
+#
+# The frontend is started by the USER MANAGER, not by sway, so the environment has to
+# reach the user manager too - that is what the `systemctl --user import-environment` in
+# 50-clayos.conf does, and it is why that line is in the package and not only in sway's
+# own defaults.
 exec systemd-cat -t sway -- env WLR_RENDERER=pixman \
+	XDG_CURRENT_DESKTOP=sway \
 	DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus" \
 	sway -c /etc/sway/config.clayos --unsupported-gpu "$@"
