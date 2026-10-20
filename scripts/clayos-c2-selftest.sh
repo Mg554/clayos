@@ -456,9 +456,23 @@ if ! printf '%s' "$wb_json" | jq -e . >/dev/null 2>&1; then
 elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' >/dev/null 2>&1; then
 	active_layout=""
 	if [ -n "$swaysock" ]; then
-		active_layout=$(setpriv --reuid=1000 --regid=1000 --init-groups \
-			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" swaymsg -t get_inputs 2>/dev/null |
-			jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null)
+		# THE LAYOUT HAS TO BE ARABIC AT THE MOMENT OF THE SCREENSHOT, and this check
+		# runs BEFORE the screenshot, so it is this check that switches. The first version
+		# only LOOKED, and the layout was still English (US) - the check that switches it
+		# comes later in the script - so it reported a bar that was right and a layout
+		# that was not. The supervisor looks for "ar" on the bar in the PNG.
+		for _ in 1 2 3; do
+			active_layout=$(setpriv --reuid=1000 --regid=1000 --init-groups \
+				env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" swaymsg -t get_inputs 2>/dev/null |
+				jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null)
+			case "$active_layout" in
+			*Arabic*) break ;;
+			esac
+			setpriv --reuid=1000 --regid=1000 --init-groups \
+				env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+				swaymsg input type:keyboard xkb_switch_layout next >/dev/null 2>&1 || true
+			sleep 1
+		done
 	fi
 	# AND waybar's OWN verdict: waybar is exec'd by sway, so it inherits sway's stderr and
 	# lands in the same journal. A config waybar rejected says so there.
