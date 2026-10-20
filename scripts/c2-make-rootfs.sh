@@ -164,6 +164,28 @@ chroot_run locale-gen C.UTF-8
 printf 'LANG=C.UTF-8\nLC_ALL=C.UTF-8\n' >"$work/etc/environment"
 printf '   the locale is %s\n' "$(sed -n 's/^LANG=//p' "$work/etc/default/locale" 2>/dev/null | head -1)"
 
+# --- THE PORTAL THAT FITS A WAYLAND SESSION ------------------------------------------
+# The guest's journal said, once the session's output was in it:
+#     [error] Error calling StartServiceByName for org.freedesktop.portal.Desktop:
+#             Timeout was reached
+# and waybar was stuck after ONE line ("Using configuration file ...") - a GTK application
+# waiting for a portal that never answers.
+#
+# WHY IT NEVER ANSWERED. D-Bus activates the portal through
+#     /usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service
+# whose ExecStart is /usr/libexec/xdg-desktop-portal - the X11 one, which cannot run in a
+# Wayland session. Debian ships the wlroots portal beside it and an ALTERNATIVE to choose
+# between them, and the alternative was not set, so the X11 portal was activated, failed,
+# and D-Bus retried until it timed out.
+#
+# The Debian way to fix it: update-alternatives --set xdg-desktop-portal
+# /usr/libexec/xdg-desktop-portal-wlr. And the wlroots portal's own unit is enabled for
+# the user, so the name is owned without anybody asking for it.
+chroot_run update-alternatives --set xdg-desktop-portal /usr/libexec/xdg-desktop-portal-wlr
+mkdir -p "$work/etc/systemd/user/default.target.wants"
+ln -sf /usr/lib/systemd/user/xdg-desktop-portal-wlr.service \
+	"$work/etc/systemd/user/default.target.wants/xdg-desktop-portal-wlr.service"
+
 # --- greetd's configuration must resolve, before an image is built ---------------------
 # This check exists because of what it prevents, and the bug it exists for was INVISIBLE from
 # outside. clayos-desktop-config put the greeter in [initial_session] and left [default_session]
