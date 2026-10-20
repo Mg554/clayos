@@ -52,6 +52,15 @@ report() { # name rc detail
 rule() { printf '\n--- %s %s\n' "$*" "$(printf '%.0s-' $(seq 1 $((68 - ${#1}))))"; }
 
 PROFILES="clayos-base clayos-desktop clayos-server clayos-learn"
+# THE C2 CONFIGURATION PACKAGE IS ONE OF OURS TOO, and clayos-desktop depends on it, so
+# this gate has to build it and has to know its name. Measured, at the C2 head: the gate
+# failed five checks with
+#     C1.2 names resolve in trixie :: 98 names checked against the real index, 1 missing
+#     C1.4 install clayos-desktop :: RESULT fail no .deb for clayos-desktop-config
+# because "clayos-desktop-config" is a clayos-* name that is not in the profile list, and
+# because the .deb it needs was never built. It is not a PROFILE - it is not installed and
+# removed on its own here - but it is a package of this project.
+OUR_PACKAGES="$PROFILES clayos-desktop-config"
 
 command -v docker >/dev/null 2>&1 || {
 	printf '%s: docker is required\n' "$PROG" >&2
@@ -201,9 +210,10 @@ env_run() {
 	"$clone/scripts/in-build-env.sh" --repo "$clone" --image "$image" "$@"
 }
 
-# Build all four from the clone. Inside the CLEAN CLONE, so a .deb from the working tree
-# cannot be picked up even if one exists.
-for p in $PROFILES; do
+# Build all four from the clone, and the C2 configuration package too - clayos-desktop
+# DEPENDS on it, and a dependency that is not built cannot be installed. Inside the CLEAN
+# CLONE, so a .deb from the working tree cannot be picked up even if one exists.
+for p in $OUR_PACKAGES; do
 	if env_run -- bash -c "cd /clayos/packages/$p && dpkg-buildpackage -us -uc -b" >"$tmp/build-$p.log" 2>&1; then
 		report "C1.1 build $p" 0 "dpkg-buildpackage produced $(find "$clone/packages" -maxdepth 1 -name "${p}_*.deb" | wc -l) .deb"
 	else
@@ -259,7 +269,7 @@ cp "$tmp/deps.txt" "$clone/.c1-deps.txt"
 # reports them missing, which is true and useless; what matters is that clayos-desktop's
 # dependency on "clayos-deskop" (a typo) fails here rather than on a user's machine.
 # shellcheck disable=SC2086
-printf '%s\n' $PROFILES >"$clone/.c1-profiles.txt"
+printf '%s\n' $OUR_PACKAGES >"$clone/.c1-profiles.txt"
 # The single quotes are deliberate and are the point: $n, $profiles and $missing must be
 # expanded INSIDE the container, not here. Single quotes are how that is said, so the warning
 # suggesting double quotes is exactly backwards for this line.
