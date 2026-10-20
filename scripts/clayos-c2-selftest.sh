@@ -428,15 +428,34 @@ fi
 #     switch above has already switched to it - is the Arabic one.
 # Mutation: put the hard-coded custom/layout module back -> this must FAIL.
 wb_config=/usr/share/clayos/waybar/config.jsonc
-if jq -e '."modules-right" | index("sway/language")' "$wb_config" >/dev/null 2>&1; then
+# The config is JSONC (waybar accepts comments, and the comments are where the reasons
+# live), and jq does NOT: `jq` on a file with // comments says "parse error". So the
+# comments are stripped before jq is asked. The strings in this file contain no "//",
+# so stripping to the end of the line is safe.
+# waybar's own rule: `//` line comments. jq does not parse JSONC, so the comments are
+# stripped before jq is asked - and a PARSE failure is its own message, because "the config
+# is not valid JSON" and "the module is missing" are different faults.
+wb_json=$(sed -E 's#^[[:space:]]*//.*##' "$wb_config" 2>/dev/null)
+if ! printf '%s' "$wb_json" | jq -e . >/dev/null 2>&1; then
+	check "waybar shows the current layout" 1 "the waybar config is not valid JSON after removing the comments"
+elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' >/dev/null 2>&1; then
 	active_layout=""
 	if [ -n "$swaysock" ]; then
 		active_layout=$(setpriv --reuid=1000 --regid=1000 --init-groups \
 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" swaymsg -t get_inputs 2>/dev/null |
 			jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null)
 	fi
+	# AND waybar's OWN verdict: waybar is exec'd by sway, so it inherits sway's stderr and
+	# lands in the same journal. A config waybar rejected says so there.
+	waybar_errors=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -c '\[error\]' || true)
 	case "$active_layout" in
-	*Arabic*) check "waybar shows the current layout" 0 "the bar's layout module is sway/language and the active layout is ${active_layout}" ;;
+	*Arabic*)
+		if [ "$waybar_errors" -eq 0 ]; then
+			check "waybar shows the current layout" 0 "the bar's layout module is sway/language, the active layout is ${active_layout}, and waybar logged no error"
+		else
+			check "waybar shows the current layout" 1 "the bar uses sway/language and the layout is ${active_layout}, but waybar logged ${waybar_errors} error line(s)"
+		fi
+		;;
 	*) check "waybar shows the current layout" 1 "the bar uses sway/language but the active layout is ${active_layout:-unknown}, not Arabic" ;;
 	esac
 else
@@ -784,6 +803,7 @@ HOSTAPD
 		fi
 		sleep 4
 		diag "hostapd" "$(head -12 /tmp/hostapd.log 2>/dev/null | tr '\n' ' ')"
+		diag "hostapd" "iw sees: $(iw dev 2>&1 | grep -A3 -E 'Interface (wlan0|wlan1)' | tr '\n' ' ' | cut -c1-300)"
 		if [ -n "$ap_ns" ]; then
 			ip netns exec "$ap_ns" dnsmasq --interface="$wlan0" \
 				--dhcp-range=10.42.0.10,10.42.0.20,255.255.255.0,5m \
@@ -834,8 +854,21 @@ HOSTAPD
 		diag "wifi" "device list: $(nmcli -t -f DEVICE,TYPE,STATE device status 2>&1 | tr '\n' ' ')"
 		diag "wifi" "wpa_supplicant: $(systemctl is-active wpa_supplicant 2>&1); the D-Bus service: $(ls /usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service 2>/dev/null || echo MISSING); the binary: $(ls -l /usr/sbin/wpa_supplicant 2>/dev/null | awk '{print $NF}' || echo MISSING)"
 		diag "wifi" "NM's wifi plugin: $(ls /usr/lib/*/NetworkManager/*/libnm-device-plugin-wifi.so 2>/dev/null | head -1 || echo MISSING); the NM journal: $(journalctl -u NetworkManager -b -o cat --no-pager 2>/dev/null | grep -iE 'wpa|plugin|wifi' | tail -4 | tr '\n' ' ')"
-		nmcli device wifi rescan ifname "$wlan1" >/dev/null 2>&1 || true
-		sleep 4
+		# SCAN, AND LOOK AT WHAT THE SCAN FOUND. "No network with name 'clayos-test'
+		# found" is nmcli saying the SSID is not in its cache, which is a DIFFERENT
+		# failure from "not a Wi-Fi device" -- the radio is usable now and the beacons
+		# are what is missing. The scan is given time, and the SSID is looked for by
+		# name before the connect is attempted.
+		found=no
+		for _ in $(seq 1 12); do
+			nmcli device wifi rescan ifname "$wlan1" >/dev/null 2>&1 || true
+			sleep 3
+			scan_list=$(nmcli -t -f SSID device wifi list ifname "$wlan1" 2>/dev/null)
+			case "$scan_list" in
+			*"$ssid"*) found=yes; break ;;
+			esac
+		done
+		diag "wifi" "the scan found the AP: $found; the networks: $(printf '%s' "$scan_list" | tr '\n' ' ' | cut -c1-200)"
 		nmcli --wait 45 device wifi connect "$ssid" password "$psk" ifname "$wlan1" \
 			>/tmp/nmcli-good.log 2>&1 || true
 		sleep 5
