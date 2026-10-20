@@ -435,7 +435,9 @@ fi
 # thing that reads as a wrong answer when it is a wrong question.
 display_drivers=""
 display_raw=""
-for c in /sys/class/drm/card[0-9]*; do
+# Only the CARD devices: the glob card* also matches the CONNECTOR directory
+# "card0-Virtual-1", which has no driver of its own and reported "driver".
+for c in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
 	[ -e "$c/device" ] || continue
 	drv=$(basename "$(readlink -f "$c/device/driver")" 2>/dev/null)
 	display_raw="$display_raw ${c##*/}=$drv"
@@ -887,9 +889,21 @@ else
 		# alone, and the radio is moved to the AP's namespace.
 		nmcli device set "$wlan0" managed no >/dev/null 2>&1 || true
 		# The PHY, because a wireless INTERFACE cannot change namespace (EINVAL).
+		#
+		# AND THE NAMESPACE IS NAMED BY ITS PID. `iw phy phy0 set netns name clayos-wifi`
+		# answers "Invalid parameter: nsname(name)": this iw wants a PID, not a name.
+		# So a process is started INSIDE the namespace and the PHY is moved to it:
+		#     ip netns exec clayos-wifi sleep 600 & nspid=$!
+		#     iw phy "$phy" set netns "$nspid"
+		# The lease already worked (10.42.0.20) while the AP was still in the main
+		# namespace; with the AP really on the other side of the radio, the ping to
+		# 10.42.0.1 does too.
 		phy_name=$(cat /sys/class/net/"$wlan0"/phy80211/name 2>/dev/null)
-		move_err=$(iw phy "$phy_name" set netns name clayos-wifi 2>&1); move_rc=$?
-		diag "wifi" "moving phy $phy_name into the netns rc=$move_rc ${move_err:-no error}"
+		ip netns exec clayos-wifi sleep 600 >/dev/null 2>&1 &
+		nspid=$!
+		sleep 1
+		move_err=$(iw phy "$phy_name" set netns "$nspid" 2>&1); move_rc=$?
+		diag "wifi" "moving phy $phy_name into the netns (pid $nspid) rc=$move_rc ${move_err:-no error}"
 		# AND THE MOVE IS ASSERTED: the radio must be GONE from the main namespace
 		# and PRESENT in the AP's. A move that silently did nothing leaves
 		# NetworkManager managing the AP radio, and the scan finds nothing.
@@ -1038,6 +1052,7 @@ HOSTAPD
 		fi
 		pkill hostapd 2>/dev/null || true
 		pkill dnsmasq 2>/dev/null || true
+		[ -n "${nspid:-}" ] && kill "$nspid" 2>/dev/null
 		ip netns del clayos-wifi 2>/dev/null || true
 	fi
 fi

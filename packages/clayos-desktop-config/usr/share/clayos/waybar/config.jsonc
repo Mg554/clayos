@@ -20,11 +20,14 @@
     "spacing": 6,
     "modules-left": ["sway/workspaces", "sway/mode"],
     "modules-center": ["clock"],
-    // NO TRAY MODULE. The tray module waits for a StatusNotifierWatcher to appear, and in
-    // this session there is none: waybar logged one line and then nothing, which is what a
-    // module blocked in a D-Bus wait looks like. There is no system tray to show here, so
-    // the module is not started at all.
-    "modules-right": ["pulseaudio", "network", "cpu", "memory", "battery", "sway/language"],
+    // The tray module is BACK. It was removed while hunting the "waybar draws nothing"
+    // problem, and the removal turned out to be a RED HERRING: the real cause was the
+    // missing session bus (a GTK application with no session bus tries to autolaunch one
+    // and waits for it) and a TRAILING COMMA this removal left in the file, which made the
+    // whole config invalid JSON. waybar's tray module hosts its OWN StatusNotifierWatcher,
+    // so it does not wait for one -- and nm-applet and blueman need a tray on a real
+    // laptop.
+    "modules-right": ["pulseaudio", "network", "cpu", "memory", "battery", "sway/language", "tray"],
 
     "sway/workspaces": { "disable-scroll": true },
     "clock": {
@@ -66,4 +69,5 @@
         "on-click": "swaymsg input type:keyboard xkb_switch_layout next"
     },
 
+    "tray": { "spacing": 6 }
 }
