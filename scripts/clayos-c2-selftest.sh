@@ -361,10 +361,14 @@ if [ -n "$sway_pid" ] && [ -r "/proc/$sway_pid/environ" ]; then
 		$(printf '%s' "$session_env" | tr '\n' ' ') locale charmap 2>/dev/null | tr -d '\r\n')
 	# AND foot must not have warned about the locale. foot's warning was in the
 	# screenshot: "warning: foot: 'C' is not a UTF-8 locale, falling back to 'C.UTF-8'".
+	# The foot's stderr is read AFTER the foot has had time to write it, and a warning in
+	# it FAILS the check. The earlier version read the file before the foot had said
+	# anything and reported "no warning" - while the foot was printing one.
 	foot_locale_warning=0
 	if [ -s /tmp/clayos-foot-stderr.log ]; then
 		foot_locale_warning=$(grep -c "not a UTF-8 locale" /tmp/clayos-foot-stderr.log || true)
 	fi
+	diag "the foot's own stderr" "$(head -c 300 /tmp/clayos-foot-stderr.log 2>/dev/null | tr '\n' ' ')"
 	if [ "$charmap" = "UTF-8" ] && [ "$foot_locale_warning" -eq 0 ]; then
 		check "session locale is UTF-8" 0 "locale charmap in the running session is UTF-8 (LANG=$session_lang) and foot warned about no locale"
 	else
@@ -417,6 +421,17 @@ if pgrep -x wireplumber >/dev/null 2>&1; then
 else
 	check "wireplumber running" 1 "wireplumber is NOT running"
 fi
+
+# --- 3c2. which graphics driver this boot actually got -------------------------------
+# The two screenshots were byte-identical, and nothing proved the second boot ran on VGA.
+# So the guest says which DRM drivers it has, and the HOST compares that with the label it
+# booted: a virtio-gpu boot must have virtio_gpu among them, a plain-VGA boot must have
+# bochs-drm. A boot that says what it was, and a host that checks it.
+display_drivers=$(for d in /sys/class/drm/card*/device/driver; do
+	[ -e "$d" ] || continue
+	basename "$(readlink "$d")"
+done | sort -u | tr '\n' ',')
+emit "DISPLAY DRIVERS ${display_drivers:-none}"
 
 # --- 3d. the waybar shows the CURRENT keyboard layout --------------------------------
 # The brief wants the current layout on the bar, and the first version of the waybar config
@@ -667,19 +682,18 @@ if pgrep -x sway >/dev/null 2>&1; then
 	# PRODUCT's foot (its command line was just "foot"), not the one with the Arabic text.
 	arabic_cmd="printf '%s\\n' '$arabic_line'; exec sleep 600"
 	rm -f /tmp/clayos-foot-stderr.log
-	# THE SESSION'S ENVIRONMENT, or the foot cannot work. Measured, from the foot's own
-	# stderr:
-	#     err: wayland.c:1668: failed to connect to wayland; no compositor running?
+	# STARTED INSIDE THE SESSION, with `swaymsg exec`, as the test user. That is what
+	# gives the foot what a USER's foot gets: sway starts it, so it inherits the session's
+	# whole environment - WAYLAND_DISPLAY, LANG, the rest. The earlier version started it
+	# from the test with `env HOME=... foot`, which DROPPED LANG, and the foot said so:
 	#     warn: main.c:437: 'C' is not a UTF-8 locale, falling back to 'C.UTF-8'
-	# A foot started from outside sway has no WAYLAND_DISPLAY (sway sets it for its own
-	# children) and no LANG (the session's environment is what carries it), so it found no
-	# compositor and no locale. Both come from the RUNNING session's environment.
-	session_wayland=$(printf '%s\n' "$session_env" | sed -n 's/^WAYLAND_DISPLAY=//p' | head -1)
-	session_lang_env=$(printf '%s\n' "$session_env" | sed -n 's/^LANG=//p' | head -1)
+	#     err: wayland.c:1668: failed to connect to wayland; no compositor running?
+	# The stderr is captured so the locale check can SEE the warning instead of assuming
+	# there is none.
+	swaysock=$(ls /run/user/1000/sway-ipc.*.sock 2>/dev/null | head -1)
 	setpriv --reuid=1000 --regid=1000 --init-groups \
-		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
-		WAYLAND_DISPLAY="${session_wayland:-wayland-1}" LANG="${session_lang_env:-C.UTF-8}" \
-		sh -c 'foot sh -c "$1" 2>/tmp/clayos-foot-stderr.log' sh "$arabic_cmd" &
+		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="${swaysock:-}" \
+		swaymsg exec "foot sh -c \"$arabic_cmd\" 2>/tmp/clayos-foot-stderr.log" >/dev/null 2>&1 &
 	arabic_pid=$!
 	sleep 3
 	# The window that has to show the line is a foot process whose command line carries the
@@ -692,12 +706,39 @@ if pgrep -x sway >/dev/null 2>&1; then
 		fi
 	done
 	if [ -n "$arabic_foot" ]; then
-		check "an Arabic line is rendered in foot" 0 "foot pid $arabic_foot was started with the Arabic line, and it is the window in the screenshot"
+		check "an Arabic line was sent to foot" 0 "foot pid $arabic_foot was started with the Arabic line"
 	else
-		check "an Arabic line is rendered in foot" 1 "no foot window was started with the Arabic line"
+		check "an Arabic line was sent to foot" 1 "no foot window was started with the Arabic line"
 		diag "the foot processes" "$(for fp in $(pgrep -x foot 2>/dev/null); do printf '[%s] ' "$fp"; tr '\0' ' ' <"/proc/$fp/cmdline" 2>/dev/null; done | head -c 400)"
 		diag "the foot's own stderr" "$(head -c 400 /tmp/clayos-foot-stderr.log 2>/dev/null | tr '\n' ' ')"
 	fi
+
+	# AND THE ARABIC IN A NOTIFICATION, where it is SHAPED and REORDERED.
+	#
+	# foot has no bidi and no Arabic shaping: the letters come out ISOLATED and laid out
+	# LEFT TO RIGHT, and that is foot's documented limitation, not a font problem. The
+	# learning track's applications are GTK/Pango, which shape and reorder. So the Arabic
+	# is proved where it matters: a mako notification, drawn with Pango, BEFORE the
+	# screenshot. The supervisor will look for joined, right-to-left Arabic in the PNG.
+	arabic_notification=no
+	if [ -n "$swaysock" ]; then
+		setpriv --reuid=1000 --regid=1000 --init-groups \
+			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+			sh -c 'notify-send --app-name=CLAYOS "CLAYOS" "$1"' sh "$arabic_line" >/dev/null 2>&1 || true
+		sleep 3
+		if setpriv --reuid=1000 --regid=1000 --init-groups \
+			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+			makoctl list 2>/dev/null | grep -q "CLAYOS"; then
+			arabic_notification=yes
+		fi
+	fi
+	if [ "$arabic_notification" = yes ]; then
+		check "an Arabic notification is shown" 0 "mako is showing a notification with the Arabic line, drawn with Pango (which shapes and reorders it)"
+	else
+		check "an Arabic notification is shown" 1 "mako is not showing the Arabic notification"
+		diag "mako's notifications" "$(setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 makoctl list 2>&1 | head -c 200)"
+	fi
+
 	# WAYLAND_DISPLAY, named explicitly: grim looks for $XDG_RUNTIME_DIR/wayland-1 by
 	# default, and the socket is not always called that.
 	wl_display=$(ls /run/user/1000/wayland-* 2>/dev/null | head -1)

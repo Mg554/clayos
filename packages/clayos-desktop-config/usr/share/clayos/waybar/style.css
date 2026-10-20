@@ -5,9 +5,14 @@
     min-height: 0;
 }
 
+/* The bar's background is a COLOUR OF ITS OWN, and that is not decoration. It used to be
+   rgba(28, 28, 34, 0.9) - which is the desktop's own background (#1c1c22) at 90%, so the bar
+   was composited to exactly the colour behind it: the bar was DRAWN and INVISIBLE, and every
+   waybar check passed because they all asked whether the process was running. The gate now
+   looks at the pixels: the bar's colour has to be there, across the top of the screen. */
 window#waybar {
-    background: rgba(28, 28, 34, 0.9);
-    border-bottom: 1px solid #333344;
+    background: #2e2e3c;
+    border-bottom: 1px solid #3a3a4a;
 }
 
 #workspaces button {

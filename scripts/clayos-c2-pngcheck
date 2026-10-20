@@ -21,7 +21,12 @@ use strict;
 use warnings;
 use Compress::Zlib qw(uncompress);
 
-my $file = shift @ARGV or die "usage: clayos-c2-pngcheck <file.png>\n";
+my $want_bar = "";
+if (@ARGV && $ARGV[0] eq "--bar-colour") {
+	shift @ARGV;
+	$want_bar = shift @ARGV or die "--bar-colour needs a RRGGBB value\n";
+}
+my $file = shift @ARGV or die "usage: clayos-c2-pngcheck [--bar-colour RRGGBB] <file.png>\n";
 die "no such file: $file\n" unless -r $file;
 
 my $size = -s $file;
@@ -59,7 +64,18 @@ die "not a PNG: cannot decompress the image data\n" unless defined $raw;
 
 # --- the scanlines ---------------------------------------------------------------
 my $stride = $width * $bpp;
+# The bar's colour, when the caller asked for it: the bar is measured FROM THE PIXELS,
+# because a RUNNING PROCESS IS NOT A DRAWN BAR. Every waybar check that asked "is the
+# process running" passed while the screenshot showed no bar at all - the bar's background
+# was the desktop's own background at 90%, so it composited to the same colour.
+my ($bar_r, $bar_g, $bar_b) = (0, 0, 0);
+if ($want_bar) {
+	$bar_r = hex(substr($want_bar, 0, 2));
+	$bar_g = hex(substr($want_bar, 2, 2));
+	$bar_b = hex(substr($want_bar, 4, 2));
+}
 my %colours;
+my @row_hits;
 my $prev = "\0" x $stride;
 my $off = 0;
 for my $y (0 .. $height - 1) {
@@ -95,6 +111,16 @@ for my $y (0 .. $height - 1) {
 		$row{$key} = 1;
 	}
 	$colours{$_} = 1 for keys %row;
+	# How many pixels of this row are the BAR's colour?
+	if ($want_bar) {
+		my $hits = 0;
+		for (my $x = 0; $x < $width; $x++) {
+			my $i = $x * $bpp;
+			my ($pr, $pg, $pb) = @b[$i .. $i + 2];
+			$hits++ if abs($pr - $bar_r) <= 6 && abs($pg - $bar_g) <= 6 && abs($pb - $bar_b) <= 6;
+		}
+		push @row_hits, $hits;
+	}
 	$prev = pack('C*', @b);
 	# A picture with many colours already proves it is not blank; stop counting.
 	last if scalar(keys %colours) > 64;
@@ -102,7 +128,25 @@ for my $y (0 .. $height - 1) {
 
 my $ncolours = scalar(keys %colours);
 printf "COLORS %d SIZE %d\n", $ncolours, $size;
-if ($ncolours > 1) {
-	exit 0;
+exit 1 unless $ncolours > 1;
+
+# The BAR MODE: `clayos-c2-pngcheck --bar-colour RRGGBB <file.png>`.
+#
+# A RUNNING PROCESS IS NOT A DRAWN BAR. Every waybar check that asks "is the process
+# running" passed while the screenshot showed no bar at all, because the bar's background
+# was the desktop's own background at 90% and composited to the same colour. So the bar is
+# measured FROM THE PIXELS: its colour has to be there, across the top of the screen, and
+# not in the window area below it.
+if ($want_bar) {
+	my $in_top = 0;
+	my $in_body = 0;
+	for my $y (0 .. $#row_hits) {
+		if ($y < 30) { $in_top += $row_hits[$y]; }
+		else { $in_body += $row_hits[$y]; }
+	}
+	my $frac = ($width && $height > 30) ? $in_top / (30 * $width) : 0;
+	printf "BAR top=%.3f body=%d\n", $frac, $in_body;
+	# The bar covers most of the top 30 rows, and its colour is not in the window area.
+	exit 0 if $frac > 0.6 && $in_body < ($width * $height / 20);
+	exit 1;
 }
-exit 1;
