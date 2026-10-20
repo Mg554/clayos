@@ -1,6 +1,6 @@
 #!/usr/bin/perl
-# clayos-c2-pngcheck — is a PNG a blank rectangle, is a bar drawn in it, and what are its
-# pixels?
+# clayos-c2-pngcheck — is a PNG a blank rectangle, is a bar drawn in it, do two crops of it
+# differ, and what are its pixels?
 #
 # RUNS ON THE HOST, on a screenshot the guest produced. The guest cannot answer this
 # question itself: grim writes a PNG and the guest has no image library, while the host has
@@ -43,8 +43,11 @@
 #   clayos-c2-pngcheck <file.png>            -> "COLORS <n> SIZE <bytes>", exit 0 if the
 #                                               image has more than one distinct colour
 #   clayos-c2-pngcheck --bar-colour RRGGBB  -> is ONE bar drawn at the top of it
-#   clayos-c2-pngcheck --bar-band           -> how many rows tall is the bar band
-#   clayos-c2-pngcheck --dump                -> the decoded pixels, on stdout
+#   clayos-c2-pngcheck --bar-band RRGGBB    -> how many bar bands, and how tall is each
+#   clayos-c2-pngcheck --compare RRGGBB a.png b.png
+#                                             -> do two crops of a bar differ, and is
+#                                                anything drawn in either of them
+#   clayos-c2-pngcheck --dump <file.png>     -> the decoded pixels, on stdout
 use strict;
 use warnings;
 use Compress::Zlib qw(uncompress);
@@ -61,48 +64,131 @@ elsif (@ARGV && $ARGV[0] eq '--bar-band') {
 	$mode = 'band';
 	$want_bar = shift @ARGV or die "--bar-band needs a RRGGBB value\n";
 }
+elsif (@ARGV && $ARGV[0] eq '--compare') {
+	shift @ARGV;
+	$mode = 'compare';
+	$want_bar = shift @ARGV or die "--compare needs a RRGGBB value\n";
+}
 elsif (@ARGV && $ARGV[0] eq '--dump') {
 	shift @ARGV;
 	$mode = 'dump';
 }
-my $file = shift @ARGV or die "usage: clayos-c2-pngcheck [--bar-colour RRGGBB|--bar-band|--dump] <file.png>\n";
-die "no such file: $file\n" unless -r $file;
-
-my $size = -s $file;
-open(my $fh, '<:raw', $file) or die "cannot open $file: $!\n";
-my $data = do { local $/; <$fh> };
-close($fh);
-
-# --- the signature and the chunks -------------------------------------------------
-die "not a PNG: bad signature\n" unless substr($data, 0, 8) eq "\x89PNG\r\n\x1a\n";
-my $pos = 8;
-my ($width, $height, $bitdepth, $colortype, $interlace) = (0, 0, 0, 0, 0);
-my $idat = '';
-while ($pos + 8 <= length($data)) {
-	my $len = unpack('N', substr($data, $pos, 4));
-	my $type = substr($data, $pos + 4, 4);
-	my $body = substr($data, $pos + 8, $len);
-	$pos += 12 + $len;    # length + type + body + crc
-	if ($type eq 'IHDR') {
-		($width, $height, $bitdepth, $colortype, undef, undef, $interlace) = unpack('NNCCCCC', $body);
-	}
-	elsif ($type eq 'IDAT') { $idat .= $body; }
-	elsif ($type eq 'IEND') { last; }
+my $file = shift @ARGV
+	or die "usage: clayos-c2-pngcheck [--bar-colour RRGGBB|--bar-band RRGGBB|--compare RRGGBB|--dump] <file.png> [<file2.png>]\n";
+my $file2 = '';
+if ($mode eq 'compare') {
+	$file2 = shift @ARGV or die "--compare needs TWO files\n";
 }
-die "not a PNG: no IHDR\n" unless $width > 0 && $height > 0;
-die "not a PNG: interlaced images are not supported\n" if $interlace;
-die "not a PNG: bit depth $bitdepth not supported\n" unless $bitdepth == 8;
 
-my %channels = (0 => 1, 2 => 3, 3 => 1, 4 => 2, 6 => 4);
-my $bpp = $channels{$colortype} or die "not a PNG: colour type $colortype not supported\n";
+# --- the decoder -----------------------------------------------------------------------
+# Returns a hash: width, height, bpp, size, colours (the distinct colours of the whole
+# picture), rows (the decoded rows, as arrays of bytes) and, per row, the most common
+# colour and how many pixels had it.
+sub decode_png {
+	my ($path) = @_;
+	die "no such file: $path\n" unless -r $path;
+	my $size = -s $path;
+	open(my $fh, '<:raw', $path) or die "cannot open $path: $!\n";
+	my $data = do { local $/; <$fh> };
+	close($fh);
 
-my $raw = uncompress($idat);
-die "not a PNG: cannot decompress the image data\n" unless defined $raw;
-die "not a PNG: the image data is shorter than the picture\n"
-	if length($raw) < $height * (1 + $width * $bpp);
+	die "not a PNG: bad signature\n" unless substr($data, 0, 8) eq "\x89PNG\r\n\x1a\n";
+	my $pos = 8;
+	my ($width, $height, $bitdepth, $colortype, $interlace) = (0, 0, 0, 0, 0);
+	my $idat = '';
+	while ($pos + 8 <= length($data)) {
+		my $len = unpack('N', substr($data, $pos, 4));
+		my $type = substr($data, $pos + 4, 4);
+		my $body = substr($data, $pos + 8, $len);
+		$pos += 12 + $len;    # length + type + body + crc
+		if ($type eq 'IHDR') {
+			($width, $height, $bitdepth, $colortype, undef, undef, $interlace) = unpack('NNCCCCC', $body);
+		}
+		elsif ($type eq 'IDAT') { $idat .= $body; }
+		elsif ($type eq 'IEND') { last; }
+	}
+	die "not a PNG: no IHDR\n" unless $width > 0 && $height > 0;
+	die "not a PNG: interlaced images are not supported\n" if $interlace;
+	die "not a PNG: bit depth $bitdepth not supported\n" unless $bitdepth == 8;
 
-# --- the scanlines ------------------------------------------------------------------
-my $stride = $width * $bpp;
+	my %channels = (0 => 1, 2 => 3, 3 => 1, 4 => 2, 6 => 4);
+	my $bpp = $channels{$colortype} or die "not a PNG: colour type $colortype not supported\n";
+
+	my $raw = uncompress($idat);
+	die "not a PNG: cannot decompress the image data\n" unless defined $raw;
+	die "not a PNG: the image data is shorter than the picture\n"
+		if length($raw) < $height * (1 + $width * $bpp);
+
+	my $stride = $width * $bpp;
+	my %colours;
+	my @rows;
+	my @row_top;       # per row: [the most common colour, how many pixels had it]
+	my @prev = (0) x $stride;
+	my $off = 0;
+
+	for my $y (0 .. $height - 1) {
+		my $filter = ord(substr($raw, $off, 1));
+		$off++;
+		my $line = substr($raw, $off, $stride);
+		$off += $stride;
+		my @b = unpack('C*', $line);
+		for my $i (0 .. $stride - 1) {
+			# a: the byte of the LEFT PIXEL, same channel, in this row.
+			# b: the byte ABOVE, same position, in the previous row.
+			# c: the byte of the above-LEFT pixel.
+			my $a = $i >= $bpp ? $b[$i - $bpp] : 0;
+			my $u = $prev[$i];
+			my $c = $i >= $bpp ? $prev[$i - $bpp] : 0;
+			my $v = 0;
+			if    ($filter == 0) { $v = $b[$i]; }
+			elsif ($filter == 1) { $v = ($b[$i] + $a) & 0xff; }
+			elsif ($filter == 2) { $v = ($b[$i] + $u) & 0xff; }
+			elsif ($filter == 3) { $v = ($b[$i] + int(($a + $u) / 2)) & 0xff; }
+			elsif ($filter == 4) {
+				my $p  = $a + $u - $c;
+				my $pa = abs($p - $a);
+				my $pb = abs($p - $u);
+				my $pc = abs($p - $c);
+				my $pr = ($pa <= $pb && $pa <= $pc) ? $a : (($pb <= $pc) ? $u : $c);
+				$v = ($b[$i] + $pr) & 0xff;
+			}
+			else { die "not a PNG: unknown filter $filter\n"; }
+			$b[$i] = $v;
+		}
+		@prev = @b;
+
+		my %row;
+		for (my $i = 0; $i < $stride; $i += $bpp) {
+			my $key = join(',', @b[$i .. $i + $bpp - 1]);
+			$row{$key}++;
+		}
+		$colours{$_} = 1 for keys %row;
+		my ($top_colour, $top_count) = ('', 0);
+		for my $k (keys %row) {
+			if ($row{$k} > $top_count) {
+				($top_colour, $top_count) = ($k, $row{$k});
+			}
+		}
+		push @row_top, [$top_colour, $top_count];
+		push @rows, [@b];
+	}
+	return {
+		width   => $width,
+		height  => $height,
+		bpp     => $bpp,
+		size    => $size,
+		colours => \%colours,
+		rows    => \@rows,
+		row_top => \@row_top,
+	};
+}
+
+my $img = decode_png($file);
+my $width = $img->{width};
+my $height = $img->{height};
+my $bpp = $img->{bpp};
+my @rows = @{ $img->{rows} };
+my @row_top = @{ $img->{row_top} };
 
 # The bar's colour, when the caller asked for it: the bar is measured FROM THE PIXELS,
 # because a RUNNING PROCESS IS NOT A DRAWN BAR. Every waybar check that asked "is the
@@ -113,86 +199,35 @@ if ($want_bar ne '') {
 	$bar_g = hex(substr($want_bar, 2, 2));
 	$bar_b = hex(substr($want_bar, 4, 2));
 }
+my $bar_key = join(',', $bar_r, $bar_g, $bar_b);
 
-my %colours;             # every distinct colour in the picture
-my @row_colour;          # per row: the most common colour, and how many pixels had it
-my @row_bar_count;       # per row: how many pixels are (near) the bar's colour
-my @row_bar_top;         # per row: is the bar's colour the most common one in the row
-my @dump;                # the decoded rows, for --dump
-my @prev = (0) x $stride;
-my $off = 0;
-
-for my $y (0 .. $height - 1) {
-	my $filter = ord(substr($raw, $off, 1));
-	$off++;
-	my $line = substr($raw, $off, $stride);
-	$off += $stride;
-	my @b = unpack('C*', $line);
-	for my $i (0 .. $stride - 1) {
-		# a: the byte of the LEFT PIXEL, same channel, in this row.
-		# b: the byte ABOVE, same position, in the previous row.
-		# c: the byte of the above-LEFT pixel.
-		my $a = $i >= $bpp ? $b[$i - $bpp] : 0;
-		my $u = $prev[$i];
-		my $c = $i >= $bpp ? $prev[$i - $bpp] : 0;
-		my $v = 0;
-		if    ($filter == 0) { $v = $b[$i]; }
-		elsif ($filter == 1) { $v = ($b[$i] + $a) & 0xff; }
-		elsif ($filter == 2) { $v = ($b[$i] + $u) & 0xff; }
-		elsif ($filter == 3) { $v = ($b[$i] + int(($a + $u) / 2)) & 0xff; }
-		elsif ($filter == 4) {
-			my $p  = $a + $u - $c;
-			my $pa = abs($p - $a);
-			my $pb = abs($p - $u);
-			my $pc = abs($p - $c);
-			my $pr = ($pa <= $pb && $pa <= $pc) ? $a : (($pb <= $pc) ? $u : $c);
-			$v = ($b[$i] + $pr) & 0xff;
-		}
-		else { die "not a PNG: unknown filter $filter\n"; }
-		$b[$i] = $v;
-	}
-	@prev = @b;
-
-	# the colours of this row, counted
-	my %row;
-	for (my $i = 0; $i < $stride; $i += $bpp) {
-		my $key = join(',', @b[$i .. $i + $bpp - 1]);
-		$row{$key}++;
-	}
-	$colours{$_} = 1 for keys %row;
-	my ($top_colour, $top_count) = ('', 0);
-	for my $k (keys %row) {
-		if ($row{$k} > $top_count) {
-			($top_colour, $top_count) = ($k, $row{$k});
-		}
-	}
-	$row_colour[$y] = [$top_colour, $top_count];
-
-	# how many pixels of this row are the BAR's colour, and is it the most common one?
-	if ($want_bar ne '') {
+# Per row: how many pixels are (near) the bar's colour, and is it the most common one.
+my @row_bar_count;
+my @row_bar_top;
+if ($want_bar ne '') {
+	for my $y (0 .. $#rows) {
+		my $row = $rows[$y];
 		my $hits = 0;
 		for (my $x = 0; $x < $width; $x++) {
 			my $i = $x * $bpp;
-			my ($pr, $pg, $pb) = @b[$i .. $i + 2];
+			my ($pr, $pg, $pb) = @{$row}[$i .. $i + 2];
 			$hits++ if abs($pr - $bar_r) <= 6 && abs($pg - $bar_g) <= 6 && abs($pb - $bar_b) <= 6;
 		}
 		$row_bar_count[$y] = $hits;
-		my $bar_key = join(',', $bar_r, $bar_g, $bar_b);
-		$row_bar_top[$y] = ($top_colour eq $bar_key && $top_count > ($width / 2)) ? 1 : 0;
+		$row_bar_top[$y] = ($row_top[$y][0] eq $bar_key && $row_top[$y][1] > ($width / 2)) ? 1 : 0;
 	}
-	push @dump, [@b];
 }
 
 # --- the answers ----------------------------------------------------------------------
 
 if ($mode eq 'dump') {
 	binmode(STDOUT);
-	print join('', map { pack('C*', @$_) } @dump);
+	print join('', map { pack('C*', @$_) } @rows);
 	exit 0;
 }
 
-my $ncolours = scalar(keys %colours);
-printf "COLORS %d SIZE %d\n", $ncolours, $size;
+my $ncolours = scalar(keys %{ $img->{colours} });
+printf "COLORS %d SIZE %d\n", $ncolours, $img->{size};
 
 if ($mode eq 'bar') {
 	# IS ONE BAR DRAWN?
@@ -216,13 +251,7 @@ if ($mode eq 'bar') {
 	for my $y (30 .. $#row_bar_count) {
 		$body_hits += $row_bar_count[$y];
 	}
-	my $band = 0;
-	for my $y (0 .. $#row_bar_top) {
-		last unless $row_bar_top[$y];
-		$band++;
-	}
-	printf "BAR rows_with_bar=%d/30 band=%d body_hits=%d width=%d\n",
-		$rows_with_bar, $band, $body_hits, $width;
+	printf "BAR rows_with_bar=%d/30 body_hits=%d width=%d\n", $rows_with_bar, $body_hits, $width;
 	exit 0 if $rows_with_bar >= 25 && $body_hits == 0;
 	exit 1;
 }
@@ -250,6 +279,43 @@ if ($mode eq 'band') {
 	printf "BANDS %d heights=%s\n", scalar(@bands), join(',', @bands);
 	# EXACTLY ONE band, and it is about thirty rows tall.
 	exit 0 if scalar(@bands) == 1 && $first >= 20 && $first <= 40;
+	exit 1;
+}
+
+if ($mode eq 'compare') {
+	# TWO CROPS OF THE BAR, and the question is whether the LAYOUT INDICATOR is drawn and
+	# whether it CHANGES. The supervisor's note: "waybar shows the current layout" passed
+	# because it checked the CONFIG and swaymsg's state, not what was DRAWN - and the bar
+	# showed no layout at all.
+	#
+	# So: both crops must contain something that is NOT the bar's flat background (the
+	# indicator is drawn in both states), and the two must DIFFER (it changed with the
+	# layout), and the difference must be a TEXT-SIZED group and not a whole module
+	# (a few hundred pixels).
+	my $other = decode_png($file2);
+	my $orows = $other->{rows};
+	my $a_flat = 1;
+	my $b_flat = 1;
+	my $differing = 0;
+	my $total = 0;
+	for my $y (0 .. $#rows) {
+		my $ra = $rows[$y];
+		my $rb = $orows->[$y];
+		next unless defined $rb;
+		for (my $i = 0; $i < @$ra; $i += $bpp) {
+			$total++;
+			my ($ar, $ag, $ab) = @{$ra}[$i .. $i + 2];
+			my ($br, $bg, $bb) = @{$rb}[$i .. $i + 2];
+			my $a_is_bar = (abs($ar - $bar_r) <= 6 && abs($ag - $bar_g) <= 6 && abs($ab - $bar_b) <= 6);
+			my $b_is_bar = (abs($br - $bar_r) <= 6 && abs($bg - $bar_g) <= 6 && abs($bb - $bar_b) <= 6);
+			$a_flat = 0 unless $a_is_bar;
+			$b_flat = 0 unless $b_is_bar;
+			$differing++ unless (abs($ar - $br) <= 2 && abs($ag - $bg) <= 2 && abs($ab - $bb) <= 2);
+		}
+	}
+	printf "COMPARE pixels=%d differing=%d first_flat=%s second_flat=%s\n",
+		$total, $differing, ($a_flat ? 'yes' : 'no'), ($b_flat ? 'yes' : 'no');
+	exit 0 if !$a_flat && !$b_flat && $differing > 0 && $differing <= 400;
 	exit 1;
 }
 

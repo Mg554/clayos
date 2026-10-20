@@ -737,6 +737,34 @@ case "$layouts" in
 *) check "both layouts configured" 1 "sway is NOT configured with us,ara (${layouts:-none})" ;;
 esac
 
+# --- 6b. the layout: what sway says, and what the BAR DRAWS -------------------------
+# The helpers first, because the layout is asked about three times: the switch test, the
+# two crops of the bar, and the check that the bar's indicator is the current layout.
+layout_name() { # -> the active layout's name, as sway reports it
+	setpriv --reuid=1000 --regid=1000 --init-groups \
+		env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+		swaymsg -s "$swaysock" -t get_inputs -r 2>&1 \
+		| jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null
+}
+
+layout_switch() { # switch to the next layout
+	setpriv --reuid=1000 --regid=1000 --init-groups \
+		env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+		swaymsg -s "$swaysock" input type:keyboard xkb_switch_layout next >/dev/null 2>&1 || true
+	sleep 1
+}
+
+layout_switch_to() { # a shell pattern for the layout's name
+	local i
+	for i in 1 2 3 4; do
+		case "$(layout_name)" in
+		$1) return 0 ;;
+		esac
+		layout_switch
+	done
+	return 1
+}
+
 # --- 6b. layout SWITCH works ------------------------------------------------------
 # Configured is not the same as switchable. Send the toggle via sway IPC and read the
 # active layout change from get_inputs. The keybinding is grp:alt_shift_toggle.
@@ -778,6 +806,53 @@ if pgrep -x sway >/dev/null 2>&1; then
 			sleep 1
 		done
 		diag "the layout when the picture is taken" "${cur:-unknown} (arabic: $switched_to_arabic)"
+		# AND THE INDICATOR, AS DRAWN. The supervisor's note: "waybar shows the current
+		# layout" passes because it checks the CONFIG and swaymsg's state, not what is
+		# DRAWN - and the bar showed no layout at all.
+		#
+		# So the bar is CROPPED twice, with the two layouts active, and the HOST
+		# compares the two crops: they must differ (the indicator changed) and neither
+		# may be the bar's flat background (the indicator is drawn in both).
+		#
+		# THE CROP IS THE RIGHTMOST FORTY PIXELS OF THE BAR, which is where the language
+		# module is: measured on the run-29 picture, the modules to the left of it end at
+		# x=1238 and the indicator's glyph is at 1258-1279. A crop of the whole bar would
+		# contain the clock, and the clock changes by itself; a crop that reached left to
+		# the memory module would contain a number that changes by itself too. This crop
+		# contains the indicator and nothing else that moves.
+		crop_x=1240
+		crop_w=40
+		crop_display=$(ls /run/user/1000/wayland-* 2>/dev/null | head -1)
+		crop_display=${crop_display##*/}
+		bar_crop() { # output file
+			rm -f "$1"
+			setpriv --reuid=1000 --regid=1000 --init-groups \
+				env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+				WAYLAND_DISPLAY="$crop_display" \
+				grim -g "${crop_x},0 ${crop_w}x30" "$1" >/dev/null 2>&1 || true
+			[ -s "$1" ]
+		}
+		crops_ok=yes
+		if layout_switch_to '*English*'; then
+			sleep 1
+			bar_crop /tmp/clayos-bar-us.png || crops_ok=no
+		else
+			crops_ok=no
+		fi
+		if layout_switch_to '*Arab*'; then
+			sleep 1
+			bar_crop /tmp/clayos-bar-ara.png || crops_ok=no
+		else
+			crops_ok=no
+		fi
+		diag "the bar's crops" "english and arabic crops taken: $crops_ok (crop ${crop_x},0 ${crop_w}x30)"
+		for crop in us ara; do
+			if [ -s "/tmp/clayos-bar-$crop.png" ]; then
+				emit "SHOT-BEGIN bar-$crop"
+				base64 -w 76 "/tmp/clayos-bar-$crop.png" 2>/dev/null | while IFS= read -r line; do emit "$line"; done
+				emit "SHOT-END bar-$crop"
+			fi
+		done
 	else
 		check "layout switch works" 1 "no sway IPC socket found for uid 1000"
 	fi

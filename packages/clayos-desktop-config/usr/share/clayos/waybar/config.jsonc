@@ -64,8 +64,19 @@
     },
 
     // The CURRENT keyboard layout, and clicking it switches to the next one.
+    //
+    // The format is {shortDescription}, which is the xkb registry's short description of
+    // the layout: "en" for the English one and "ar" for the Arabic one. The other
+    // candidates are {short} (the registry's NAME, "us" and "ara"), {long} ("English
+    // (US)", "Arabic (arabic)") and {variant}.
+    //
+    // AND THE INDICATOR WAS DRAWN INVISIBLY, which is why the bar showed no layout at
+    // all: the module had no rule in style.css, so it was drawn in the GTK theme's
+    // default foreground, which on this bar is a shade of the bar's own background. The
+    // picture had 26 pixels of glyph there, and every one of them was within 6 of the
+    // bar's own colour. style.css now has a rule for it.
     "sway/language": {
-        "format": "{short}",
+        "format": "{shortDescription}",
         "on-click": "swaymsg input type:keyboard xkb_switch_layout next"
     },
 

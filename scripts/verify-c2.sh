@@ -509,6 +509,22 @@ for label in virtio-gpu std-vga; do
 		else
 			report "waybar draws a bar on $label" 1 "no bar in the pixels of $png"
 		fi
+		# AND THE LAYOUT INDICATOR, AS DRAWN. The guest crops the bar's right-hand part
+		# twice - once with the English layout active and once with the Arabic one - and
+		# the two crops are compared HERE, from their pixels: they must differ (the
+		# indicator changed) and neither may be the bar's flat background (the indicator
+		# is drawn in both).
+		crop_us="$artifacts/bar-us.png"
+		crop_ara="$artifacts/bar-ara.png"
+		if extract_shot "$rf" "bar-us" "$crop_us" && extract_shot "$rf" "bar-ara" "$crop_ara"; then
+			if cmp_out=$("$project_root/scripts/clayos-c2-pngcheck" --compare 2e2e3c "$crop_us" "$crop_ara" 2>&1); then
+				report "the layout indicator changes on the bar" 0 "$(printf '%s' "$cmp_out" | grep '^COMPARE' | cut -c1-80)"
+			else
+				report "the layout indicator changes on the bar" 1 "the two crops of the bar do not show a changing indicator: $(printf '%s' "$cmp_out" | grep '^COMPARE' | cut -c1-70)"
+			fi
+		else
+			report "the layout indicator changes on the bar" 1 "the guest sent no crops of the bar"
+		fi
 		# AND EXACTLY ONE BAR: the bar band must be about thirty rows tall. Two bars
 		# stacked - which the picture really had, rows 0-29 and rows 30-59 - are about
 		# sixty rows, and the check above catches that too, because the bar's colour is

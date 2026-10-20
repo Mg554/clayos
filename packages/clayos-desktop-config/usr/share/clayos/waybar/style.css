@@ -34,6 +34,27 @@ window#waybar {
     color: #e0e0e8;
 }
 
+/* THE LAYOUT INDICATOR, and why it needed a rule of its own.
+ *
+ * waybar's language module is styled by the id "language" (its own man page says so) and
+ * by the class "language". The rule above styles a different module, "#custom-layout",
+ * which is the custom module - so the indicator had NO colour of its own and was drawn in
+ * whatever the GTK theme's default foreground is.
+ *
+ * On this bar that default is a shade of the bar's own background, and the pixels proved
+ * it: in the whole thirty-row band, the indicator's glyph was 26 pixels, and every one of
+ * them was within 6 of the bar's own colour. The bar showed "vol 40%  off  5%  0.3G" and
+ * nothing after it, and the layout WAS Arabic.
+ *
+ * The module's text is not empty - the same picture has a glyph in the indicator's place -
+ * so the text was there and could not be seen.
+ */
+#language, .language {
+    padding: 0 12px;
+    margin: 4px 4px;
+    color: #e0e0e8;
+}
+
 #tray {
     padding: 0 8px;
 }

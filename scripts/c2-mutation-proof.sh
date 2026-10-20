@@ -72,6 +72,14 @@ exec --no-startup-id waybar -c /usr/share/clayos/waybar/config.jsonc -s /usr/sha
 EOF
 		echo "exactly one bar process"
 		;;
+	no-language-module)
+		# The layout indicator is not on the bar: the two crops of the bar - one with
+		# each layout active - are the same picture, and the HOST's comparison of them
+		# must fail. (This is a HOST-side check: the guest sends the crops and the host
+		# compares them, so the mutation is proved by the comparison failing.)
+		sed -i 's|"sway/language", ||' "$clone/packages/clayos-desktop-config/usr/share/clayos/waybar/config.jsonc"
+		echo "the layout indicator changes on the bar"
+		;;
 	broken-hostapd)
 		# The AP cannot start: the Wi-Fi checks must BOTH fail, and the "rejects a wrong
 		# password" one must say "not measured" rather than pass on a network that is not
@@ -237,11 +245,44 @@ build_and_boot() { # mutation-name
 		return 1
 	fi
 
+	# A HOST-SIDE CHECK is not in the guest's report: the guest sends the pictures and
+	# the HOST measures them. For those, the mutation is proved by the HOST's own
+	# measurement FAILING.
+	host_check_failed() { # check-name, report-file
+		local c=$1 rf=$2
+		case "$c" in
+		"the layout indicator changes on the bar")
+			local a="$work_root/mutation-$name.bar-us.png"
+			local b="$work_root/mutation-$name.bar-ara.png"
+			extract_shot "$rf" "bar-us" "$a" || return 1
+			extract_shot "$rf" "bar-ara" "$b" || return 1
+			# The comparison must FAIL: the two crops are the same picture.
+			if "$project_root/scripts/clayos-c2-pngcheck" --compare 2e2e3c "$a" "$b" >/dev/null 2>&1; then
+				return 1
+			fi
+			return 0
+			;;
+		*)
+			return 1
+			;;
+		esac
+	}
+	extract_shot() { # report-file, shot-name, output-png
+		awk -v n="$2" '
+			$0 == "SHOT-BEGIN " n { inside = 1; next }
+			$0 == "SHOT-END " n   { inside = 0; next }
+			inside { print }
+		' "$1" 2>/dev/null | tr -d '\n' | base64 -d >"$3" 2>/dev/null
+		[ -s "$3" ]
+	}
 	local ok=0 broken=""
 	while IFS= read -r c; do
 		[ -n "$c" ] || continue
 		if grep -qF "CHECK FAIL $c ::" "$report"; then
 			broken="$broken $c"
+			ok=$((ok + 1))
+		elif host_check_failed "$c" "$report"; then
+			broken="$broken $c (on the host)"
 			ok=$((ok + 1))
 		else
 			printf 'mutation %s: %s was expected to FAIL and it did NOT\n' "$name" "$c"

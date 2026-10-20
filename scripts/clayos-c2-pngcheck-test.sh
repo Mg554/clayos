@@ -240,6 +240,66 @@ else
 	ok "a picture with TWO bar bands is NOT read as one band"
 fi
 
+# --- the COMPARE mode: two crops of a bar ---------------------------------------------
+# The layout indicator: two crops of the bar's right-hand part, one with one layout
+# active and one with the other. They must DIFFER (the indicator changed) and neither
+# may be the bar's flat background (the indicator is drawn in both).
+python3 -I - "$tmp" <<'PYEOF2'
+import struct, sys, zlib, os
+tmp = sys.argv[1]
+
+def chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+
+def write_png(path, w, h, rows):
+    raw = b"".join(b"\0" + row for row in rows)
+    out = b"\x89PNG\r\n\x1a\n"
+    out += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    out += chunk(b"IDAT", zlib.compress(raw, 6))
+    out += chunk(b"IEND", b"")
+    with open(path, "wb") as fh:
+        fh.write(out)
+
+w, h = 40, 30
+bar = bytes((0x2e, 0x2e, 0x3c)) * w
+light = bytes((0xe0, 0xe0, 0xe8))   # ONE pixel, three bytes
+
+def with_text(offset, width=4):
+    rows = []
+    for y in range(h):
+        row = bytearray(bar)
+        if 10 <= y < 18:
+            for x in range(offset, min(offset + width, w)):
+                row[x * 3:x * 3 + 3] = light
+        rows.append(bytes(row))
+    return rows
+
+write_png(os.path.join(tmp, "crop-en.png"), w, h, with_text(4))
+write_png(os.path.join(tmp, "crop-ar.png"), w, h, with_text(20))
+write_png(os.path.join(tmp, "crop-same.png"), w, h, with_text(4))
+write_png(os.path.join(tmp, "crop-flat.png"), w, h, [bar for _ in range(h)])
+print("comparison pictures written")
+PYEOF2
+
+if "$checker" --compare 2e2e3c "$tmp/crop-en.png" "$tmp/crop-ar.png" >/dev/null 2>&1; then
+	ok "two crops with a DIFFERENT indicator are read as a change"
+else
+	no "two crops with a DIFFERENT indicator are read as a change"
+fi
+
+if "$checker" --compare 2e2e3c "$tmp/crop-en.png" "$tmp/crop-same.png" >/dev/null 2>&1; then
+	no "two IDENTICAL crops are NOT read as a change"
+else
+	ok "two IDENTICAL crops are NOT read as a change"
+fi
+
+if "$checker" --compare 2e2e3c "$tmp/crop-flat.png" "$tmp/crop-ar.png" >/dev/null 2>&1; then
+	no "a FLAT crop (nothing drawn) is NOT read as a drawn indicator"
+else
+	ok "a FLAT crop (nothing drawn) is NOT read as a drawn indicator"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
