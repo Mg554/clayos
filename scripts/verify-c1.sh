@@ -223,7 +223,10 @@ for p in $OUR_PACKAGES; do
 	build_prefix=""
 	case "$p" in
 	clayos-desktop-config)
-		build_prefix="apt-get install -y --no-install-recommends config-package-dev >/dev/null 2>&1 && "
+		# apt-get update FIRST: the image carries no package lists ("E: Unable to locate
+		# package config-package-dev" without it), so the install has nothing to find
+		# until the lists are fetched.
+		build_prefix="apt-get update -qq >/dev/null 2>&1; apt-get install -y --no-install-recommends config-package-dev >/dev/null 2>&1 && "
 		;;
 	esac
 	if env_run --root -- bash -c "${build_prefix}cd /clayos/packages/$p && dpkg-buildpackage -us -uc -b" >"$tmp/build-$p.log" 2>&1; then
