@@ -433,14 +433,9 @@ artifacts="$work_root/artifacts"
 mkdir -p "$artifacts"
 extract_shot() { # report-file, shot-name, output-png
 	local rf=$1 name=$2 png=$3
-	# The guest names the shot after the FIRST graphics device it found, and the order it
-	# finds them in is not the order the host booted them: the virtio-gpu boot produced
-	# "SHOT-BEGIN std-vga" and the host looked for "SHOT-BEGIN virtio-gpu", found nothing,
-	# and wrote a 0-byte PNG. So the FIRST shot block in the report is taken, whatever it
-	# is called, and the name the guest used is reported beside it.
-	awk '
-		/^SHOT-BEGIN / { inside = 1; next }
-		/^SHOT-END /   { inside = 0; next }
+	awk -v n="$name" '
+		$0 == "SHOT-BEGIN " n { inside = 1; next }
+		$0 == "SHOT-END " n   { inside = 0; next }
 		inside { print }
 	' "$rf" 2>/dev/null | tr -d '\n' | base64 -d >"$png" 2>/dev/null
 	[ -s "$png" ]
