@@ -89,7 +89,11 @@ EOF
 		# does NOT break the AP: hostapd accepts wpa=9 and comes up anyway, so both
 		# Wi-Fi checks were right to pass. That mutation is kept and reported, not
 		# weakened.
-		sed -i "s|^psk='clayostest-psk'$|psk='short'|" "$clone/scripts/clayos-c2-selftest.sh"
+		# The pattern allows for leading whitespace: the assignment is INDENTED in the
+		# self-test, and a pattern that does not match is a mutation that changes
+		# nothing - which is the same trap the no-arabic mutation fell into, and the
+		# first version of this one fell into it too.
+		sed -i "s|^[[:space:]]*psk='clayostest-psk'$|psk='short'|" "$clone/scripts/clayos-c2-selftest.sh"
 		echo "wifi connects end to end"
 		echo "wifi rejects a wrong password"
 		;;
