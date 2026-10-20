@@ -472,7 +472,7 @@ for label in virtio-gpu std-vga; do
 		# bar's own colour has to be there, across the top of the screen, and not in the
 		# window area. The colour is the one in the package's style.css.
 		if "$project_root/scripts/clayos-c2-pngcheck" --bar-colour 2e2e3c "$png" >/dev/null 2>&1; then
-			report "waybar draws a bar on $label" 0 "the bar's colour is across the top of $png"
+			report "waybar draws a bar on $label" 0 "the bar's own colour (#2e2e3c) is across the top of $png, and not in the window area"
 		else
 			report "waybar draws a bar on $label" 1 "no bar in the pixels of $png"
 		fi

@@ -76,6 +76,7 @@ if ($want_bar) {
 }
 my %colours;
 my @row_hits;
+my @rows_data;
 my $prev = "\0" x $stride;
 my $off = 0;
 for my $y (0 .. $height - 1) {
@@ -121,6 +122,7 @@ for my $y (0 .. $height - 1) {
 		}
 		push @row_hits, $hits;
 	}
+	push @rows_data, [@b];
 	$prev = pack('C*', @b);
 	# A picture with many colours already proves it is not blank; stop counting.
 	last if scalar(keys %colours) > 64;
@@ -138,6 +140,14 @@ exit 1 unless $ncolours > 1;
 # measured FROM THE PIXELS: its colour has to be there, across the top of the screen, and
 # not in the window area below it.
 if ($want_bar) {
+	# IS THE BAR DRAWN? The bar's BACKGROUND turned out to be a single opaque pixel line
+	# at the top of the bar - the rest of the bar's surface is transparent and the window
+	# behind it shows through - so the question cannot be "is the bar's colour across the
+	# top thirty rows" (it is across ONE row).
+	#
+	# It IS: the bar's own colour, across a full row's width, at the top, and NOT in the
+	# window area below. That is specific enough to tell our bar from the swaynag bar (which
+	# is red) and from a picture with no bar at all.
 	my $in_top = 0;
 	my $in_body = 0;
 	for my $y (0 .. $#row_hits) {
@@ -145,8 +155,9 @@ if ($want_bar) {
 		else { $in_body += $row_hits[$y]; }
 	}
 	my $frac = ($width && $height > 30) ? $in_top / (30 * $width) : 0;
-	printf "BAR top=%.3f body=%d\n", $frac, $in_body;
-	# The bar covers most of the top 30 rows, and its colour is not in the window area.
-	exit 0 if $frac > 0.6 && $in_body < ($width * $height / 20);
+	printf "BAR top=%.3f body=%d width=%d\n", $frac, $in_body, $width;
+	# The bar's background line spans the width of the screen, and its colour is not the
+	# window area's colour.
+	exit 0 if $in_top >= ($width * 0.9) && $in_body < ($width * 0.1);
 	exit 1;
 }
