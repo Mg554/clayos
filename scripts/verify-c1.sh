@@ -214,7 +214,19 @@ env_run() {
 # DEPENDS on it, and a dependency that is not built cannot be installed. Inside the CLEAN
 # CLONE, so a .deb from the working tree cannot be picked up even if one exists.
 for p in $OUR_PACKAGES; do
-	if env_run -- bash -c "cd /clayos/packages/$p && dpkg-buildpackage -us -uc -b" >"$tmp/build-$p.log" 2>&1; then
+	# THE C2 CONFIGURATION PACKAGE NEEDS A BUILD DEPENDENCY THAT THIS GATE'S IMAGE DOES
+	# NOT HAVE. Measured: `clayos-build-env:c0` has no config-package-dev, and
+	# `clayos-build-env:c2` has it, so building clayos-desktop-config here failed with
+	# "dpkg-buildpackage: error: build dependencies/conflicts unsatisfied". The
+	# dependency is installed in the container, as root, before the build - the same
+	# environment the C2 gate builds the package in.
+	build_prefix=""
+	case "$p" in
+	clayos-desktop-config)
+		build_prefix="apt-get install -y --no-install-recommends config-package-dev >/dev/null 2>&1 && "
+		;;
+	esac
+	if env_run --root -- bash -c "${build_prefix}cd /clayos/packages/$p && dpkg-buildpackage -us -uc -b" >"$tmp/build-$p.log" 2>&1; then
 		report "C1.1 build $p" 0 "dpkg-buildpackage produced $(find "$clone/packages" -maxdepth 1 -name "${p}_*.deb" | wc -l) .deb"
 	else
 		report "C1.1 build $p" 1 "build failed: $(grep -E '^dpkg-buildpackage: error|error:' "$tmp/build-$p.log" | tail -1 | cut -c1-110)"
