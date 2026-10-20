@@ -110,12 +110,15 @@ EOF
 		echo "uninstall leaves no file behind"
 		;;
 	bad-config)
-		# A drop-in with a command sway does not know: the config is invalid, swaynag
-		# appears, and "sway config has no errors" must fail.
-		cat >"$clone/packages/clayos-desktop-config/etc/sway/config.d/99-clayos-mutation.conf" <<'EOF'
-# MUTATION: a command sway does not have.
-this-command-does-not-exist in sway
-EOF
+		# A command sway does not know, in the drop-in that is INSTALLED: the config is
+		# invalid, swaynag appears, and "sway config has no errors" must fail.
+		#
+		# It goes into 50-clayos.conf and not into a new file: the package's install
+		# list names the files it ships, so a NEW file in the source tree is never
+		# installed - the first version of this mutation was a NO-OP, and the check it
+		# was supposed to break passed.
+		printf '\n# MUTATION: a command sway does not have.\nthis-command-does-not-exist in sway\n' \
+			>>"$clone/packages/clayos-desktop-config/etc/sway/config.d/50-clayos.conf"
 		echo "sway config has no errors"
 		;;
 	solid-fill)
@@ -134,8 +137,23 @@ EOF
 		;;
 	no-locale)
 		# The locale is taken away: the session falls back to C and foot warns about it.
-		sed -i 's|^chroot_run update-locale LANG=C.UTF-8 LC_ALL=C.UTF-8|# MUTATION: no locale|' \
-			"$clone/scripts/c2-make-rootfs.sh"
+		#
+		# The first version of this mutation only removed the update-locale call, and it
+		# had NO effect: the session still had LANG=C.UTF-8, because the `locales`
+		# package's own postinst had written /etc/locale.conf, and systemd's system
+		# manager reads THAT file into the session's environment. So the locale is set to
+		# C in both places.
+		python3 - "$clone/scripts/c2-make-rootfs.sh" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "chroot_run update-locale LANG=C.UTF-8 LC_ALL=C.UTF-8"
+new = ("# MUTATION: the locale is C, not UTF-8.\n"
+       "chroot_run update-locale LANG=C LC_ALL=C\n"
+       "chroot_run sh -c 'printf \"LANG=C\\nLC_ALL=C\\n\" > /etc/locale.conf'")
+assert s.count(old) == 1
+open(p, "w").write(s.replace(old, new, 1))
+PYEOF
 		echo "session locale is UTF-8"
 		;;
 	no-arabic)
@@ -239,7 +257,12 @@ build_and_boot() { # mutation-name
 	#     DIAG sessions after login attempts :: 1 100 _greetd seat0 408 greeter tty7
 	#     DISPLAY DRIVERS bochs-drm,virtio_gpu
 	# so ONE boot, ONE graphics device - the same as the gate's.
-	timeout --kill-after=30 900 qemu-system-x86_64 \
+	# 1800 s, not the gate's 900: a MUTATED boot is slower than a clean one - the
+	# self-test's Wi-Fi section waits for an AP that the mutation broke, and the
+	# uninstall section installs and removes packages - and the first combined run was
+	# killed by the timeout in the middle of the self-test, so six of the twelve
+	# expected failures were "the check did not fail" for that reason alone.
+	timeout --kill-after=30 1800 qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot -snapshot \
 		-kernel "$kern" -initrd "$initrd" \
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
