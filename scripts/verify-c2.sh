@@ -236,7 +236,12 @@ boot_and_collect() { # out-file, seconds, gpu-label, extra-qemu-args...
 	# driver, which linux-image-amd64 carries.
 	local gpu_args=()
 	case "$label" in
-	virtio-gpu) gpu_args=(-device virtio-gpu-pci) ;;
+	# -vga none, because QEMU ADDS ITS DEFAULT VGA CARD unless it is told not to. The
+	# "virtio-gpu" boot had TWO GPUs (bochs-drm AND virtio_gpu), which is why the guest
+	# named its screenshot "std-vga", why the host could not find the picture it
+	# expected, and why the driver check failed - the check was RIGHT and the boot was
+	# wrong. One boot, ONE graphics device.
+	virtio-gpu) gpu_args=(-vga none -device virtio-gpu-pci) ;;
 	std-vga) gpu_args=(-vga std) ;;
 	*) gpu_args=(-vga std) ;;
 	esac
@@ -350,11 +355,12 @@ if [ -s "$report_file" ]; then
 	# byte-identical and nothing proved the second boot ran on VGA. The guest
 	# reports its DRM drivers and the host compares them with the label it booted:
 	# a virtio-gpu boot must have virtio_gpu among them.
-	got_drivers=$(grep -m1 '^DISPLAY DRIVERS ' "$report_file" 2>/dev/null | sed 's/^DISPLAY DRIVERS //')
-	case ",$got_drivers," in
-	*virtio_gpu,*) report "the display driver is the one this boot asked for" 0 "the guest has $got_drivers, which includes virtio_gpu" ;;
-	*) report "the display driver is the one this boot asked for" 1 "the guest has ${got_drivers:-none}, which does not include virtio_gpu" ;;
-	esac
+	got_drivers=$(grep -m1 '^DISPLAY DRIVERS ' "$report_file" 2>/dev/null | sed 's/^DISPLAY DRIVERS //; s/,$//')
+	if [ "$got_drivers" = "virtio_gpu" ]; then
+		report "the display driver is the one this boot asked for" 0 "the guest has exactly one graphics driver, virtio_gpu"
+	else
+		report "the display driver is the one this boot asked for" 1 "the guest has ${got_drivers:-none}, and this boot asked for exactly one driver, virtio_gpu"
+	fi
 	grep -E '^CHECK (PASS|FAIL)' "$report_file" | while read -r _ verdict name _; do
 		detail=$(grep -F "CHECK $verdict $name ::" "$report_file" | head -1 | sed 's/.*:: //')
 		printf '  %-4s %-42s %s\n' "$verdict" "$name" "$detail"
@@ -402,11 +408,12 @@ if [ -f "$image" ]; then
 	: >"$report_file_vga"
 	boot_and_collect "$report_file_vga" "$report_time" std-vga
 	if [ -s "$report_file_vga" ]; then
-		got_drivers=$(grep -m1 '^DISPLAY DRIVERS ' "$report_file_vga" 2>/dev/null | sed 's/^DISPLAY DRIVERS //')
-		case ",$got_drivers," in
-		*bochs-drm,*) report "the display driver is the one this boot asked for (std VGA)" 0 "the guest has $got_drivers, which includes bochs-drm" ;;
-		*) report "the display driver is the one this boot asked for (std VGA)" 1 "the guest has ${got_drivers:-none}, which does not include bochs-drm" ;;
-		esac
+		got_drivers=$(grep -m1 '^DISPLAY DRIVERS ' "$report_file_vga" 2>/dev/null | sed 's/^DISPLAY DRIVERS //; s/,$//')
+		if [ "$got_drivers" = "bochs-drm" ]; then
+			report "the display driver is the one this boot asked for (std VGA)" 0 "the guest has exactly one graphics driver, bochs-drm"
+		else
+			report "the display driver is the one this boot asked for (std VGA)" 1 "the guest has ${got_drivers:-none}, and this boot asked for exactly one driver, bochs-drm"
+		fi
 		grep -E '^CHECK (PASS|FAIL)' "$report_file_vga" | grep -E 'screenshot' |
 			while read -r _ verdict name _; do
 			detail=$(grep -F "CHECK $verdict $name ::" "$report_file_vga" | head -1 | sed 's/.*:: //')

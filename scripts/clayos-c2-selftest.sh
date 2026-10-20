@@ -474,8 +474,12 @@ elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' 
 			sleep 1
 		done
 	fi
-	# AND waybar's OWN verdict: waybar is exec'd by sway, so it inherits sway's stderr and
-	# lands in the same journal. A config waybar rejected says so there.
+	# AND waybar's OWN WORDS. waybar is exec'd by sway, so it inherits sway's stderr and
+	# lands in the same journal, and a bar that did not draw itself says why there. The
+	# lines are quoted, not summarised, because four guesses about the cause were made
+	# before anyone read them.
+	waybar_journal=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -i waybar | tail -6 | tr '\n' ' ' | cut -c1-600)
+	diag "waybar's own words" "${waybar_journal:-waybar said nothing at all}"
 	waybar_errors=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -c '\[error\]' || true)
 	case "$active_layout" in
 	*Arabic*)
