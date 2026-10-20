@@ -224,6 +224,14 @@ build_and_boot() { # mutation-name
 	wait_for_previous_boot
 	# ONE QEMU AT A TIME, with the same hard timeout the gate uses, and a snapshot so a
 	# crash cannot damage the image.
+	#
+	# -vga none, because QEMU ADDS ITS DEFAULT VGA CARD unless it is told not to, and the
+	# gate's first boot says why: with two graphics devices the guest's greeter lands on
+	# tty7 instead of tty1, the self-test's login never reaches it, and the mutation
+	# measures a boot that failed to log in. Measured, in the first combined run:
+	#     DIAG sessions after login attempts :: 1 100 _greetd seat0 408 greeter tty7
+	#     DISPLAY DRIVERS bochs-drm,virtio_gpu
+	# so ONE boot, ONE graphics device - the same as the gate's.
 	timeout --kill-after=30 900 qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot -snapshot \
 		-kernel "$kern" -initrd "$initrd" \
@@ -233,7 +241,7 @@ build_and_boot() { # mutation-name
 		-chardev "file,id=clayoscred,path=$work_root/mutation-pass" \
 		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
-		-device virtio-gpu-pci \
+		-vga none -device virtio-gpu-pci \
 		-drive "file=$clone/build/c2.img,if=virtio,format=raw" \
 		>"$work_root/mutation-$name.console.log" 2>&1 &
 	local qpid=$!
