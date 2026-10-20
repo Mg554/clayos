@@ -20,7 +20,11 @@
     "spacing": 6,
     "modules-left": ["sway/workspaces", "sway/mode"],
     "modules-center": ["clock"],
-    "modules-right": ["pulseaudio", "network", "cpu", "memory", "battery", "sway/language", "tray"],
+    // NO TRAY MODULE. The tray module waits for a StatusNotifierWatcher to appear, and in
+    // this session there is none: waybar logged one line and then nothing, which is what a
+    // module blocked in a D-Bus wait looks like. There is no system tray to show here, so
+    // the module is not started at all.
+    "modules-right": ["pulseaudio", "network", "cpu", "memory", "battery", "sway/language"],
 
     "sway/workspaces": { "disable-scroll": true },
     "clock": {
@@ -62,5 +66,4 @@
         "on-click": "swaymsg input type:keyboard xkb_switch_layout next"
     },
 
-    "tray": { "spacing": 6 }
 }

@@ -1004,6 +1004,8 @@ HOSTAPD
 			ping_out=$(ping -c 3 -W 3 -I "$wlan1" 10.42.0.1 2>&1 | tail -2 | tr '\n' ' ')
 		fi
 		diag "wifi" "lease=${lease:-none} ping_rc=$ping_rc ping=${ping_out:-none}"
+		diag "wifi" "NM on the connection: $(journalctl -u NetworkManager -b -o cat --no-pager 2>/dev/null | grep -iE 'wlan1|activat|4-way|handshake' | tail -6 | tr '\n' ' ' | cut -c1-600)"
+		diag "wifi" "hostapd on the client: $(grep -aiE 'STA |assoc|deauth|handshake' /tmp/hostapd.log 2>/dev/null | tail -5 | tr '\n' ' ' | cut -c1-400)"
 		if [ -n "$lease" ] && [ "$ping_rc" -eq 0 ]; then
 			wifi_ok=1
 			check "wifi connects end to end" 0 "NetworkManager got lease $lease on $wlan1 and pinged the AP at 10.42.0.1 (ping exit status 0)"

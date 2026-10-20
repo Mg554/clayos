@@ -22,4 +22,14 @@
 # The configuration is CLAYOS's own (/etc/sway/config.clayos) and not Debian's: Debian's bar
 # block has a status_command that sway 1.9 rejects as a format string, and a drop-in cannot
 # reach the default bar. That file says why, in full.
-exec systemd-cat -t sway -- env WLR_RENDERER=pixman sway -c /etc/sway/config.clayos --unsupported-gpu "$@"
+#
+# DBUS_SESSION_BUS_ADDRESS, because a session bus is what a GTK application waits for.
+# waybar logged ONE line ("Using configuration file ...") and then nothing: no "Using CSS
+# file", no "Bar configured". It was stuck in start-up, not erroring, and a GTK application
+# with no session bus tries to AUTOLAUNCH one and waits for it. A greetd session has no
+# session bus of its own - there is no display manager to start one - but the systemd USER
+# bus is there (pam_systemd opened the user session), and it IS a session bus. The same
+# trick the portal needs, for the same reason.
+exec systemd-cat -t sway -- env WLR_RENDERER=pixman \
+	DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus" \
+	sway -c /etc/sway/config.clayos --unsupported-gpu "$@"
