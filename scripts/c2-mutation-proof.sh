@@ -80,6 +80,19 @@ EOF
 		sed -i 's|"sway/language", ||' "$clone/packages/clayos-desktop-config/usr/share/clayos/waybar/config.jsonc"
 		echo "the layout indicator changes on the bar"
 		;;
+	broken-ap-passphrase)
+		# The AP cannot start: hostapd refuses a WPA passphrase shorter than eight
+		# characters, so the AP is never up, the client's scan finds nothing, and both
+		# Wi-Fi checks have to fail by name.
+		#
+		# This is a NEW mutation, and it is here because the `broken-hostapd` mutation
+		# does NOT break the AP: hostapd accepts wpa=9 and comes up anyway, so both
+		# Wi-Fi checks were right to pass. That mutation is kept and reported, not
+		# weakened.
+		sed -i "s|^psk='clayostest-psk'$|psk='short'|" "$clone/scripts/clayos-c2-selftest.sh"
+		echo "wifi connects end to end"
+		echo "wifi rejects a wrong password"
+		;;
 	broken-hostapd)
 		# The AP cannot start: the Wi-Fi checks must BOTH fail, and the "rejects a wrong
 		# password" one must say "not measured" rather than pass on a network that is not
