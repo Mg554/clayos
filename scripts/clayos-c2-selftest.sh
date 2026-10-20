@@ -89,7 +89,7 @@ if [ "$tuigreet_running" = yes ]; then
 	# while greetd's session is on tty1 -- and writing to a terminal nobody is reading is
 	# exactly how six login attempts can fail without a single PAM line being logged.
 	tui_pid=$(pgrep -x tuigreet | head -1)
-	diag "tuigreet fds" "$(ls -l "/proc/$tui_pid/fd/" 2>/dev/null | awk 'NR>1{printf "%s->%s ", $9, $11}' | head -c 400)"
+	diag "tuigreet fds" "$(find "/proc/$tui_pid/fd/" -maxdepth 1 -type l -printf '%p -> %l\n' 2>/dev/null | head -c 400)"
 	w1=$(printf 'X' >/dev/tty1 2>&1; printf 'rc=%s' "$?")
 	w0=$(printf 'X' >/dev/tty0 2>&1; printf 'rc=%s' "$?")
 	diag "tty writability" "write to /dev/tty1: $w1; write to /dev/tty0: $w0"
@@ -238,13 +238,15 @@ done
 #     BACKEND, so it fails on "Failed to start a DRM session" even for a perfect config.)
 #   * no swaynag process in the session: the bar is the thing the user sees.
 if pgrep -x sway >/dev/null 2>&1; then
-	swaysock=$(ls /run/user/1000/sway-ipc.*.sock 2>/dev/null | head -1)
+	swaysock=$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
 	if [ -n "$swaysock" ]; then
 		config_json=$(setpriv --reuid=1000 --regid=1000 --init-groups \
 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" swaymsg -t get_config 2>&1) || true
 		# The reply is a JSON OBJECT with the config and whether it is valid; some sway
 		# versions wrap it in an array, so both are tried.
-		config_valid=$(printf '%s' "$config_json" | jq -r '
+		# shellcheck disable=SC2034
+	# config_valid is read by the check below, in a different scope.
+	config_valid=$(printf '%s' "$config_json" | jq -r '
 			if type == "array" then .[0] else . end
 			| if has("valid") then (.valid | tostring) else "unknown" end' 2>/dev/null)
 		swaynag_count=$(pgrep -x swaynag 2>/dev/null | wc -l)
@@ -370,7 +372,7 @@ if [ -n "$sway_pid" ] && [ -r "/proc/$sway_pid/environ" ]; then
 	# `locale charmap` is the question that matters, because it is what a program asks.
 	charmap=$(setpriv --reuid=1000 --regid=1000 --init-groups \
 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
-		$(printf '%s' "$session_env" | tr '\n' ' ') locale charmap 2>/dev/null | tr -d '\r\n')
+		"$(printf '%s' "$session_env" | tr '\n' ' ')" locale charmap 2>/dev/null | tr -d '\r\n')
 	# AND foot must not have warned about the locale. foot's warning was in the
 	# screenshot: "warning: foot: 'C' is not a UTF-8 locale, falling back to 'C.UTF-8'".
 	# The foot's stderr is read AFTER the foot has had time to write it, and a warning in
@@ -411,7 +413,7 @@ diag "the bar processes at the start" "${bar_waybar} waybar, ${bar_swaybar} sway
 if pgrep -x foot >/dev/null 2>&1; then
 	diag "foot check" "foot process found, checking sway tree"
 	# Verify the window exists in sway's tree with app_id "foot" - run as clayos user
-	swaysock=$(ls /run/user/1000/sway-ipc.*.sock 2>/dev/null | head -1)
+	swaysock=$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
 	if [ -n "$swaysock" ]; then
 		if setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" -t get_tree -r 2>&1 			| jq -e '.. | objects | select(.app_id? == "foot")' >/dev/null 2>&1; then
 			check "foot window opens in the session" 0 "foot process running and a foot window present in sway tree"
@@ -717,7 +719,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 	#   scripts/clayos-c2-selftest.sh:154: running_layouts=$(su -c 'swaymsg -t get_inputs' clayos
 	# sway's IPC socket is a unix socket in the user's runtime directory and root may open it
 	# directly; the only thing `su` was hiding is the SWAYSOCK environment variable.
-	swaysock=$(ls /run/user/*/sway-ipc.*.sock 2>/dev/null | head -1)
+	swaysock=$(find /run/user -maxdepth 2 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
 	if [ -n "$swaysock" ]; then
 		running_layouts=$(SWAYSOCK="$swaysock" swaymsg -t get_inputs 2>/dev/null |
 			tr ',' '\n' | grep -o '"xkb_layout":"[^"]*"' | head -1)
@@ -758,7 +760,7 @@ layout_switch_to() { # a shell pattern for the layout's name
 	local i
 	for i in 1 2 3 4; do
 		case "$(layout_name)" in
-		$1) return 0 ;;
+		"$1") return 0 ;;
 		esac
 		layout_switch
 	done
@@ -774,7 +776,7 @@ layout_switch_to() { # a shell pattern for the layout's name
 # Use jq to parse sway's JSON (supervisor hint C2-11).
 if pgrep -x sway >/dev/null 2>&1; then
 	# Find sway IPC socket for the clayos user
-	swaysock=$(ls /run/user/1000/sway-ipc.*.sock 2>/dev/null | head -1)
+	swaysock=$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
 	if [ -n "$swaysock" ]; then
 		diag "layout switch socket" "using $swaysock"
 		# Get initial active layout name using jq (supervisor hint C2-11)
@@ -797,12 +799,13 @@ if pgrep -x sway >/dev/null 2>&1; then
 		# layout on the bar, and the picture is the evidence, so the layout is put back
 		# to Arabic - by switching, the same way a person switches it.
 		switched_to_arabic=no
-		for try in 1 2 3 4; do
+		# shellcheck disable=SC2034
+	for try in 1 2 3 4; do
 			cur=$(setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" -t get_inputs -r 2>&1 			| jq -r '[.[] | select(.type=="keyboard")][0].xkb_active_layout_name // empty' 2>/dev/null) || cur=""
 			case "$cur" in
 			*Arab*|*arab*) switched_to_arabic=yes; break ;;
 			esac
-			setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" input type:keyboard xkb_switch_layout next 2>&1 >/dev/null || true
+			setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" input type:keyboard xkb_switch_layout next >/dev/null 2>&1 || true
 			sleep 1
 		done
 		diag "the layout when the picture is taken" "${cur:-unknown} (arabic: $switched_to_arabic)"
@@ -822,7 +825,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 		# contains the indicator and nothing else that moves.
 		crop_x=1240
 		crop_w=40
-		crop_display=$(ls /run/user/1000/wayland-* 2>/dev/null | head -1)
+		crop_display=$(find /run/user/1000 -maxdepth 1 -name 'wayland-*' 2>/dev/null | head -1)
 		crop_display=${crop_display##*/}
 		bar_crop() { # output file
 			rm -f "$1"
@@ -885,6 +888,7 @@ for card in /sys/class/drm/card*/device; do
 	*) gpu_names="$gpu_names vendor-$vendor" ;;
 	esac
 done
+# shellcheck disable=SC2034
 gpu_name=$(printf '%s' "$gpu_names" | tr -d ' ')
 say "graphics devices: ${gpu_names:-none}"
 
@@ -916,7 +920,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 	#     err: wayland.c:1668: failed to connect to wayland; no compositor running?
 	# The stderr is captured so the locale check can SEE the warning instead of assuming
 	# there is none.
-	swaysock=$(ls /run/user/1000/sway-ipc.*.sock 2>/dev/null | head -1)
+	swaysock=$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
 	setpriv --reuid=1000 --regid=1000 --init-groups \
 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="${swaysock:-}" \
 		swaymsg exec "foot sh -c \"$arabic_cmd\" 2>/tmp/clayos-foot-stderr.log" >/dev/null 2>&1 &
@@ -948,6 +952,9 @@ if pgrep -x sway >/dev/null 2>&1; then
 	# screenshot. The supervisor will look for joined, right-to-left Arabic in the PNG.
 	arabic_notification=no
 	if [ -n "$swaysock" ]; then
+		# The single quotes are deliberate: $1 is the Arabic line, passed as an
+		# argument to the shell inside.
+		# shellcheck disable=SC2016
 		setpriv --reuid=1000 --regid=1000 --init-groups \
 			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
 			sh -c 'notify-send --app-name=CLAYOS "CLAYOS" "$1"' sh "$arabic_line" >/dev/null 2>&1 || true
@@ -982,7 +989,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 	fi
 	diag "the waybar processes" "$(for wp in $(pgrep -x waybar 2>/dev/null); do printf '[%s ppid=%s] ' "$wp" "$(awk '{print $4}' "/proc/$wp/stat" 2>/dev/null)"; tr '\0' ' ' <"/proc/$wp/cmdline" 2>/dev/null; printf ' '; done | cut -c1-400)"
 	diag "the sway processes" "$(for sp in $(pgrep -x sway 2>/dev/null); do printf '[%s ppid=%s] ' "$sp" "$(awk '{print $4}' "/proc/$sp/stat" 2>/dev/null)"; tr '\0' ' ' <"/proc/$sp/cmdline" 2>/dev/null | cut -c1-60; printf ' '; done | cut -c1-400)"
-	diag "the sway sockets" "$(ls -1 /run/user/1000/sway-ipc.*.sock 2>/dev/null | tr '\n' ' ')"
+	diag "the sway sockets" "$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | tr '\n' ' ')"
 	diag "the greetd sessions" "$(loginctl list-sessions --no-legend 2>/dev/null | tr '\n' ' ')"
 	diag "the user manager's waybar units" "$(setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/home/clayos XDG_RUNTIME_DIR=/run/user/1000 systemctl --user list-units --all --no-legend 2>/dev/null | grep -i waybar | tr '\n' ' ')"
 	# AND THE PRODUCT'S WAYBAR MUST BE ABLE TO REACH SWAY'S IPC: the language module
@@ -1002,7 +1009,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 
 	# WAYLAND_DISPLAY, named explicitly: grim looks for $XDG_RUNTIME_DIR/wayland-1 by
 	# default, and the socket is not always called that.
-	wl_display=$(ls /run/user/1000/wayland-* 2>/dev/null | head -1)
+	wl_display=$(find /run/user/1000 -maxdepth 1 -name 'wayland-*' 2>/dev/null | head -1)
 	wl_display=${wl_display##*/}
 	# The path is POSITIONAL: grim's -o is for something else, and `grim -o /tmp/x.png`
 	# says "unknown output '/tmp/x.png'" and writes nothing.
@@ -1192,8 +1199,8 @@ HOSTAPD
 		done
 		diag "wifi" "wlan1 state after waiting: ${wlan_state:-unknown}"
 		diag "wifi" "device list: $(nmcli -t -f DEVICE,TYPE,STATE device status 2>&1 | tr '\n' ' ')"
-		diag "wifi" "wpa_supplicant: $(systemctl is-active wpa_supplicant 2>&1); the D-Bus service: $(ls /usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service 2>/dev/null || echo MISSING); the binary: $(ls -l /usr/sbin/wpa_supplicant 2>/dev/null | awk '{print $NF}' || echo MISSING)"
-		diag "wifi" "NM's wifi plugin: $(ls /usr/lib/*/NetworkManager/*/libnm-device-plugin-wifi.so 2>/dev/null | head -1 || echo MISSING); the NM journal: $(journalctl -u NetworkManager -b -o cat --no-pager 2>/dev/null | grep -iE 'wpa|plugin|wifi' | tail -4 | tr '\n' ' ')"
+		diag "wifi" "wpa_supplicant: $(systemctl is-active wpa_supplicant 2>&1); the D-Bus service: $(find /usr/share/dbus-1/system-services -maxdepth 1 -name 'fi.w1.wpa_supplicant1.service' 2>/dev/null || echo MISSING); the binary: $(find /usr/sbin -maxdepth 1 -name 'wpa_supplicant' 2>/dev/null || echo MISSING)"
+		diag "wifi" "NM's wifi plugin: $(find /usr/lib -maxdepth 5 -name 'libnm-device-plugin-wifi.so' 2>/dev/null | head -1 || echo MISSING); the NM journal: $(journalctl -u NetworkManager -b -o cat --no-pager 2>/dev/null | grep -iE 'wpa|plugin|wifi' | tail -4 | tr '\n' ' ')"
 		# SCAN, AND LOOK AT WHAT THE SCAN FOUND. "No network with name 'clayos-test'
 		# found" is nmcli saying the SSID is not in its cache, which is a DIFFERENT
 		# failure from "not a Wi-Fi device" -- the radio is usable now and the beacons

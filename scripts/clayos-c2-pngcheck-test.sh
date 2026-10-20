@@ -128,10 +128,10 @@ for colourtype, nch, name in ((2, 3, "rgb"), (6, 4, "rgba")):
             fh.write(b"".join(rows))
 print("pictures written")
 PYEOF
-if [ $? -ne 0 ]; then
-	no "the test pictures were written"
-else
+if [ -s "$tmp/rgb-none.png" ]; then
 	ok "the test pictures were written"
+else
+	no "the test pictures were written"
 fi
 
 # --- decode them and compare EVERY pixel ------------------------------------------------

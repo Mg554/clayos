@@ -68,6 +68,12 @@ qemu_pid=""
 image=""
 report_time=900
 
+# shellcheck disable=SC2317
+# SC2317 is a false positive here and ONLY here: shellcheck cannot see that this function
+# is invoked by the traps below, so it reports the body as unreachable. The alternative -
+# removing the trap - would leave a clone, a 4 GB image and the whole temp tree on the
+# host whenever the gate is interrupted, which is a real cost on a 24/7 server. The
+# finding is suppressed, the gate is not relaxed, and the reason is recorded here.
 cleanup() { # exit-code, 128+signal
 	local rc=$1
 	# ONE qemu, named and matched by PID: never by pattern, because the pattern can match the
@@ -273,8 +279,8 @@ boot_and_collect() { # out-file, seconds, gpu-label, extra-qemu-args...
 	local out=$1 secs=$2 label=$3
 	shift 3
 	local kern initrd
-	kern=$(ls "$clone"/build/rootfs/boot/vmlinuz-* 2>/dev/null | head -1)
-	initrd=$(ls "$clone"/build/rootfs/boot/initrd.img-* 2>/dev/null | head -1)
+	kern=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | head -1)
+	initrd=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | head -1)
 	if [ -z "$kern" ] || [ -z "$initrd" ]; then
 		printf 'no kernel or initrd in the staged tree\n' >"$out"
 		return 1
@@ -427,7 +433,6 @@ if [ -s "$report_file" ]; then
 	# scripts/c2-parse-report.sh. A copy of the rule in the gate and a copy in a test
 	# drift apart, and the drift is invisible - the test would be green over a gate that
 	# reads a failure as a pass.
-	report_names=$("$project_root/scripts/c2-parse-report.sh" --names "$report_file")
 	dupes=$("$project_root/scripts/c2-parse-report.sh" --duplicates "$report_file")
 	if [ -n "$dupes" ]; then
 		report "every guest check is named once" 1 "the guest reported these names more than once: $(printf '%s' "$dupes" | tr '\n' ' ')"
@@ -568,7 +573,7 @@ sleep 1
 if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
 	report "C2.9 no qemu left running" 1 "qemu pid $qemu_pid is still running"
 else
-	report "C2.9 no qemu left running" 0 "no qemu started by this gate is still running"
+	report "C2.9 no qemu left running" 0 "no qemu started by this gate is still running (there were ${qemu_before} qemu processes before the run)"
 fi
 
 containers_after=$(docker ps -a --format '{{.Names}}' | LC_ALL=C sort)

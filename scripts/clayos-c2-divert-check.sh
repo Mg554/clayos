@@ -48,8 +48,7 @@ diversions() { in_chroot dpkg-divert --list 2>/dev/null | grep -c clayos || true
 # "the reinstall never displaced anything, so the admin edited greetd's own file".
 trace() { # label
 	printf 'TRACE %s\n' "$1"
-	printf '  %s\n' "$(ls -l "$root/etc/greetd/" 2>/dev/null | tail -n +2 |
-		awk '{printf "%s(%s) %s ", $9, $5, $10, $11}')"
+	printf '  %s\n' "$(find "$root/etc/greetd/" -maxdepth 1 -printf '%f(%s) %l ' 2>/dev/null)"
 	printf '  divert: %s\n' "$(in_chroot dpkg-divert --list 2>/dev/null | grep clayos || echo none)"
 }
 
@@ -59,21 +58,21 @@ cp "$deb" "$root/tmp/clayos-pkgs/"
 in_chroot apt-get install -y --no-install-recommends ./tmp/clayos-pkgs/"$(basename "$deb")" >/dev/null 2>&1
 # apt with DPKG_ROOT out of the picture: undo nothing, we want it INSTALLED.
 
-greetd_deb=$(ls "$root"/var/cache/apt/archives/greetd_*.deb 2>/dev/null | head -1)
+greetd_deb=$(find "$root/var/cache/apt/archives" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | head -1)
 if [ -z "$greetd_deb" ]; then
 	# apt cleaned the cache (Docker images do); ask apt for the file again.
 	in_chroot apt-get download -y greetd >/dev/null 2>&1
-	greetd_deb=$(ls "$root"/greetd_*.deb 2>/dev/null | head -1)
+	greetd_deb=$(find "$root" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | head -1)
 fi
 if [ -z "$greetd_deb" ]; then
 	check "greetd reference available" 1 "greetd_*.deb not found in the staged tree"
 	exit 1
 fi
 ref=$(dpkg-deb --fsys-tarfile "$greetd_deb" | tar -xO ./etc/greetd/config.toml 2>/dev/null | sha256sum | cut -d' ' -f1)
-[ -n "$ref" ] && [ "$ref" != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ] || {
+if [ -z "$ref" ] || [ "$ref" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ]; then
 	check "greetd reference available" 1 "greetd's config.toml is not in its .deb (empty tar entry?)"
 	exit 1
-}
+fi
 check "greetd reference available" 0 "greetd's own /etc/greetd/config.toml sha256=${ref:0:16}… read out of $(basename "$greetd_deb")"
 
 trace "after install"
@@ -110,8 +109,11 @@ if [ "$rc_remove" -eq 0 ] && [ "$after" = "$ref" ]; then
 else
 	check "remove restores greetd byte for byte" 1 "dpkg --remove rc=$rc_remove, sha256=$after expected $ref (${n} clayos diversion(s) left)"
 fi
-[ "$n" -eq 0 ] && check "remove leaves no clayos diversion" 0 "dpkg-divert --list has no clayos entry" ||
+if [ "$n" -eq 0 ]; then
+	check "remove leaves no clayos diversion" 0 "dpkg-divert --list has no clayos entry"
+else
 	check "remove leaves no clayos diversion" 1 "dpkg-divert --list still has $n clayos entry/entries"
+fi
 
 # --- 3. reinstall, admin edit, then purge ------------------------------------------
 # The path handed to dpkg is the one INSIDE the chroot. This was "$root/tmp/clayson-pkgs/..."
@@ -123,7 +125,7 @@ fi
 in_chroot dpkg --install "/tmp/clayos-pkgs/$(basename "$deb")" >"$root/../install.log" 2>&1
 rc_install=$?
 trace "after reinstall (dpkg --install rc=$rc_install: $(tail -1 "$root/../install.log" 2>/dev/null))"
-if [ "$rc_install" -ne 0 ] || [ -n "$(in_chroot dpkg-divert --list 2>/dev/null | grep clayos)" ]; then
+if [ "$rc_install" -ne 0 ] || in_chroot dpkg-divert --list 2>/dev/null | grep -q clayos; then
 	check "reinstall displaces again" 0 "rc=$rc_install, $(in_chroot dpkg-divert --list 2>/dev/null | grep clayos)"
 else
 	check "reinstall displaces again" 1 "dpkg --install rc=$rc_install and no diversion is registered, so nothing after this point can be measured: $(tail -1 "$root/../install.log" 2>/dev/null)"
@@ -134,9 +136,11 @@ fi
 printf '# edited by the administrator\n' >>"$root/etc/greetd/config.toml"
 trace "after admin edit"
 edited=$(sha "$root/etc/greetd/config.toml")
-[ "$edited" != "$ref" ] && [ "$edited" != "$installed" ] &&
-	check "admin edit reaches the live config" 0 "the edit landed in /etc/greetd/config.toml (${edited:0:16}…)" ||
+if [ "$edited" != "$ref" ] && [ "$edited" != "$installed" ]; then
+	check "admin edit reaches the live config" 0 "the edit landed in /etc/greetd/config.toml (${edited:0:16}…)"
+else
 	check "admin edit reaches the live config" 1 "the edit did not change the live file (${edited:0:16}…)"
+fi
 
 in_chroot dpkg --purge clayos-desktop-config >"$root/../purge.log" 2>&1
 rc_purge=$?
@@ -148,8 +152,11 @@ if [ "$rc_purge" -eq 0 ] && [ "$after" = "$ref" ]; then
 else
 	check "purge after admin edit restores greetd" 1 "dpkg --purge rc=$rc_purge, sha256=$after expected $ref (${n} clayos diversion(s) left)"
 fi
-[ "$n" -eq 0 ] && check "purge leaves no clayos diversion" 0 "dpkg-divert --list has no clayos entry" ||
+if [ "$n" -eq 0 ]; then
+	check "purge leaves no clayos diversion" 0 "dpkg-divert --list has no clayos entry"
+else
 	check "purge leaves no clayos diversion" 1 "dpkg-divert --list still has $n clayos entry/entries"
+fi
 
 # A login screen is the point of the whole exercise: greetd must still find a config file.
 if [ -s "$root/etc/greetd/config.toml" ]; then

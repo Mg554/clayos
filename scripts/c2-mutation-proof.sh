@@ -238,6 +238,9 @@ build_and_boot() { # mutation-name
 		# in-build-env.sh --repo binds the clone at /clayos, so /clayos IS the mutated
 		# tree, and the packages and the image are built from it. (Running the build on
 		# the host would need a chroot and a root that the host does not give.)
+		# shellcheck disable=SC2016
+		# The single quotes are deliberate: the script inside the container expands $p
+		# itself, and the variable here is the HOST's path to the clone.
 		"$clone/scripts/in-build-env.sh" --root --image "${CLAYOS_BUILD_IMAGE:-clayos-build-env:c2}" \
 			--repo "$clone" -- bash -c '
 				cd /clayos || exit 1
@@ -260,8 +263,8 @@ build_and_boot() { # mutation-name
 
 	local report="$work_root/mutation-$name.report.txt"
 	local kern initrd
-	kern=$(ls "$clone"/build/rootfs/boot/vmlinuz-* 2>/dev/null | head -1)
-	initrd=$(ls "$clone"/build/rootfs/boot/initrd.img-* 2>/dev/null | head -1)
+	kern=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | head -1)
+	initrd=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | head -1)
 	: >"$report"
 	wait_for_previous_boot
 	# ONE QEMU AT A TIME, with the same hard timeout the gate uses, and a snapshot so a

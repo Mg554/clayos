@@ -136,6 +136,9 @@ printf '%s: %s in %s (repo %s, as %s)\n' "$PROG" "$*" "$name" "$repo" "$run_as" 
 # The wrapper also exports CLAYOS_HOST_UID/GID, because scripts that chown their OWN output
 # (c2-make-rootfs.sh) read those names. One source of truth, two spellings.
 if [ "$run_as" = root ]; then
+	# shellcheck disable=SC2016
+	# The single quotes are deliberate: the wrapper expands $HOST_UID and $HOST_GID
+	# INSIDE the container, where they are set.
 	wrapper=(bash -c 'trap "chown -R $HOST_UID:$HOST_GID /clayos" EXIT; export CLAYOS_HOST_UID="$HOST_UID" CLAYOS_HOST_GID="$HOST_GID"; "$@"' bash)
 else
 	wrapper=()

@@ -51,15 +51,25 @@ CHECK PASS greetd active :: greetd.service is active
 EOF
 
 got=$("$parser" --result "$tmp/one-pass.txt" "greetd active")
-[ "$got" = "PASS" ] && ok "a report with one PASS reads as PASS" || no "a report with one PASS reads as PASS (got '$got')"
+if [ "$got" = "PASS" ]; then
+	ok "a report with one PASS reads as PASS"
+else
+	no "a report with one PASS reads as PASS (got '$got')"
+fi
 
 got=$("$parser" --duplicates "$tmp/one-pass.txt")
-[ -z "$got" ] && ok "a report with no repeated name has no duplicates" || no "a report with no repeated name has no duplicates (got '$got')"
+if [ -z "$got" ]; then
+	ok "a report with no repeated name has no duplicates"
+else
+	no "a report with no repeated name has no duplicates (got '$got')"
+fi
 
 got=$("$parser" --names "$tmp/one-pass.txt" | tr '\n' ',')
-[ "$got" = "greeter account exists,greetd active," ] &&
-	ok "the names are listed in the order they were reported" ||
+if [ "$got" = "greeter account exists,greetd active," ]; then
+	ok "the names are listed in the order they were reported"
+else
 	no "the names are listed in the order they were reported (got '$got')"
+fi
 
 # --- a report with BOTH a PASS and a FAIL for the same name -----------------------------
 # This is the case the supervisor named: the gate used to read it as a PASS, because it
@@ -70,25 +80,33 @@ CHECK FAIL sway config has no errors :: there is an error line
 EOF
 
 got=$("$parser" --result "$tmp/pass-and-fail.txt" "sway config has no errors")
-[ "$got" = "FAIL" ] &&
-	ok "a FAIL wins over a PASS for the same name" ||
+if [ "$got" = "FAIL" ]; then
+	ok "a FAIL wins over a PASS for the same name"
+else
 	no "a FAIL wins over a PASS for the same name (got '$got')"
+fi
 
 got=$("$parser" --duplicates "$tmp/pass-and-fail.txt")
-[ "$got" = "sway config has no errors" ] &&
-	ok "the name reported twice is reported as a duplicate" ||
+if [ "$got" = "sway config has no errors" ]; then
+	ok "the name reported twice is reported as a duplicate"
+else
 	no "the name reported twice is reported as a duplicate (got '$got')"
+fi
 
 got=$("$parser" --detail "$tmp/pass-and-fail.txt" "sway config has no errors")
-[ "$got" = "there is an error line" ] &&
-	ok "the detail is the FAILING line's detail" ||
+if [ "$got" = "there is an error line" ]; then
+	ok "the detail is the FAILING line's detail"
+else
 	no "the detail is the FAILING line's detail (got '$got')"
+fi
 
 # --- a name that was never reported -----------------------------------------------------
 got=$("$parser" --result "$tmp/one-pass.txt" "wifi connects end to end")
-[ "$got" = "MISSING" ] &&
-	ok "a name that was never reported is MISSING, not a pass" ||
+if [ "$got" = "MISSING" ]; then
+	ok "a name that was never reported is MISSING, not a pass"
+else
 	no "a name that was never reported is MISSING, not a pass (got '$got')"
+fi
 
 # --- the order of the two lines does not matter -----------------------------------------
 cat >"$tmp/fail-then-pass.txt" <<'EOF'
@@ -96,9 +114,11 @@ CHECK FAIL waybar draws a bar :: no bar in the pixels
 CHECK PASS waybar draws a bar :: the bar's colour is across the top
 EOF
 got=$("$parser" --result "$tmp/fail-then-pass.txt" "waybar draws a bar")
-[ "$got" = "FAIL" ] &&
-	ok "a FAIL wins even when it is reported first" ||
+if [ "$got" = "FAIL" ]; then
+	ok "a FAIL wins even when it is reported first"
+else
 	no "a FAIL wins even when it is reported first (got '$got')"
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

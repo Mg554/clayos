@@ -128,7 +128,7 @@ printf '   wpa_supplicant is installed (the Wi-Fi plugin of NetworkManager needs
 #   than with a copy this build made (which could be wrong in the same way).
 mkdir -p "$work/usr/share/clayos"
 cp "$clone"/packages/clayos-desktop-config_*.deb "$work/usr/share/clayos/clayos-desktop-config.deb"
-greetd_deb=$(ls "$work"/var/cache/apt/archives/greetd_*.deb 2>/dev/null | head -1)
+greetd_deb=$(find "$work/var/cache/apt/archives" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | head -1)
 if [ -z "$greetd_deb" ]; then
 	chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 		PATH=/usr/sbin:/usr/bin:/sbin:/bin \
@@ -192,6 +192,9 @@ if [ ! -e "$greetd_conf" ]; then
 	exit 1
 fi
 missing_accounts=""
+# shellcheck disable=SC2013
+# The loop is over a list of account names read out of one file; the word splitting is
+# what is wanted, and there is no subshell to worry about here.
 for acct in $(grep -oE '^[[:space:]]*user[[:space:]]*=[[:space:]]*"[^"]+"' "$greetd_conf" 2>/dev/null |
 	sed -E 's/.*"([^"]+)"/\1/'); do
 	if grep -qE "^${acct}:" "$work/etc/passwd"; then
@@ -374,6 +377,8 @@ mkfs.ext4 -q -F -L clayos -d "$work" "$image" "${mb}M"
 # exist.
 handover() {
 	[ -n "${CLAYOS_HOST_UID:-}" ] || return 0
+	# shellcheck disable=SC2153
+	# CLAYOS_HOST_GID is exported by in-build-env.sh, not by this script.
 	chown -R "$CLAYOS_HOST_UID:$CLAYOS_HOST_GID" "$stage" 2>/dev/null || true
 	# The IMAGE too. Measured twice: the first build left a 4 GB root-owned image because
 	# only $stage was handed back, and the fix itself did nothing because inside a shell
