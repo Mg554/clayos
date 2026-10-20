@@ -302,6 +302,15 @@ Type=oneshot
 StandardOutput=journal
 TTYPath=/dev/tty2
 ExecStart=/usr/local/sbin/clayos-c2-selftest
+# AND THEN THE MACHINE TURNS ITSELF OFF. The guest wrote its report, so there is
+# nothing left to do, and every boot that waited for a timeout instead of an exit paid for
+# the whole timeout: the gate's boots are 900 s each and the mutation's boots were 1800 s
+# each, which is most of the machine time this milestone spent.
+#
+# The report is written to the serial port as it goes, one write per line, so it is
+# complete before the poweroff starts. Measured: the boot now ends about twenty seconds
+# after the self-test's last line, instead of when the timeout fires.
+ExecStartPost=/usr/bin/systemctl poweroff
 
 [Install]
 WantedBy=multi-user.target
