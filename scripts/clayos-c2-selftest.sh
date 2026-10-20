@@ -507,6 +507,7 @@ elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' 
 		setpriv --reuid=1000 --regid=1000 --init-groups \
 			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
 			WAYLAND_DISPLAY="${session_wayland:-wayland-1}" \
+			DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/1000/bus" \
 			sh -c 'waybar -l debug -c /usr/share/clayos/waybar/config.jsonc -s /usr/share/clayos/waybar/style.css' \
 			>/tmp/waybar-debug.log 2>&1 &
 		wb_probe=$!
@@ -888,6 +889,11 @@ else
 		# fighting over one radio and the scan found nothing. NM is told to leave it
 		# alone, and the radio is moved to the AP's namespace.
 		nmcli device set "$wlan0" managed no >/dev/null 2>&1 || true
+		# THE NAMESPACE ITSELF, which has to EXIST before a process can be started in it
+		# and before a PHY can be moved into it. (It was missing: the process in the
+		# namespace died at once, and iw said "No such process".)
+		ns_err=$(ip netns add clayos-wifi 2>&1); ns_rc=$?
+		diag "wifi" "ip netns add rc=$ns_rc ${ns_err:-no error}"
 		# The PHY, because a wireless INTERFACE cannot change namespace (EINVAL).
 		#
 		# AND THE NAMESPACE IS NAMED BY ITS PID. `iw phy phy0 set netns name clayos-wifi`
