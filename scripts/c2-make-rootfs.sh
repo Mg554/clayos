@@ -181,7 +181,13 @@ printf '   the locale is %s\n' "$(sed -n 's/^LANG=//p' "$work/etc/default/locale
 # The Debian way to fix it: update-alternatives --set xdg-desktop-portal
 # /usr/libexec/xdg-desktop-portal-wlr. And the wlroots portal's own unit is enabled for
 # the user, so the name is owned without anybody asking for it.
-chroot_run update-alternatives --set xdg-desktop-portal /usr/libexec/xdg-desktop-portal-wlr
+# The alternative is set WHEN IT EXISTS: the alternatives database is populated by the
+# packages that ship the choices, and if it has no entry for xdg-desktop-portal there is
+# nothing to set and the command fails - and a failed build step must not stop the image.
+# The user unit below is what actually makes the NAME owned, and it works with or without
+# the alternative.
+chroot_run update-alternatives --set xdg-desktop-portal /usr/libexec/xdg-desktop-portal-wlr ||
+	printf '   (no xdg-desktop-portal alternative to set; the user unit below owns the name)\n'
 mkdir -p "$work/etc/systemd/user/default.target.wants"
 ln -sf /usr/lib/systemd/user/xdg-desktop-portal-wlr.service \
 	"$work/etc/systemd/user/default.target.wants/xdg-desktop-portal-wlr.service"
