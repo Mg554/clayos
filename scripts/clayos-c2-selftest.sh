@@ -427,11 +427,30 @@ fi
 # So the guest says which DRM drivers it has, and the HOST compares that with the label it
 # booted: a virtio-gpu boot must have virtio_gpu among them, a plain-VGA boot must have
 # bochs-drm. A boot that says what it was, and a host that checks it.
-display_drivers=$(for d in /sys/class/drm/card*/device/driver; do
-	[ -e "$d" ] || continue
-	basename "$(readlink "$d")"
-done | sort -u | tr '\n' ',')
+# THE DRM DEVICE'S OWN DRIVER, not the bus device's. For a virtio-gpu card,
+# /sys/class/drm/card0/device is the PCI FUNCTION, whose driver is "virtio-pci"; the DRM
+# driver ("virtio_gpu") is a child of it. So: take the device's driver, and if it is a
+# virtio-pci, descend into the virtioN child and take THAT driver. The raw value is
+# reported as well, because "virtio-pci" instead of "virtio_gpu" is exactly the kind of
+# thing that reads as a wrong answer when it is a wrong question.
+display_drivers=""
+display_raw=""
+for c in /sys/class/drm/card[0-9]*; do
+	[ -e "$c/device" ] || continue
+	drv=$(basename "$(readlink -f "$c/device/driver")" 2>/dev/null)
+	display_raw="$display_raw ${c##*/}=$drv"
+	if [ "$drv" = "virtio-pci" ]; then
+		for v in "$c"/device/virtio*; do
+			[ -d "$v" ] || continue
+			vdrv=$(basename "$(readlink -f "$v/driver")" 2>/dev/null)
+			[ -n "$vdrv" ] && drv=$vdrv
+		done
+	fi
+	display_drivers="$display_drivers$drv,"
+done
+display_drivers=${display_drivers%,}
 emit "DISPLAY DRIVERS ${display_drivers:-none}"
+emit "DISPLAY RAW${display_raw:- none}"
 
 # --- 3d. the waybar shows the CURRENT keyboard layout --------------------------------
 # The brief wants the current layout on the bar, and the first version of the waybar config
@@ -474,6 +493,26 @@ elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' 
 			sleep 1
 		done
 	fi
+	# AND waybar, MEASURED. waybar logged ONE line ("Using configuration file ...")
+	# and then nothing: no "Using CSS file", no "Bar configured". It is stuck during
+	# start-up, not erroring, and the suspects are a GTK app waiting on D-Bus (the
+	# portal's Settings, the a11y bus, the tray's StatusNotifierWatcher). So a second
+	# waybar is started by hand, as the user, with the session's environment, with
+	# debug logging, and its last lines are reported. MEASURE FIRST: four guesses about
+	# the cause were made before anyone read waybar's own output.
+	if [ -n "$swaysock" ]; then
+		session_wayland=$(printf '%s\n' "$session_env" | sed -n 's/^WAYLAND_DISPLAY=//p' | head -1)
+		setpriv --reuid=1000 --regid=1000 --init-groups \
+			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+			WAYLAND_DISPLAY="${session_wayland:-wayland-1}" \
+			sh -c 'waybar -l debug -c /usr/share/clayos/waybar/config.jsonc -s /usr/share/clayos/waybar/style.css' \
+			>/tmp/waybar-debug.log 2>&1 &
+		wb_probe=$!
+		sleep 8
+		kill "$wb_probe" 2>/dev/null || true
+		diag "waybar's debug output" "$(tail -10 /tmp/waybar-debug.log 2>/dev/null | tr '\n' ' ' | cut -c1-600)"
+	fi
+
 	# AND waybar's OWN WORDS. waybar is exec'd by sway, so it inherits sway's stderr and
 	# lands in the same journal, and a bar that did not draw itself says why there. The
 	# lines are quoted, not summarised, because four guesses about the cause were made
@@ -842,6 +881,27 @@ else
 		# radios are the only way from the client to the AP's address, and the machine's
 		# wired NIC is on a different network entirely.
 		ap_ns=""
+		# NETWORKMANAGER MUST NOT MANAGE THE AP's RADIO. NM had it as
+		# "wlan0:wifi:disconnected" in the MAIN namespace, so NM and hostapd were
+		# fighting over one radio and the scan found nothing. NM is told to leave it
+		# alone, and the radio is moved to the AP's namespace.
+		nmcli device set "$wlan0" managed no >/dev/null 2>&1 || true
+		# The PHY, because a wireless INTERFACE cannot change namespace (EINVAL).
+		phy_name=$(cat /sys/class/net/"$wlan0"/phy80211/name 2>/dev/null)
+		move_err=$(iw phy "$phy_name" set netns name clayos-wifi 2>&1); move_rc=$?
+		diag "wifi" "moving phy $phy_name into the netns rc=$move_rc ${move_err:-no error}"
+		# AND THE MOVE IS ASSERTED: the radio must be GONE from the main namespace
+		# and PRESENT in the AP's. A move that silently did nothing leaves
+		# NetworkManager managing the AP radio, and the scan finds nothing.
+		if ip link show "$wlan0" >/dev/null 2>&1; then still_here=yes; else still_here=no; fi
+		if ip netns exec clayos-wifi ip link show "$wlan0" >/dev/null 2>&1; then in_ns=yes; else in_ns=no; fi
+		diag "wifi" "after the move: $wlan0 in the main namespace=$still_here, in the AP namespace=$in_ns"
+		if [ "$still_here" = no ] && [ "$in_ns" = yes ]; then
+			ap_ns="clayos-wifi"
+			ip netns exec clayos-wifi ip link set lo up 2>/dev/null || true
+			ip netns exec clayos-wifi ip link set "$wlan0" up 2>/dev/null || true
+			ip netns exec clayos-wifi ip addr add 10.42.0.1/24 dev "$wlan0" 2>/dev/null || true
+		fi
 		ip link set "$wlan0" up 2>/dev/null || true
 		ip addr add 10.42.0.1/24 dev "$wlan0" 2>/dev/null || true
 		cat >/tmp/hostapd.conf <<HOSTAPD

@@ -356,10 +356,11 @@ if [ -s "$report_file" ]; then
 	# reports its DRM drivers and the host compares them with the label it booted:
 	# a virtio-gpu boot must have virtio_gpu among them.
 	got_drivers=$(grep -m1 '^DISPLAY DRIVERS ' "$report_file" 2>/dev/null | sed 's/^DISPLAY DRIVERS //; s/,$//')
+	raw_drivers=$(grep -m1 '^DISPLAY RAW' "$report_file" 2>/dev/null | sed 's/^DISPLAY RAW//')
 	if [ "$got_drivers" = "virtio_gpu" ]; then
-		report "the display driver is the one this boot asked for" 0 "the guest has exactly one graphics driver, virtio_gpu"
+		report "the display driver is the one this boot asked for" 0 "the guest has exactly one graphics driver, virtio_gpu${raw_drivers:+ (raw:$raw_drivers)}"
 	else
-		report "the display driver is the one this boot asked for" 1 "the guest has ${got_drivers:-none}, and this boot asked for exactly one driver, virtio_gpu"
+		report "the display driver is the one this boot asked for" 1 "the guest has ${got_drivers:-none}${raw_drivers:+ (raw:$raw_drivers)}, and this boot asked for exactly one driver, virtio_gpu"
 	fi
 	grep -E '^CHECK (PASS|FAIL)' "$report_file" | while read -r _ verdict name _; do
 		detail=$(grep -F "CHECK $verdict $name ::" "$report_file" | head -1 | sed 's/.*:: //')
@@ -409,10 +410,11 @@ if [ -f "$image" ]; then
 	boot_and_collect "$report_file_vga" "$report_time" std-vga
 	if [ -s "$report_file_vga" ]; then
 		got_drivers=$(grep -m1 '^DISPLAY DRIVERS ' "$report_file_vga" 2>/dev/null | sed 's/^DISPLAY DRIVERS //; s/,$//')
+		raw_drivers=$(grep -m1 '^DISPLAY RAW' "$report_file_vga" 2>/dev/null | sed 's/^DISPLAY RAW//')
 		if [ "$got_drivers" = "bochs-drm" ]; then
-			report "the display driver is the one this boot asked for (std VGA)" 0 "the guest has exactly one graphics driver, bochs-drm"
+			report "the display driver is the one this boot asked for (std VGA)" 0 "the guest has exactly one graphics driver, bochs-drm${raw_drivers:+ (raw:$raw_drivers)}"
 		else
-			report "the display driver is the one this boot asked for (std VGA)" 1 "the guest has ${got_drivers:-none}, and this boot asked for exactly one driver, bochs-drm"
+			report "the display driver is the one this boot asked for (std VGA)" 1 "the guest has ${got_drivers:-none}${raw_drivers:+ (raw:$raw_drivers)}, and this boot asked for exactly one driver, bochs-drm"
 		fi
 		grep -E '^CHECK (PASS|FAIL)' "$report_file_vga" | grep -E 'screenshot' |
 			while read -r _ verdict name _; do
