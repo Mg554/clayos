@@ -522,6 +522,10 @@ elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' 
 	# before anyone read them.
 	waybar_journal=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -i waybar | tail -6 | tr '\n' ' ' | cut -c1-600)
 	diag "waybar's own words" "${waybar_journal:-waybar said nothing at all}"
+	# AND EVERY ERROR LINE IN THE SESSION'S JOURNAL, because the error that matters does
+	# not necessarily say "waybar" in it.
+	sway_errors=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -E '\[error\]' | tail -6 | tr '\n' ' ' | cut -c1-600)
+	diag "the session's error lines" "${sway_errors:-none}"
 	waybar_errors=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -c '\[error\]' || true)
 	case "$active_layout" in
 	*Arabic*)
