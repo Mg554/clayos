@@ -525,6 +525,29 @@ elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' 
 	# AND EVERY ERROR LINE IN THE SESSION'S JOURNAL, because the error that matters does
 	# not necessarily say "waybar" in it.
 	sway_errors=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -E '\[error\]' | tail -6 | tr '\n' ' ' | cut -c1-600)
+	# AND THE PORTAL: is the name owned, and what does the portal say?
+	# The session's journal said "Error calling StartServiceByName for
+	# org.freedesktop.portal.Desktop: Timeout was reached" and waybar was stuck waiting
+	# for it, so the portal is measured here: does it own the name on the session bus, and
+	# what does IT say when it starts?
+	portal_names=$(setpriv --reuid=1000 --regid=1000 --init-groups \
+		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
+		DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+		gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+		--method org.freedesktop.DBus.ListNames 2>/dev/null | grep -c "portal.Desktop" || true)
+	diag "the portal's bus name" "org.freedesktop.portal.Desktop is listed ${portal_names:-0} time(s) on the session bus"
+	if [ -n "$swaysock" ]; then
+		setpriv --reuid=1000 --regid=1000 --init-groups \
+			env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+			WAYLAND_DISPLAY="${session_wayland:-wayland-1}" \
+			DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+			sh -c 'exec /usr/libexec/xdg-desktop-portal-wlr' >/tmp/portal-probe.log 2>&1 &
+		portal_probe=$!
+		sleep 5
+		kill "$portal_probe" 2>/dev/null || true
+		diag "the portal's own words" "$(tail -5 /tmp/portal-probe.log 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
+	fi
+
 	diag "the session's error lines" "${sway_errors:-none}"
 	waybar_errors=$(journalctl -b -t sway -o cat --no-pager 2>/dev/null | grep -c '\[error\]' || true)
 	case "$active_layout" in
