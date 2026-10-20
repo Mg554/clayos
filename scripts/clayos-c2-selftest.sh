@@ -238,7 +238,7 @@ done
 #     BACKEND, so it fails on "Failed to start a DRM session" even for a perfect config.)
 #   * no swaynag process in the session: the bar is the thing the user sees.
 if pgrep -x sway >/dev/null 2>&1; then
-	swaysock=$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
+	swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
 	if [ -n "$swaysock" ]; then
 		config_json=$(setpriv --reuid=1000 --regid=1000 --init-groups \
 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" swaymsg -t get_config 2>&1) || true
@@ -363,9 +363,17 @@ if [ -n "$sway_pid" ] && [ -r "/proc/$sway_pid/environ" ]; then
 	# session: POSIX says an unset LC_* follows LANG, and the check's first version
 	# required LC_CTYPE to be set explicitly and failed a perfectly good session.
 	# `locale charmap` is the question that matters, because it is what a program asks.
+	# THE ENVIRONMENT IS A LIST OF VARIABLES, and env needs them as SEPARATE arguments.
+	# The quoted form - env "$(…)" locale charmap - made the WHOLE environment ONE
+	# argument, so env set a variable named LANG whose value was "C.UTF-8 PATH=… XDG=…",
+	# which is not a locale, and the charmap fell back to ANSI_X3.4-1968. Measured, in
+	# the run that broke it: "session locale is UTF-8 :: locale charmap is
+	# ANSI_X3.4-1968 (LANG=C.UTF-8)". The array is the fix: one variable per line, one
+	# argument each.
+	mapfile -t session_vars < <(printf '%s\n' "$session_env")
 	charmap=$(setpriv --reuid=1000 --regid=1000 --init-groups \
 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 \
-		"$(printf '%s' "$session_env" | tr '\n' ' ')" locale charmap 2>/dev/null | tr -d '\r\n')
+		"${session_vars[@]}" locale charmap 2>/dev/null | tr -d '\r\n')
 	# AND foot must not have warned about the locale. foot's warning was in the
 	# screenshot: "warning: foot: 'C' is not a UTF-8 locale, falling back to 'C.UTF-8'".
 	# The foot's stderr is read AFTER the foot has had time to write it, and a warning in
@@ -406,7 +414,7 @@ diag "the bar processes at the start" "${bar_waybar} waybar, ${bar_swaybar} sway
 if pgrep -x foot >/dev/null 2>&1; then
 	diag "foot check" "foot process found, checking sway tree"
 	# Verify the window exists in sway's tree with app_id "foot" - run as clayos user
-	swaysock=$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
+	swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
 	if [ -n "$swaysock" ]; then
 		if setpriv --reuid=1000 --regid=1000 --init-groups 			env XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" 			swaymsg -s "$swaysock" -t get_tree -r 2>&1 			| jq -e '.. | objects | select(.app_id? == "foot")' >/dev/null 2>&1; then
 			check "foot window opens in the session" 0 "foot process running and a foot window present in sway tree"
@@ -712,7 +720,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 	#   scripts/clayos-c2-selftest.sh:154: running_layouts=$(su -c 'swaymsg -t get_inputs' clayos
 	# sway's IPC socket is a unix socket in the user's runtime directory and root may open it
 	# directly; the only thing `su` was hiding is the SWAYSOCK environment variable.
-	swaysock=$(find /run/user -maxdepth 2 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
+	swaysock=$(find /run/user -maxdepth 2 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
 	if [ -n "$swaysock" ]; then
 		running_layouts=$(SWAYSOCK="$swaysock" swaymsg -t get_inputs 2>/dev/null |
 			tr ',' '\n' | grep -o '"xkb_layout":"[^"]*"' | head -1)
@@ -769,7 +777,7 @@ layout_switch_to() { # a shell pattern for the layout's name
 # Use jq to parse sway's JSON (supervisor hint C2-11).
 if pgrep -x sway >/dev/null 2>&1; then
 	# Find sway IPC socket for the clayos user
-	swaysock=$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
+	swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
 	if [ -n "$swaysock" ]; then
 		diag "layout switch socket" "using $swaysock"
 		# Get initial active layout name using jq (supervisor hint C2-11)
@@ -817,7 +825,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 		# contains the indicator and nothing else that moves.
 		crop_x=1240
 		crop_w=40
-		crop_display=$(find /run/user/1000 -maxdepth 1 -name 'wayland-*' 2>/dev/null | head -1)
+		crop_display=$(find /run/user/1000 -maxdepth 1 -type s -name 'wayland-*' 2>/dev/null | sort | head -1)
 		crop_display=${crop_display##*/}
 		bar_crop() { # output file
 			rm -f "$1"
@@ -910,7 +918,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 	#     err: wayland.c:1668: failed to connect to wayland; no compositor running?
 	# The stderr is captured so the locale check can SEE the warning instead of assuming
 	# there is none.
-	swaysock=$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | head -1)
+	swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
 	setpriv --reuid=1000 --regid=1000 --init-groups \
 		env HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="${swaysock:-}" \
 		swaymsg exec "foot sh -c \"$arabic_cmd\" 2>/tmp/clayos-foot-stderr.log" >/dev/null 2>&1 &
@@ -979,7 +987,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 	fi
 	diag "the waybar processes" "$(for wp in $(pgrep -x waybar 2>/dev/null); do printf '[%s ppid=%s] ' "$wp" "$(awk '{print $4}' "/proc/$wp/stat" 2>/dev/null)"; tr '\0' ' ' <"/proc/$wp/cmdline" 2>/dev/null; printf ' '; done | cut -c1-400)"
 	diag "the sway processes" "$(for sp in $(pgrep -x sway 2>/dev/null); do printf '[%s ppid=%s] ' "$sp" "$(awk '{print $4}' "/proc/$sp/stat" 2>/dev/null)"; tr '\0' ' ' <"/proc/$sp/cmdline" 2>/dev/null | cut -c1-60; printf ' '; done | cut -c1-400)"
-	diag "the sway sockets" "$(find /run/user/1000 -maxdepth 1 -name 'sway-ipc.*.sock' 2>/dev/null | tr '\n' ' ')"
+	diag "the sway sockets" "$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | tr '\n' ' ')"
 	diag "the greetd sessions" "$(loginctl list-sessions --no-legend 2>/dev/null | tr '\n' ' ')"
 	diag "the user manager's waybar units" "$(setpriv --reuid=1000 --regid=1000 --init-groups env HOME=/home/clayos XDG_RUNTIME_DIR=/run/user/1000 systemctl --user list-units --all --no-legend 2>/dev/null | grep -i waybar | tr '\n' ' ')"
 	# AND THE PRODUCT'S WAYBAR MUST BE ABLE TO REACH SWAY'S IPC: the language module
@@ -999,7 +1007,7 @@ if pgrep -x sway >/dev/null 2>&1; then
 
 	# WAYLAND_DISPLAY, named explicitly: grim looks for $XDG_RUNTIME_DIR/wayland-1 by
 	# default, and the socket is not always called that.
-	wl_display=$(find /run/user/1000 -maxdepth 1 -name 'wayland-*' 2>/dev/null | head -1)
+	wl_display=$(find /run/user/1000 -maxdepth 1 -type s -name 'wayland-*' 2>/dev/null | sort | head -1)
 	wl_display=${wl_display##*/}
 	# The path is POSITIONAL: grim's -o is for something else, and `grim -o /tmp/x.png`
 	# says "unknown output '/tmp/x.png'" and writes nothing.

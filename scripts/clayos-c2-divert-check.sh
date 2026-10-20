@@ -58,11 +58,11 @@ cp "$deb" "$root/tmp/clayos-pkgs/"
 in_chroot apt-get install -y --no-install-recommends ./tmp/clayos-pkgs/"$(basename "$deb")" >/dev/null 2>&1
 # apt with DPKG_ROOT out of the picture: undo nothing, we want it INSTALLED.
 
-greetd_deb=$(find "$root/var/cache/apt/archives" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | head -1)
+greetd_deb=$(find "$root/var/cache/apt/archives" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | sort | head -1)
 if [ -z "$greetd_deb" ]; then
 	# apt cleaned the cache (Docker images do); ask apt for the file again.
 	in_chroot apt-get download -y greetd >/dev/null 2>&1
-	greetd_deb=$(find "$root" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | head -1)
+	greetd_deb=$(find "$root" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | sort | head -1)
 fi
 if [ -z "$greetd_deb" ]; then
 	check "greetd reference available" 1 "greetd_*.deb not found in the staged tree"

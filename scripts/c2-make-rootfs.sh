@@ -128,7 +128,7 @@ printf '   wpa_supplicant is installed (the Wi-Fi plugin of NetworkManager needs
 #   than with a copy this build made (which could be wrong in the same way).
 mkdir -p "$work/usr/share/clayos"
 cp "$clone"/packages/clayos-desktop-config_*.deb "$work/usr/share/clayos/clayos-desktop-config.deb"
-greetd_deb=$(find "$work/var/cache/apt/archives" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | head -1)
+greetd_deb=$(find "$work/var/cache/apt/archives" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | sort | head -1)
 if [ -z "$greetd_deb" ]; then
 	chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 		PATH=/usr/sbin:/usr/bin:/sbin:/bin \

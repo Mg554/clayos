@@ -279,8 +279,8 @@ boot_and_collect() { # out-file, seconds, gpu-label, extra-qemu-args...
 	local out=$1 secs=$2 label=$3
 	shift 3
 	local kern initrd
-	kern=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | head -1)
-	initrd=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | head -1)
+	kern=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sort | head -1)
+	initrd=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | sort | head -1)
 	if [ -z "$kern" ] || [ -z "$initrd" ]; then
 		printf 'no kernel or initrd in the staged tree\n' >"$out"
 		return 1

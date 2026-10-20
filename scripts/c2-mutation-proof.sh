@@ -263,8 +263,8 @@ build_and_boot() { # mutation-name
 
 	local report="$work_root/mutation-$name.report.txt"
 	local kern initrd
-	kern=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | head -1)
-	initrd=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | head -1)
+	kern=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sort | head -1)
+	initrd=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | sort | head -1)
 	: >"$report"
 	wait_for_previous_boot
 	# ONE QEMU AT A TIME, with the same hard timeout the gate uses, and a snapshot so a
