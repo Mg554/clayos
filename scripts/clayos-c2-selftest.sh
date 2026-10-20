@@ -531,9 +531,23 @@ elif printf '%s' "$wb_json" | jq -e '."modules-right" | index("sway/language")' 
 		# its DEATH IS CHECKED: a waybar that is still alive after the kill would draw
 		# its bar over the product's, and the layout indicator would be the debug
 		# instance's.
+		# THE KILL HAS TO HIT THE WAYBAR, NOT THE SHELL THAT STARTED IT. Measured: the
+		# probe's PID was the shell, the shell FORKED, and the waybar was left running
+		# with PPID 1 - an orphan, still drawing its bar, and the picture had two bands
+		# of the bar's colour (rows 0-29 and rows 30-59).
+		#
+		# So the waybar is found by its OWN command line and killed by that PID.
 		kill "$wb_probe" 2>/dev/null || true
 		sleep 1
-		kill -9 "$wb_probe" 2>/dev/null || true
+		for wp in $(pgrep -x waybar 2>/dev/null); do
+			tr '\0' ' ' <"/proc/$wp/cmdline" 2>/dev/null | grep -q -- '-l debug' || continue
+			kill "$wp" 2>/dev/null || true
+		done
+		sleep 1
+		for wp in $(pgrep -x waybar 2>/dev/null); do
+			tr '\0' ' ' <"/proc/$wp/cmdline" 2>/dev/null | grep -q -- '-l debug' || continue
+			kill -9 "$wp" 2>/dev/null || true
+		done
 		sleep 1
 		debug_bars=$(for wp in $(pgrep -x waybar 2>/dev/null); do
 			tr '\0' ' ' <"/proc/$wp/cmdline" 2>/dev/null | grep -q -- '-l debug' && printf '%s ' "$wp"

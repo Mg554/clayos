@@ -228,15 +228,28 @@ if ($mode eq 'bar') {
 }
 
 if ($mode eq 'band') {
-	# HOW TALL IS THE BAR BAND? One bar is about thirty rows tall; two bars stacked are
-	# about sixty. This is the check that tells them apart.
-	my $band = 0;
+	# HOW MANY BAR BANDS, AND HOW TALL IS EACH? One bar is one band of about thirty
+	# rows. Two bars stacked are TWO bands - and the second one is below the first, so
+	# counting the height of the first band alone would not see it.
+	#
+	# Measured, on the picture that had two bars: the first band is rows 0-28 and the
+	# second is rows 30-58, with the foot window's title bar at row 60.
+	my @bands;
+	my $start = -1;
 	for my $y (0 .. $#row_bar_top) {
-		last unless $row_bar_top[$y];
-		$band++;
+		if ($row_bar_top[$y]) {
+			$start = $y if $start < 0;
+		}
+		elsif ($start >= 0) {
+			push @bands, $y - $start;
+			$start = -1;
+		}
 	}
-	printf "BAND %d\n", $band;
-	exit 0 if $band >= 20 && $band <= 40;
+	push @bands, scalar(@row_bar_top) - $start if $start >= 0;
+	my $first = @bands ? $bands[0] : 0;
+	printf "BANDS %d heights=%s\n", scalar(@bands), join(',', @bands);
+	# EXACTLY ONE band, and it is about thirty rows tall.
+	exit 0 if scalar(@bands) == 1 && $first >= 20 && $first <= 40;
 	exit 1;
 }
 

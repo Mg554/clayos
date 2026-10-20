@@ -234,6 +234,12 @@ else
 	ok "a picture with TWO bars is NOT read as one bar"
 fi
 
+if "$checker" --bar-band 2e2e3c "$tmp/two-bars.png" >/dev/null 2>&1; then
+	no "a picture with TWO bar bands is NOT read as one band"
+else
+	ok "a picture with TWO bar bands is NOT read as one band"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
