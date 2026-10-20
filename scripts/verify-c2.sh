@@ -324,7 +324,8 @@ greeter account exists
 foot window opens in the session
 pipewire sink available
 screenshot is not blank
-an Arabic line is rendered in foot
+an Arabic line was sent to foot
+an Arabic notification is shown
 waybar shows the current layout
 sway config has no errors
 key bindings resolve
@@ -345,6 +346,15 @@ if [ -f "$image" ]; then
 fi
 
 if [ -s "$report_file" ]; then
+	# WHICH GRAPHICS DRIVER DID THIS BOOT GET? The two screenshots came out
+	# byte-identical and nothing proved the second boot ran on VGA. The guest
+	# reports its DRM drivers and the host compares them with the label it booted:
+	# a virtio-gpu boot must have virtio_gpu among them.
+	got_drivers=$(grep -m1 '^DISPLAY DRIVERS ' "$report_file" 2>/dev/null | sed 's/^DISPLAY DRIVERS //')
+	case ",$got_drivers," in
+	*virtio_gpu,*) report "the display driver is the one this boot asked for" 0 "the guest has $got_drivers, which includes virtio_gpu" ;;
+	*) report "the display driver is the one this boot asked for" 1 "the guest has ${got_drivers:-none}, which does not include virtio_gpu" ;;
+	esac
 	grep -E '^CHECK (PASS|FAIL)' "$report_file" | while read -r _ verdict name _; do
 		detail=$(grep -F "CHECK $verdict $name ::" "$report_file" | head -1 | sed 's/.*:: //')
 		printf '  %-4s %-42s %s\n' "$verdict" "$name" "$detail"
@@ -392,6 +402,11 @@ if [ -f "$image" ]; then
 	: >"$report_file_vga"
 	boot_and_collect "$report_file_vga" "$report_time" std-vga
 	if [ -s "$report_file_vga" ]; then
+		got_drivers=$(grep -m1 '^DISPLAY DRIVERS ' "$report_file_vga" 2>/dev/null | sed 's/^DISPLAY DRIVERS //')
+		case ",$got_drivers," in
+		*bochs-drm,*) report "the display driver is the one this boot asked for (std VGA)" 0 "the guest has $got_drivers, which includes bochs-drm" ;;
+		*) report "the display driver is the one this boot asked for (std VGA)" 1 "the guest has ${got_drivers:-none}, which does not include bochs-drm" ;;
+		esac
 		grep -E '^CHECK (PASS|FAIL)' "$report_file_vga" | grep -E 'screenshot' |
 			while read -r _ verdict name _; do
 			detail=$(grep -F "CHECK $verdict $name ::" "$report_file_vga" | head -1 | sed 's/.*:: //')
@@ -441,8 +456,20 @@ for label in virtio-gpu std-vga; do
 		else
 			report "screenshot on $label is not blank" 1 "the PNG is one flat colour (or unreadable): $png"
 		fi
+		# IS THE BAR DRAWN? A running process is not a drawn bar: every waybar check
+		# that asked "is the process running" passed while the screenshot showed no bar
+		# at all, because the bar's background was the desktop's own background at 90%
+		# and composited to the same colour. So the bar is measured from the pixels: the
+		# bar's own colour has to be there, across the top of the screen, and not in the
+		# window area. The colour is the one in the package's style.css.
+		if "$project_root/scripts/clayos-c2-pngcheck" --bar-colour 2e2e3c "$png" >/dev/null 2>&1; then
+			report "waybar draws a bar on $label" 0 "the bar's colour is across the top of $png"
+		else
+			report "waybar draws a bar on $label" 1 "no bar in the pixels of $png"
+		fi
 	else
 		report "screenshot on $label is not blank" 1 "the guest sent no screenshot for $label"
+		report "waybar draws a bar on $label" 1 "there is no picture to look at"
 	fi
 done
 

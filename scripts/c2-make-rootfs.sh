@@ -99,7 +99,7 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 #   iputils-ping - pinging the AP
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	apt-get install -y --no-install-recommends jq hostapd dnsmasq iproute2 iputils-ping iw
+	apt-get install -y --no-install-recommends jq hostapd dnsmasq iproute2 iputils-ping iw libnotify-bin
 
 # THE RECOMMENDS ARE NOT OPTIONAL. clayos-desktop RECOMMENDS wpasupplicant, and
 # NetworkManager's Wi-Fi support is a D-Bus plugin that talks to wpa_supplicant: without it
