@@ -110,6 +110,14 @@ import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
 old = """        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            catalogue.errors.append((name, "is not valid JSON (%s)" % exc))
+            continue"""
+new = """        data = json.loads(raw)  # MUTATION: not skipped"""
+assert text.count(old) == 1, "the JSON anchor is not in the file"
+text = text.replace(old, new, 1)
+old = """        try:
             entry = validate_entry(data, source=name)
         except ValueError as exc:
             catalogue.errors.append((name, str(exc)))
@@ -148,14 +156,8 @@ PYEOF
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = """    base = os.environ.get("XDG_DATA_HOME") or ""
-    if not base:
-        base = str(Path.home() / ".local" / "share")
-    return Path(base) / "clayos-learn" / "progress.db""""
-new = """    # MUTATION: the store is in the session's RUNTIME directory, which is a
-    # memory filesystem and is empty again after a reboot.
-    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    return Path(base) / "clayos-learn" / "progress.db""""
+old = '    base = os.environ.get("XDG_DATA_HOME") or ""'
+new = '    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"  # MUTATION'
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
 print("MUTATION: the progress store is in the runtime directory", file=sys.stderr)
@@ -171,6 +173,10 @@ text = open(path, encoding="utf-8").read()
 old = "os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)"
 new = "os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o644)  # MUTATION"
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
+text = text.replace(old, new, 1)
+old = "os.chmod(str(candidate), 0o600)"
+new = "os.chmod(str(candidate), 0o644)  # MUTATION"
+assert text.count(old) == 1, "the second anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
 print("MUTATION: the database is created 0644", file=sys.stderr)
 PYEOF
@@ -207,7 +213,9 @@ PYEOF
 #!/bin/sh
 set -e
 # MUTATION: a maintainer script that puts one of the package's own files back.
-printf 'left behind by a maintainer script\n' >/usr/share/clayos-learn/catalog.d/leaked.txt
+# The file is one of the PACKAGE'S OWN, because that is the list the check looks
+# at: a file the package never shipped cannot be a file the package left behind.
+printf 'left behind by a maintainer script\n' >/usr/share/clayos-learn/catalog.d/README.md
 exit 0
 EOF
 		chmod 755 "$postrm"

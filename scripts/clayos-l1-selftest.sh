@@ -359,9 +359,29 @@ if [ "$phase" = 1 ]; then
 	fi
 
 	# The learner picks Arabic. The hub stores it and restarts itself in it.
+	#
+	# AND THE RESTART IS MEASURED, not assumed: the hub's PROCESS must be a
+	# different one afterwards. The first version of this check only looked for the
+	# Arabic dump, and a hub that changed its language IN PLACE wrote that dump
+	# too - the mutation "no-restart" proved it, and the check was too weak to say
+	# so. A check that cannot tell a restart from a change in place is not a
+	# check of a restart.
+	hub_pid_before=$(pgrep -f 'clayos[-_]learn' | head -1)
 	if wait_for_dump ar 45; then
-		check "the hub restarts itself in the chosen language" 0 \
-			"the restarted hub wrote $DUMP_BASE.ar.json"
+		# The old process is on its way out; the new one is up.
+		for _ in 1 2 3 4 5 6 7 8 9 10; do
+			[ -n "$hub_pid_before" ] || break
+			kill -0 "$hub_pid_before" 2>/dev/null || break
+			sleep 1
+		done
+		hub_pid_after=$(pgrep -f 'clayos[-_]learn' | head -1)
+		if [ -n "$hub_pid_after" ] && [ "$hub_pid_after" != "$hub_pid_before" ]; then
+			check "the hub restarts itself in the chosen language" 0 \
+				"the hub came back in Arabic as a NEW process (pid $hub_pid_before became $hub_pid_after) and wrote $DUMP_BASE.ar.json"
+		else
+			check "the hub restarts itself in the chosen language" 1 \
+				"the hub wrote $DUMP_BASE.ar.json, but its process is still $hub_pid_after: it changed its language IN PLACE instead of restarting"
+		fi
 	else
 		check "the hub restarts itself in the chosen language" 1 \
 			"the hub did not come back in Arabic (no $DUMP_BASE.ar.json)"
