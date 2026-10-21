@@ -215,6 +215,13 @@ set -e
 # MUTATION: a maintainer script that puts one of the package's own files back.
 # The file is one of the PACKAGE'S OWN, because that is the list the check looks
 # at: a file the package never shipped cannot be a file the package left behind.
+#
+# The DIRECTORY is created first, because dpkg has just removed it as well, and
+# a redirect into a directory that is not there fails: the first version of this
+# mutation wrote the file into a directory that was gone, so the file was never
+# created, and the check was right to pass. A mutation that does not happen is
+# not a mutation.
+mkdir -p /usr/share/clayos-learn/catalog.d
 printf 'left behind by a maintainer script\n' >/usr/share/clayos-learn/catalog.d/README.md
 exit 0
 EOF
