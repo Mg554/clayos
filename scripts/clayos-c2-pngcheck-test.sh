@@ -300,6 +300,77 @@ else
 	ok "a FLAT crop (nothing drawn) is NOT read as a drawn indicator"
 fi
 
+# --- the INK mode: which half of a region holds the ink ------------------------------
+# The L1 gate measures where the hub's title is DRAWN: the window's rectangle comes from
+# sway's own window tree, the pixels come from here, and the question is which half of
+# the window's header band holds the ink.
+python3 -I - "$tmp" <<'PYEOF3'
+import struct, sys, zlib, os
+tmp = sys.argv[1]
+
+def chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+
+def write_png(path, w, h, rows):
+    raw = b"".join(b"\0" + row for row in rows)
+    out = b"\x89PNG\r\n\x1a\n"
+    out += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    out += chunk(b"IDAT", zlib.compress(raw, 6))
+    out += chunk(b"IEND", b"")
+    with open(path, "wb") as fh:
+        fh.write(out)
+
+w, h = 100, 40
+background = bytes((0x1c, 0x1c, 0x22)) * w
+light = bytes((0xf0, 0xf0, 0xf8))
+
+def with_text(start, width=20):
+    rows = []
+    for y in range(h):
+        row = bytearray(background)
+        if 10 <= y < 26:
+            for x in range(start, min(start + width, w)):
+                row[x * 3:x * 3 + 3] = light
+        rows.append(bytes(row))
+    return rows
+
+write_png(os.path.join(tmp, "ink-left.png"), w, h, with_text(4))
+write_png(os.path.join(tmp, "ink-right.png"), w, h, with_text(76))
+write_png(os.path.join(tmp, "ink-none.png"), w, h, [background for _ in range(h)])
+print("ink pictures written")
+PYEOF3
+
+if "$checker" --ink-half 0 0 100 40 left "$tmp/ink-left.png" >/dev/null 2>&1; then
+	ok "ink on the left is measured as being on the left"
+else
+	no "ink on the left is measured as being on the left"
+fi
+
+if "$checker" --ink-half "$tmp/ink-left.png" 0 0 100 40 right >/dev/null 2>&1; then
+	no "ink on the left is NOT measured as being on the right"
+else
+	ok "ink on the left is NOT measured as being on the right"
+fi
+
+if "$checker" --ink-half 0 0 100 40 right "$tmp/ink-right.png" >/dev/null 2>&1; then
+	ok "ink on the right is measured as being on the right"
+else
+	no "ink on the right is measured as being on the right"
+fi
+
+if "$checker" --ink-half 0 0 100 40 left "$tmp/ink-right.png" >/dev/null 2>&1; then
+	no "ink on the right is NOT measured as being on the left"
+else
+	ok "ink on the right is NOT measured as being on the left"
+fi
+
+if "$checker" --ink-half 0 0 100 40 left "$tmp/ink-none.png" >/dev/null 2>&1; then
+	no "a region with NO ink at all is NOT read as having ink on the left"
+else
+	ok "a region with NO ink at all is NOT read as having ink on the left"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

@@ -241,11 +241,17 @@ class LearnHub(Gio.Application):
         window.present()
 
     def _build_header(self) -> Gtk.Box:
-        """The header: the title on one side, the language chooser on the other.
+        """The header: the title.
 
         The title is the FIRST child of a horizontal box, so it is on the
         LEFT in English and on the RIGHT in Arabic. That is the layout
         rule, applied once, rather than a position set per widget.
+
+        The language chooser is NOT here. It is in the footer, because the
+        footer is the one part of the window that may carry ink on
+        either side, and the header is the part whose ink says which way
+        the window is laid out: a chooser in the header would put text on
+        both sides and the picture would say nothing.
         """
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         header.add_css_class("clayos-learn-header")
@@ -266,21 +272,6 @@ class LearnHub(Gio.Application):
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         header.append(spacer)
-
-        language_label = Gtk.Label(label=self._("Language"))
-        header.append(language_label)
-
-        dropdown = Gtk.DropDown.new_from_strings(
-            [self._("English"), self._("Arabic")]
-        )
-        dropdown.set_selected(
-            LANGUAGE_ORDER.index(self._language)
-            if self._language in LANGUAGE_ORDER
-            else 0
-        )
-        dropdown.connect("notify::selected", self._on_language_selected)
-        self._language_dropdown = dropdown
-        header.append(dropdown)
 
         return header
 
@@ -313,7 +304,7 @@ class LearnHub(Gio.Application):
         return body
 
     def _build_footer(self) -> Gtk.Box:
-        """The footer: the empty state, or the state of the progress store."""
+        """The footer: the empty state, and the language chooser."""
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         footer.add_css_class("clayos-learn-footer")
         status = Gtk.Label(label="")
@@ -321,6 +312,22 @@ class LearnHub(Gio.Application):
         status.set_hexpand(True)
         self._status_label = status
         footer.append(status)
+
+        language_label = Gtk.Label(label=self._("Language"))
+        footer.append(language_label)
+
+        dropdown = Gtk.DropDown.new_from_strings(
+            [self._("English"), self._("Arabic")]
+        )
+        dropdown.set_selected(
+            LANGUAGE_ORDER.index(self._language)
+            if self._language in LANGUAGE_ORDER
+            else 0
+        )
+        dropdown.connect("notify::selected", self._on_language_selected)
+        self._language_dropdown = dropdown
+        footer.append(dropdown)
+
         self._set_status(self._initial_status())
         return footer
 
@@ -475,9 +482,18 @@ class LearnHub(Gio.Application):
         # the real path runs - the same signal, the same handler, the same
         # store and the same restart. The hook only sets the widget's
         # value; it does not do the work the chooser does.
+        #
+        # The DELAY is there so that the English window can be measured
+        # and photographed BEFORE the switch. CLAYOS_LEARN_TEST_PICK_DELAY
+        # is how long the hub waits before it picks.
         target = os.environ.get("CLAYOS_LEARN_TEST_PICK_LANGUAGE")
         if target in LANGUAGE_ORDER:
-            GLib.idle_add(self._pick_language_for_test, target)
+            try:
+                delay = float(os.environ.get("CLAYOS_LEARN_TEST_PICK_DELAY", "3"))
+            except ValueError:
+                delay = 3.0
+            delay = max(0.0, min(delay, 600.0))
+            GLib.timeout_add(int(delay * 1000), self._pick_language_for_test, target)
 
     def _pick_language_for_test(self, target: str) -> bool:
         if self._language_dropdown is None:

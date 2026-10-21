@@ -32,6 +32,32 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 clone=${1:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir> <image>}
 stage=${2:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir> <image>}
 
+# WHICH CLAYOS PACKAGES GO INTO THE IMAGE, and WHICH SELF-TEST RUNS IN IT.
+#
+# This script is the ONE image builder, and it is shared: C2's gate and L1's gate both
+# build their image here, so there is one mmdebstrap, one apt and one mkfs.ext4 to read,
+# measure and trust. It is NOT forked per milestone — a second copy of this file would
+# be a second thing that can be wrong.
+#
+# The two variables below are the whole difference between the two milestones:
+#
+#   CLAYOS_ROOTFS_PACKAGES  the packages to build and install, by their directory name
+#                           under packages/. The default is C2's three.
+#   CLAYOS_ROOTFS_SELFTEST  the self-test script in scripts/ to install into the image,
+#                           without the .sh suffix. The default is C2's.
+#   CLAYOS_ROOTFS_FIXTURES  the extra TOOLS the self-test needs in the guest. The default
+#                           is C2's list; L1's is its own, so L1's image does not carry an
+#                           access point it will never use.
+#   CLAYOS_ROOTFS_EXTRA_SCRIPTS  extra helper scripts from scripts/ to install into
+#                           /usr/local/sbin in the guest. The default is empty.
+#
+# Everything else - the kernel, the locale, the greeter, the PAM check, the image itself -
+# is the same for both, and that is the point.
+rootfs_packages=${CLAYOS_ROOTFS_PACKAGES:-clayos-base clayos-desktop clayos-desktop-config}
+selftest=${CLAYOS_ROOTFS_SELFTEST:-clayos-c2-selftest}
+rootfs_fixtures=${CLAYOS_ROOTFS_FIXTURES:-jq hostapd dnsmasq iproute2 iputils-ping iw libnotify-bin}
+extra_scripts=${CLAYOS_ROOTFS_EXTRA_SCRIPTS:-}
+
 # Stage into the CONTAINER'S OWN filesystem, never onto the bind mount. Measured:
 # with the target on /clayos/build (a bind mount of the repo) mmdebstrap tries to unshare the
 # mount namespace and fails with "E: unable to unshare the mount namespace" — no CAP_SYS_ADMIN
@@ -83,12 +109,31 @@ chroot_run apt-get install -y --no-install-recommends \
 # .deb only as "./file.deb" from the directory holding it -- otherwise
 # "E: Unsupported file /clayos/packages/clayos-base_0.1.0_amd64.deb given on commandline",
 # which is the same error C1 recorded and the reason c1-install-check.sh does the same thing.
+#
+# WHICH PACKAGES is CLAYOS_ROOTFS_PACKAGES, and the list is built from the files that are
+# actually there: a package named in the list with no .deb beside it is a BUILD ERROR here,
+# not a package that is quietly missing from the image.
 mkdir -p "$work/tmp/clayos-pkgs"
-cp "$clone"/packages/clayos-base_*.deb "$clone"/packages/clayos-desktop_*.deb \
-	"$clone"/packages/clayos-desktop-config_*.deb "$work/tmp/clayos-pkgs/"
+debs=""
+for p in $rootfs_packages; do
+	found=""
+	for f in "$clone"/packages/"${p}"_*.deb; do
+		[ -f "$f" ] || continue
+		found=1
+		cp "$f" "$work/tmp/clayos-pkgs/"
+		debs="$debs ./$(basename "$f")"
+	done
+	if [ -z "$found" ]; then
+		printf 'ERROR: no .deb for %s in %s/packages — the image would be missing it\n' \
+			"$p" "$clone" >&2
+		exit 1
+	fi
+done
+# shellcheck disable=SC2086
+# The word splitting is wanted here: $debs is a LIST of ./file.deb arguments for apt.
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	sh -c 'cd /tmp/clayos-pkgs && apt-get install -y ./clayos-base_*.deb ./clayos-desktop_*.deb ./clayos-desktop-config_*.deb'
+	sh -c "cd /tmp/clayos-pkgs && apt-get install -y $debs"
 
 # TEST FIXTURES for the gate's self-test. None of these is a clayos-* package dependency:
 # they are in the IMAGE because the self-test runs inside the guest and needs them.
@@ -97,9 +142,14 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 #   dnsmasq  - the DHCP server for the same test
 #   iproute2 - `ip netns`, `ip addr`: the network namespace the AP lives in
 #   iputils-ping - pinging the AP
+#
+# WHICH FIXTURES is CLAYOS_ROOTFS_FIXTURES, so a milestone that needs its own tools does
+# not carry the other milestone's.
+# shellcheck disable=SC2086
+# The word splitting is wanted here: this is a LIST of package names for apt.
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	apt-get install -y --no-install-recommends jq hostapd dnsmasq iproute2 iputils-ping iw libnotify-bin
+	apt-get install -y --no-install-recommends $rootfs_fixtures
 
 # THE RECOMMENDS ARE NOT OPTIONAL. clayos-desktop RECOMMENDS wpasupplicant, and
 # NetworkManager's Wi-Fi support is a D-Bus plugin that talks to wpa_supplicant: without it
@@ -126,8 +176,13 @@ printf '   wpa_supplicant is installed (the Wi-Fi plugin of NetworkManager needs
 #   clayos-desktop-config's own .deb, so it can be installed again after a remove; and
 #   greetd's .deb, so the restored config can be compared with greetd's OWN copy rather
 #   than with a copy this build made (which could be wrong in the same way).
+#
+# EVERY package in the image gets its own .deb copied in, under its own name, because a
+# self-test that removes a package needs to be able to put it back.
 mkdir -p "$work/usr/share/clayos"
-cp "$clone"/packages/clayos-desktop-config_*.deb "$work/usr/share/clayos/clayos-desktop-config.deb"
+for p in $rootfs_packages; do
+	cp "$clone"/packages/"${p}"_*.deb "$work/usr/share/clayos/${p}.deb"
+done
 greetd_deb=$(find "$work/var/cache/apt/archives" -maxdepth 1 -name 'greetd_*.deb' 2>/dev/null | sort | head -1)
 if [ -z "$greetd_deb" ]; then
 	chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
@@ -287,14 +342,19 @@ chown 1000:1000 "$work/home/clayos"
 # before this block started. A file written after the image exists is not in the image, and
 # the only symptom is a service that never runs. Everything that belongs in the image is
 # written above this line.
-install -D -m 0755 "$clone/scripts/clayos-c2-selftest.sh" "$work/usr/local/sbin/clayos-c2-selftest"
+install -D -m 0755 "$clone/scripts/$selftest.sh" "$work/usr/local/sbin/$selftest"
 # The typer goes in with it: the self-test cannot log in without it, and a gate that fails
 # because a helper was forgotten is a gate that teaches the wrong lesson.
 install -D -m 0755 "$clone/scripts/clayos-c2-type" "$work/usr/local/sbin/clayos-c2-type"
+# Extra helper scripts, for a milestone that needs one of its own in the guest. The
+# default is empty, so C2's image is exactly what it was.
+for s in $extra_scripts; do
+	install -D -m 0755 "$clone/scripts/$s" "$work/usr/local/sbin/$s"
+done
 mkdir -p "$work/usr/lib/systemd/system"
-cat >"$work/usr/lib/systemd/system/clayos-c2-selftest.service" <<'UNIT'
+cat >"$work/usr/lib/systemd/system/$selftest.service" <<UNIT
 [Unit]
-Description=CLAYOS C2 gate self-test
+Description=CLAYOS self-test ($selftest)
 # After the display manager, and on its own terminal: the test logs in through greetd on tty1,
 # so it must not be sitting on tty1 itself.
 After=greetd.service systemd-user-sessions.service
@@ -304,7 +364,7 @@ Conflicts=getty@tty2.service
 Type=oneshot
 StandardOutput=journal
 TTYPath=/dev/tty2
-ExecStart=/usr/local/sbin/clayos-c2-selftest
+ExecStart=/usr/local/sbin/$selftest
 # AND THEN THE MACHINE TURNS ITSELF OFF. The guest wrote its report, so there is
 # nothing left to do, and every boot that waited for a timeout instead of an exit paid for
 # the whole timeout: the gate's boots are 900 s each and the mutation's boots were 1800 s
@@ -331,8 +391,8 @@ UNIT
 # first version of this script wrote — starts greetd on a machine whose console getty has
 # already claimed the VT, which is a login screen that loses the VT.
 mkdir -p "$work/etc/systemd/system/multi-user.target.wants"
-ln -sf /usr/lib/systemd/system/clayos-c2-selftest.service \
-	"$work/etc/systemd/system/multi-user.target.wants/clayos-c2-selftest.service"
+ln -sf "/usr/lib/systemd/system/${selftest}.service" \
+	"$work/etc/systemd/system/multi-user.target.wants/$selftest.service"
 ln -sf /usr/lib/systemd/system/greetd.service "$work/etc/systemd/system/display-manager.service"
 
 # greetd's unit conflicts with getty@tty7.service, which is upstream's own VT. Our config

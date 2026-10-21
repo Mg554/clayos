@@ -47,6 +47,12 @@
 #   clayos-c2-pngcheck --compare RRGGBB a.png b.png
 #                                             -> do two crops of a bar differ, and is
 #                                                anything drawn in either of them
+#   clayos-c2-pngcheck --ink-half <x0> <y0> <x1> <y1> left|right <file.png>
+#                                             -> is the INK of that region on the left
+#                                                or on the right? The region is given in
+#                                                the picture's own coordinates, so the
+#                                                caller measures the window from the
+#                                                COMPOSITOR and asks about the pixels.
 #   clayos-c2-pngcheck --dump <file.png>     -> the decoded pixels, on stdout
 use strict;
 use warnings;
@@ -54,6 +60,8 @@ use Compress::Zlib qw(uncompress);
 
 my $mode = 'check';
 my $want_bar = '';
+my ($ink_x0, $ink_y0, $ink_x1, $ink_y1) = (0, 0, 0, 0);
+my $ink_side = '';
 if (@ARGV && $ARGV[0] eq '--bar-colour') {
 	shift @ARGV;
 	$mode = 'bar';
@@ -68,6 +76,20 @@ elsif (@ARGV && $ARGV[0] eq '--compare') {
 	shift @ARGV;
 	$mode = 'compare';
 	$want_bar = shift @ARGV or die "--compare needs a RRGGBB value\n";
+}
+elsif (@ARGV && $ARGV[0] eq '--ink-half') {
+	shift @ARGV;
+	$mode = 'ink';
+	$ink_x0 = shift @ARGV;
+	$ink_y0 = shift @ARGV;
+	$ink_x1 = shift @ARGV;
+	$ink_y1 = shift @ARGV;
+	$ink_side = shift @ARGV;
+	die "--ink-half needs five numbers and a side\n"
+		unless defined $ink_x0 && defined $ink_y0 && defined $ink_x1
+		&& defined $ink_y1 && defined $ink_side;
+	die "--ink-half: the side must be left or right, not $ink_side\n"
+		unless $ink_side eq 'left' || $ink_side eq 'right';
 }
 elsif (@ARGV && $ARGV[0] eq '--dump') {
 	shift @ARGV;
@@ -279,6 +301,72 @@ if ($mode eq 'band') {
 	printf "BANDS %d heights=%s\n", scalar(@bands), join(',', @bands);
 	# EXACTLY ONE band, and it is about thirty rows tall.
 	exit 0 if scalar(@bands) == 1 && $first >= 20 && $first <= 40;
+	exit 1;
+}
+
+if ($mode eq 'ink') {
+	# WHERE IS THE INK OF THAT REGION?
+	#
+	# The region is given by the caller in the PICTURE's coordinates, because the
+	# caller is the only one that knows where the window is: the window's rectangle
+	# comes from the COMPOSITOR (sway's own window tree), and the pixels come from
+	# here. Neither of them is guessed.
+	#
+	# The background of the region is its most common colour, and the INK is every
+	# pixel that is not that background: the text, and the antialiased edges of the
+	# text. A tolerance of 24 on each channel keeps the background's own noise out of
+	# the count and keeps the text's edges in it.
+	#
+	# The answer is which half of the region holds more ink. That is what "the title
+	# is drawn on the right" means when it is said about a picture instead of about
+	# a widget.
+	my %counts;
+	my $total = 0;
+	for (my $y = $ink_y0; $y <= $ink_y1; $y++) {
+		next if $y < 0 || $y > $#rows;
+		my $row = $rows[$y];
+		for (my $x = $ink_x0; $x < $ink_x1; $x++) {
+			next if $x < 0 || $x >= $width;
+			my $i = $x * $bpp;
+			my $key = join(',', @{$row}[$i .. $i + $bpp - 1]);
+			$counts{$key}++;
+			$total++;
+		}
+	}
+	if (!$total) {
+		printf "INK region=%dx%d+%d+%d left=0 right=0 side=none (the region is empty)\n",
+			($ink_x1 - $ink_x0), ($ink_y1 - $ink_y0 + 1), $ink_x0, $ink_y0;
+		exit 1;
+	}
+	my ($background, $background_count) = ('', 0);
+	for my $key (keys %counts) {
+		if ($counts{$key} > $background_count) {
+			($background, $background_count) = ($key, $counts{$key});
+		}
+	}
+	my @background = split(/,/, $background);
+	my $middle = int(($ink_x0 + $ink_x1) / 2);
+	my ($left_ink, $right_ink) = (0, 0);
+	for (my $y = $ink_y0; $y <= $ink_y1; $y++) {
+		next if $y < 0 || $y > $#rows;
+		my $row = $rows[$y];
+		for (my $x = $ink_x0; $x < $ink_x1; $x++) {
+			next if $x < 0 || $x >= $width;
+			my $i = $x * $bpp;
+			my @pixel = @{$row}[$i .. $i + 2];
+			my $different = 0;
+			for my $channel (0 .. 2) {
+				$different = 1 if abs($pixel[$channel] - $background[$channel]) > 24;
+			}
+			next unless $different;
+			if ($x < $middle) { $left_ink++; } else { $right_ink++; }
+		}
+	}
+	my $side = $left_ink > $right_ink ? 'left' : ($right_ink > $left_ink ? 'right' : 'tie');
+	printf "INK region=%dx%d+%d+%d left=%d right=%d side=%s\n",
+		($ink_x1 - $ink_x0), ($ink_y1 - $ink_y0 + 1), $ink_x0, $ink_y0,
+		$left_ink, $right_ink, $side;
+	exit 0 if $side eq $ink_side;
 	exit 1;
 }
 
