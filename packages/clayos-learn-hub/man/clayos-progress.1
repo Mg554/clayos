@@ -1,0 +1,79 @@
+.TH CLAYOS\-PROGRESS 1 "2026-10-21" "clayos\-learn\-hub 3.0" "User Commands"
+.SH NAME
+clayos\-progress \- read and write the CLAYOS Learn progress of this user
+.SH SYNOPSIS
+.B clayos\-progress
+.I profile
+.br
+.B clayos\-progress
+.I set\-profile
+[\fB\-\-language\fR \fIen\fR|\fIar\fR]
+[\fB\-\-group\fR \fIlittle\fR|\fIexplorers\fR|\fImakers\fR|\fIgrownups\fR]
+[\fB\-\-name\fR \fINAME\fR]
+.br
+.B clayos\-progress
+.I award
+.I APP
+.IR star | badge | level
+[\fIVALUE\fR]
+.br
+.B clayos\-progress
+.I totals
+[\fB\-\-app\fR \fIAPP\fR]
+.br
+.B clayos\-progress
+.I report
+[\fB\-\-json\fR]
+.SH DESCRIPTION
+.B clayos\-progress
+is the command line face of the CLAYOS Learn progress store: a SQLite
+database under
+.I $XDG_DATA_HOME/clayos\-learn/progress.db
+(default
+.IR ~/.local/share/clayos\-learn/progress.db ),
+mode 0600 in a 0700 directory.
+.PP
+The store is per user, per machine. It is never shared between users,
+never system\-wide and never on the network. A database that cannot be
+read or written is refused with a clear message and is never reset.
+.PP
+The output is one
+.I key=value
+per line, so a script can read it without parsing prose.
+.SH COMMANDS
+.TP
+.B profile
+Show the profile: the language, the age group and the name.
+.TP
+.B set\-profile
+Change the profile. Only the fields that are given are changed.
+.TP
+.BI award " APP KIND [VALUE]"
+Record an award and print the new total for that app and kind.
+.I KIND
+is one of
+.BR star ", " badge " or " level .
+.TP
+.BI totals " [\-\-app APP]"
+The totals, per app and per kind, and the overall totals.
+.TP
+.BI report " [\-\-json]"
+A read\-only report for the parent. The report is produced on a database
+connection opened read\-only, so it cannot change anything.
+.SH EXIT STATUS
+.TP
+.B 0
+The command succeeded.
+.TP
+.B 1
+The progress store could not be opened or used.
+.TP
+.B 2
+The command line was not understood, or the award kind is not one of
+.BR star ", " badge " or " level .
+.SH FILES
+.TP
+.I ~/.local/share/clayos\-learn/progress.db
+The progress database.
+.SH SEE ALSO
+.BR clayos\-learn (1)

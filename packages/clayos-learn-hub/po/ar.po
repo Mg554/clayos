@@ -1,0 +1,59 @@
+# Arabic translation of the CLAYOS Learn hub.
+#
+# English is the source language. This file is the whole of the Arabic
+# user interface, and it must stay COMPLETE: the package build fails if
+# any message here is untranslated or fuzzy, because a half-translated
+# hub shows an English sentence in the middle of an Arabic screen.
+#
+# The Arabic strings are reviewed by the user before the release; see
+# L1-REPORT.md.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: clayos-learn-hub 3.0\n"
+"Report-Msgid-Bugs-To: clayos@clayos.example\n"
+"POT-Creation-Date: 2026-10-21 00:00+0000\n"
+"PO-Revision-Date: 2026-10-21 00:00+0000\n"
+"Last-Translator: CLAYOS contributors <clayos@clayos.example>\n"
+"Language-Team: Arabic\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
+
+msgid "CLAYOS Learn"
+msgstr "مركز تعلّم كلاي أو إس"
+
+msgid "Apps for every age"
+msgstr "تطبيقات لكل الأعمار"
+
+msgid "Language"
+msgstr "اللغة"
+
+msgid "English"
+msgstr "الإنجليزية"
+
+msgid "Arabic"
+msgstr "العربية"
+
+msgid "Little Ones"
+msgstr "الصغار"
+
+msgid "Explorers"
+msgstr "المستكشفون"
+
+msgid "Makers"
+msgstr "الصانعون"
+
+msgid "Grown-ups"
+msgstr "الكبار"
+
+msgid "More learning apps arrive in later updates."
+msgstr "المزيد من تطبيقات التعلّم سيصل في تحديثات لاحقة."
+
+msgid "No apps here yet. More learning apps arrive in later updates."
+msgstr "لا توجد تطبيقات هنا بعد. المزيد من تطبيقات التعلّم سيصل في تحديثات لاحقة."
+
+msgid "The progress store could not be opened: {error}"
+msgstr "تعذّر فتح مخزن التقدّم: {error}"

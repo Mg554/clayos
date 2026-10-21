@@ -40,6 +40,20 @@ debian/changelog.Debian.gz
 /packages/*/debian/*/
 !/packages/*/debian/source/
 
+# --- Python bytecode (L1) ---------------------------------------------------------
+# The hub's unit tests import the module from the source tree, and Python writes a
+# __pycache__ next to every file it imports. That is a build output, not source, and a
+# .pyc that is committed is a .pyc that goes stale. The package build also sets
+# PYTHONDONTWRITEBYTECODE, so the bytes never reach the .deb either.
+__pycache__/
+*.py[co]
+
+# msgfmt's statistics, written by the clayos-learn-hub build to be checked and then
+# removed by its own clean rule. It is an output, and the build removes it; a build
+# that was interrupted leaves it behind, and it must never reach a commit.
+msgfmt-statistics.txt
+/packages/*/debian/msgfmt-statistics.txt
+
 # NOT ignored, deliberately: debian/*.lintian-overrides is SOURCE. It is the written
 # reason a lintian tag is suppressed, so suppressing the tags without the reasons would be
 # exactly the thing the C1 gate is meant to prevent. C0's .gitignore did list

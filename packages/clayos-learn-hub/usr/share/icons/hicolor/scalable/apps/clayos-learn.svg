@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The CLAYOS Learn hub icon: a mortarboard over an open book. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect x="4" y="4" width="120" height="120" rx="20" fill="#1c1c22"/>
+  <path d="M64 30 L112 50 L64 70 L16 50 Z" fill="#5aa96e"/>
+  <path d="M34 58 v26 c0 9 13 16 30 16 s30-7 30-16 V58 L64 70 Z" fill="#eceaf5"/>
+  <path d="M100 55 v22" stroke="#5aa96e" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="100" cy="80" r="5" fill="#5aa96e"/>
+</svg>

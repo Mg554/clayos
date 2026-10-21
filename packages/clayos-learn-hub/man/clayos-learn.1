@@ -1,0 +1,70 @@
+.TH CLAYOS\-LEARN 1 "2026-10-21" "clayos\-learn\-hub 3.0" "User Commands"
+.SH NAME
+clayos\-learn \- the CLAYOS Learn hub: learning apps, by age group
+.SH SYNOPSIS
+.B clayos\-learn
+[\fB\-\-language\fR \fIen\fR|\fIar\fR]
+[\fB\-\-group\fR \fIlittle\fR|\fIexplorers\fR|\fImakers\fR|\fIgrownups\fR]
+[\fB\-\-check\-catalogue\fR]
+.SH DESCRIPTION
+.B clayos\-learn
+opens the CLAYOS Learn hub: a window that lists the learning apps
+installed on this computer, grouped by age.
+.PP
+The groups are
+.B Little Ones
+(5\-8),
+.BR Explorers " (9\-13),"
+.B Makers
+(14+) and
+.BR "Grown\-ups" " (adults)."
+.PP
+The hub has no network access of any kind. It shows the apps that are
+already installed; it does not download anything, it runs no server and
+it starts no browser.
+.SH LANGUAGE
+The learner chooses Arabic or English in the hub. The choice is stored
+in the progress store and the hub restarts itself in the new language,
+so that the whole window changes at once. In Arabic the window is laid
+out right to left.
+.PP
+The language can also be forced for one run with
+.BR \-\-language .
+A forced language is not stored.
+.SH CATALOGUE
+The catalogue of apps is data, not code: one JSON file per app under
+.IR /usr/share/clayos\-learn/catalog.d .
+An entry whose desktop file is not installed is hidden rather than shown
+broken, and a malformed file is reported and skipped.
+.SH OPTIONS
+.TP
+.BI \-\-language " en|ar"
+Start in this language.
+.TP
+.BI \-\-group " little|explorers|makers|grownups"
+Start on this age group.
+.TP
+.B \-\-check\-catalogue
+Check every catalogue file against the schema, print what is wrong with
+the bad ones, and exit 0 if they are all good or 1 if they are not. The
+hub is not opened.
+.SH EXIT STATUS
+.TP
+.B 0
+The hub was closed normally, or every catalogue file was valid.
+.TP
+.B 1
+A catalogue file is not valid.
+.TP
+.B 2
+The command line was not understood.
+.SH FILES
+.TP
+.I /usr/share/clayos\-learn/catalog.d
+The catalogue: one JSON file per app.
+.TP
+.I ~/.local/share/clayos\-learn/progress.db
+The learner's progress. Per user, 0600, never shared and never on the
+network.
+.SH SEE ALSO
+.BR clayos\-progress (1)

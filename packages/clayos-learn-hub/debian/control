@@ -1,0 +1,83 @@
+# clayos-learn-hub — the CLAYOS Learn hub: the bilingual launcher by age group.
+#
+# This package is the LEARNING TRACK's first piece, and it is a package of its own
+# rather than part of the clayos-learn profile, because the profile is a meta-package
+# and the hub is a program: it has files, it has dependencies and it can be removed
+# without taking the profile apart.
+#
+# WHAT IT IS, exactly:
+#   * the `clayos-learn` command and its .desktop entry: a GTK 4 window that lists the
+#     learning apps on this machine, grouped by age;
+#   * the catalogue FORMAT (/usr/share/clayos-learn/catalog.d/*.json) and its schema
+#     check. The catalogue is DATA: one JSON file per app. L3 fills it in; L1 ships
+#     the format and the empty state;
+#   * the progress store: the `clayos_learn.progress` module and the `clayos-progress`
+#     command, with a stable API that L2..L6 build on (docs/learn/progress-api.md);
+#   * the Arabic translation of the hub's own strings (po/ar.po), which must be COMPLETE.
+#
+# WHY IT DEPENDS ON WHAT IT DEPENDS ON:
+#   1. python3, python3-gi and gir1.2-gtk-4.0: the hub is a GTK 4 program written in
+#      Python, with PyGObject. Debian packages only — no pip, no virtual environment,
+#      no Electron and no web server. The hub has no network access of any kind.
+#   2. fonts-hosny-amiri: Amiri is the Arabic family CLAYOS already renders Arabic with
+#      (clayos-desktop-config's fontconfig drop-in maps :lang=ar to it). This package
+#      does not change that; it adds the two Noto Arabic faces next to it.
+#   3. fonts-noto-core: Noto Naskh Arabic and Noto Kufi Arabic, which this package's
+#      own fontconfig drop-in (/etc/fonts/conf.d/99-clayos-learn-fonts.conf) names for
+#      the hub's Arabic typography. The drop-in adds only what is missing and does not
+#      repeat C2's rules.
+#   4. adwaita-icon-theme: GTK 4 draws with an icon theme, and a hub whose buttons have
+#      no icons is a hub that looks broken.
+#
+# NOTE ON COMMENTS: a `#` comment inside a multi-line field ends that field (measured in
+# C1). Every comment here sits between fields.
+#
+# See docs/LEARNING-PLAN.md, docs/learn/progress-api.md and
+# docs/decisions/0001-blend-not-distro.md.
+
+Source: clayos-learn-hub
+Section: education
+Priority: optional
+Maintainer: CLAYOS contributors <clayos@clayos.example>
+Uploaders: CLAYOS contributors <clayos@clayos.example>
+Build-Depends: debhelper-compat (= 13),
+ gettext
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/Mg554/clayos
+
+Package: clayos-learn-hub
+Architecture: all
+License: MIT
+Depends: ${misc:Depends},
+ python3,
+ python3-gi,
+ gir1.2-gtk-4.0,
+ fonts-hosny-amiri,
+ fonts-noto-core,
+ adwaita-icon-theme
+Description: CLAYOS Learn hub: learning apps, by age group
+ A bilingual launcher for the learning apps on this computer, grouped by
+ age: Little Ones, Explorers, Makers and Grown-ups.
+ .
+ The hub opens in Arabic or in English, whichever the learner chose, and
+ in Arabic the whole window is laid out right to left. It shows the apps
+ that are already installed on the machine: there is no web page, no
+ server, no browser and no network access of any kind.
+ .
+ The catalogue of apps is DATA, not code: one JSON file per app under
+ /usr/share/clayos-learn/catalog.d. An entry whose desktop file is not
+ installed is hidden rather than shown broken, and a malformed catalogue
+ file is reported and skipped, so one bad file never stops the hub from
+ opening. This release ships the format, a schema check and an empty
+ state for every group; the curated apps themselves arrive in a later
+ milestone.
+ .
+ The hub also ships the learner's progress store: a per-user SQLite
+ database, under this user's own data directory, holding stars, badges
+ and levels, with a stable API and a command line for it. The store is
+ never shared between users, never system-wide and never leaves the
+ machine.
+ .
+ See docs/learn/progress-api.md for the API, and docs/LEARNING-PLAN.md
+ for the track this is the first step of.

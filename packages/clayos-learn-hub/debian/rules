@@ -1,0 +1,49 @@
+#!/usr/bin/make -f
+# The CLAYOS Learn hub.
+#
+# Two things are not the default sequence, and both of them are checks:
+#
+#   1. dh_auto_test runs the progress store's unit tests, so a broken store never reaches
+#      a user's machine. The same tests are run again inside the guest by the L1 gate,
+#      which is what makes "the same tests as at build time" true rather than a claim.
+#   2. The Arabic catalogue is built by hand, with msgfmt, and the build FAILS if the
+#      Arabic is not COMPLETE. A half-translated hub shows an English sentence in the
+#      middle of an Arabic screen, and a child reads that as a broken program, so
+#      "untranslated" and "fuzzy" are build errors and not warnings.
+#
+# The .mo is written straight into debian/clayos-learn-hub/, which is where debhelper
+# puts the package's files, and debian/clayos-learn-hub.install does not mention
+# usr/share/locale, so nothing can overwrite it.
+#
+# The statistics file is removed again by override_dh_auto_clean, so a build leaves the
+# source tree exactly as it found it. A build that leaves a file behind is a build that
+# makes the next gate's "clean tree" check fail for no reason.
+%:
+	dh $@
+
+override_dh_auto_test:
+	PYTHONDONTWRITEBYTECODE=1 \
+	PYTHONPATH=$(CURDIR)/usr/lib/python3/dist-packages \
+		python3 -m unittest discover -s $(CURDIR)/usr/share/clayos-learn/tests \
+		-t $(CURDIR)/usr/share/clayos-learn/tests -v
+
+override_dh_auto_install:
+	dh_auto_install
+	install -d debian/clayos-learn-hub/usr/share/locale/ar/LC_MESSAGES
+	msgfmt --statistics --check-format -o debian/clayos-learn-hub/usr/share/locale/ar/LC_MESSAGES/clayos-learn.mo po/ar.po 2>debian/msgfmt-statistics.txt
+	sh debian/check-translation debian/msgfmt-statistics.txt
+
+override_dh_auto_clean:
+	dh_auto_clean
+	rm -f debian/msgfmt-statistics.txt
+
+# The man pages live in man/ in the source tree, not in debian/<package>.man/, so that
+# they are ordinary source files a person can read and edit. dh_installman's own search
+# does not find them there (measured: with --sourcedir=man it installs nothing, and with
+# the file names as arguments it looks for them in the CURRENT directory and fails), so
+# they are installed here, compressed, where every other Debian package keeps them.
+override_dh_installman:
+	dh_installman
+	install -d debian/clayos-learn-hub/usr/share/man/man1
+	gzip -9nc man/clayos-learn.1 >debian/clayos-learn-hub/usr/share/man/man1/clayos-learn.1.gz
+	gzip -9nc man/clayos-progress.1 >debian/clayos-learn-hub/usr/share/man/man1/clayos-progress.1.gz

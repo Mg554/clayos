@@ -1,11 +1,12 @@
-clayos-learn (0.1.0) trixie; urgency=medium
+clayos-learn (0.2.0) trixie; urgency=medium
 
-  * First release of the CLAYOS learning profile: a placeholder.
-  * Requires only clayos-desktop, so the profile name is fixed before
-    anything is built on it and each learning milestone can be measured
-    by what this package adds.
-  * The Learn hub, the Family app, the curated applications, Linux
-    Quest, the Islamic suite and the local AI tutor are L1..L6 and are
-    deliberately not claimed here.
+  * The learning profile is no longer a placeholder: it now requires
+    clayos-learn-hub, which is the CLAYOS Learn hub.
+  * Installing the profile gives a working CLAYOS desktop AND the
+    bilingual Learn hub: the launcher by age group, in Arabic or in
+    English, with the whole window right to left in Arabic.
+  * The description now says exactly what the profile contains, and
+    exactly what it does not: the Family app, the curated apps, Linux
+    Quest, the Islamic suite and the local AI tutor are L2..L6.
 
- -- CLAYOS contributors <clayos@clayos.example>  Sat, 17 Oct 2026 00:00:00 +0000
+ -- CLAYOS contributors <clayos@clayos.example>  Wed, 21 Oct 2026 00:00:00 +0000

@@ -64,6 +64,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   aptly, gnupg                             repository, and the key that signs it
 # --- the gate itself --------------------------------------------------------------
 #   shellcheck                               runs scripts/verify-c0.sh's C0.4 check
+# --- the L1 translation build ----------------------------------------------------
+#   gettext                                  msgfmt, which compiles po/ar.po into the
+#                                           .mo the hub is translated with. The
+#                                           build of clayos-learn-hub FAILS if the
+#                                           Arabic is not complete (no untranslated
+#                                           message and no fuzzy one), and that
+#                                           check needs msgfmt to be here.
 # --- supporting, each with a reason ----------------------------------------------
 #   ca-certificates                          https for apt
 #   git                                      dpkg-source 3.0 needs it for every package
@@ -96,12 +103,13 @@ RUN set -eux; \
         aptly \
         gnupg \
         shellcheck \
+        gettext \
         ca-certificates \
         git \
         xz-utils \
     ; \
     rm -rf /var/lib/apt/lists/*; \
-    for tool in gcc dpkg-buildpackage debuild lintian mmdebstrap lb aptly shellcheck fakeroot git; do \
+    for tool in gcc dpkg-buildpackage debuild lintian mmdebstrap lb aptly shellcheck fakeroot git msgfmt; do \
         command -v "$tool" >/dev/null || { echo "MISSING TOOL: $tool" >&2; exit 1; }; \
     done
 

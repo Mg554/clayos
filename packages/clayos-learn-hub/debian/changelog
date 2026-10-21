@@ -1,0 +1,25 @@
+clayos-learn-hub (3.0) trixie; urgency=medium
+
+  * The CLAYOS Learn hub: a bilingual GTK 4 launcher that lists the learning
+    apps on this computer, grouped by age (Little Ones, Explorers, Makers,
+    Grown-ups).
+  * The catalogue is DATA: one JSON file per app under
+    /usr/share/clayos-learn/catalog.d. An entry whose desktop file is not
+    installed is hidden rather than shown broken, and a malformed catalogue
+    file is reported and skipped so that one bad file never stops the hub
+    from opening. This release ships the format, a schema check and an
+    empty state for every group; the curated apps arrive in L3.
+  * The progress store: the clayos_learn.progress module and the
+    clayos-progress command. A per-user SQLite database, 0600 in a 0700
+    directory, with a schema version, forward migrations, WAL journalling
+    and transactions, so that two writers at the same moment do not lose
+    an update. A corrupt or read-only database is REFUSED with a clear
+    message and is never silently reset. The API is documented in
+    docs/learn/progress-api.md.
+  * The Arabic translation of the hub, complete: the build fails if any
+    message is untranslated or fuzzy.
+  * The Arabic fonts: Noto Naskh Arabic and Noto Kufi Arabic, named by a
+    fontconfig drop-in that adds only what clayos-desktop-config does not
+    already provide and does not repeat its rules.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Wed, 21 Oct 2026 00:00:00 +0000

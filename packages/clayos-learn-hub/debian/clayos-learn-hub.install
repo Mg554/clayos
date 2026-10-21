@@ -1,0 +1,12 @@
+# The files this package ships, and where they go.
+#
+# The .mo catalogue is NOT here: it is built by debian/rules straight into
+# debian/clayos-learn-hub/usr/share/locale/, so nothing can overwrite it.
+etc/fonts/conf.d/99-clayos-learn-fonts.conf etc/fonts/conf.d/
+usr/bin/clayos-learn usr/bin/
+usr/bin/clayos-progress usr/bin/
+usr/lib/python3/dist-packages/clayos_learn usr/lib/python3/dist-packages/
+usr/share/applications/clayos-learn.desktop usr/share/applications/
+usr/share/clayos-learn/catalog.d usr/share/clayos-learn/
+usr/share/clayos-learn/tests usr/share/clayos-learn/
+usr/share/icons/hicolor/scalable/apps/clayos-learn.svg usr/share/icons/hicolor/scalable/apps/

@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=CLAYOS Learn
+Name[ar]=مركز تعلّم كلاي أو إس
+GenericName=Learning hub
+GenericName[ar]=مركز التعلّم
+Comment=Learning apps on this computer, grouped by age
+Comment[ar]=تطبيقات التعلّم على هذا الجهاز، حسب الفئة العمرية
+Exec=clayos-learn
+Icon=clayos-learn
+Terminal=false
+Categories=Education;
+Keywords=learning;education;kids;children;arabic;
+StartupNotify=true

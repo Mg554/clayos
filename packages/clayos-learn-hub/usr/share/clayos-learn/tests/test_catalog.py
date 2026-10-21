@@ -1,0 +1,151 @@
+#!/usr/bin/python3
+"""The unit tests of the CLAYOS Learn catalogue.
+
+Three rules are tested here, and each of them is a rule about what the
+LEARNER sees:
+
+  * an entry whose desktop file is not installed is HIDDEN, not shown as
+    a broken thing;
+  * a malformed file is REPORTED and SKIPPED, and one bad file does not
+    stop the hub from opening;
+  * the four age groups are fixed, and an entry that names a group that
+    does not exist is refused.
+"""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from clayos_learn.catalog import (
+    GROUP_IDS,
+    check_catalogue,
+    load_catalogue,
+    validate_entry,
+)
+
+
+def an_entry(desktop_id="org.example.App.desktop", groups=None, subject="maths"):
+    return {
+        "desktop_id": desktop_id,
+        "groups": list(groups if groups is not None else ["little"]),
+        "subject": subject,
+        "title": {"en": "Example", "ar": "مثال"},
+        "blurb": {"en": "An example app", "ar": "تطبيق مثال"},
+    }
+
+
+class CatalogueTest(unittest.TestCase):
+    def setUp(self):
+        self._temporary = tempfile.TemporaryDirectory(prefix="clayos-learn-cat.")
+        self.addCleanup(self._temporary.cleanup)
+        self.root = Path(self._temporary.name)
+        self.catalog = self.root / "catalog.d"
+        self.applications = self.root / "applications"
+        self.catalog.mkdir()
+        self.applications.mkdir()
+
+    def write_entry(self, name, data):
+        (self.catalog / name).write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+
+    def install_desktop(self, desktop_id):
+        (self.applications / desktop_id).write_text("[Desktop Entry]\n", encoding="utf-8")
+
+    # -- loading ----------------------------------------------------------------
+
+    def test_an_installed_entry_is_loaded(self):
+        self.install_desktop("org.example.App.desktop")
+        self.write_entry("10-app.json", an_entry())
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(len(catalogue.entries), 1)
+        self.assertEqual(catalogue.entries[0].desktop_id, "org.example.App.desktop")
+        self.assertEqual(catalogue.errors, [])
+        self.assertEqual(catalogue.hidden, [])
+
+    def test_an_entry_whose_desktop_file_is_not_installed_is_hidden(self):
+        self.write_entry("10-app.json", an_entry())
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(catalogue.entries, [])
+        self.assertEqual(len(catalogue.hidden), 1)
+        self.assertIn("not installed", catalogue.hidden[0][1])
+
+    def test_a_malformed_file_is_reported_and_skipped(self):
+        self.install_desktop("org.example.App.desktop")
+        self.write_entry("10-app.json", an_entry())
+        (self.catalog / "20-broken.json").write_text("{ this is not json", encoding="utf-8")
+        catalogue = load_catalogue(self.catalog, self.applications)
+        # The good entry is still there.
+        self.assertEqual(len(catalogue.entries), 1)
+        # And the bad file is reported.
+        self.assertEqual(len(catalogue.errors), 1)
+        self.assertEqual(catalogue.errors[0][0], "20-broken.json")
+        self.assertIn("not valid JSON", catalogue.errors[0][1])
+
+    def test_an_entry_that_breaks_the_schema_is_reported_and_skipped(self):
+        broken = an_entry()
+        del broken["title"]["ar"]
+        self.write_entry("20-broken.json", broken)
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(catalogue.entries, [])
+        self.assertEqual(len(catalogue.errors), 1)
+        self.assertIn("no title in ar", catalogue.errors[0][1])
+
+    def test_an_empty_catalogue_directory_is_not_an_error(self):
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(catalogue.entries, [])
+        self.assertEqual(catalogue.errors, [])
+
+    def test_a_catalogue_directory_that_does_not_exist_is_not_an_error(self):
+        catalogue = load_catalogue(self.root / "nowhere", self.applications)
+        self.assertEqual(catalogue.entries, [])
+        self.assertEqual(catalogue.errors, [])
+
+    # -- groups -----------------------------------------------------------------
+
+    def test_the_four_groups_are_the_stable_ones(self):
+        self.assertEqual(GROUP_IDS, ("little", "explorers", "makers", "grownups"))
+
+    def test_an_entry_appears_only_under_its_own_groups(self):
+        self.install_desktop("org.example.App.desktop")
+        self.write_entry("10-app.json", an_entry(groups=["little", "makers"]))
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(catalogue.ids_for_group("little"), ["org.example.App.desktop"])
+        self.assertEqual(catalogue.ids_for_group("makers"), ["org.example.App.desktop"])
+        self.assertEqual(catalogue.ids_for_group("explorers"), [])
+        self.assertEqual(catalogue.ids_for_group("grownups"), [])
+
+    def test_an_entry_that_names_an_unknown_group_is_refused(self):
+        with self.assertRaises(ValueError) as caught:
+            validate_entry(an_entry(groups=["teenagers"]))
+        self.assertIn("unknown group", str(caught.exception))
+
+    # -- the schema check -------------------------------------------------------
+
+    def test_the_schema_check_reports_the_problems(self):
+        self.install_desktop("org.example.App.desktop")
+        self.write_entry("10-app.json", an_entry())
+        (self.catalog / "20-broken.json").write_text("{", encoding="utf-8")
+        count, problems = check_catalogue(self.catalog, self.applications)
+        self.assertEqual(count, 1)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("20-broken.json", problems[0])
+
+    def test_the_schema_check_is_quiet_when_everything_is_right(self):
+        self.install_desktop("org.example.App.desktop")
+        self.write_entry("10-app.json", an_entry())
+        count, problems = check_catalogue(self.catalog, self.applications)
+        self.assertEqual(count, 1)
+        self.assertEqual(problems, [])
+
+    # -- the text of an entry ----------------------------------------------------
+
+    def test_an_entry_has_its_title_in_both_languages(self):
+        entry = validate_entry(an_entry())
+        self.assertEqual(entry.text("title", "en"), "Example")
+        self.assertEqual(entry.text("title", "ar"), "مثال")
+
+
+if __name__ == "__main__":
+    unittest.main()

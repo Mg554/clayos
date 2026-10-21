@@ -1,0 +1,168 @@
+#!/usr/bin/python3
+"""clayos-progress — read and write the learner's progress.
+
+The command line face of :mod:`clayos_learn.progress`, which is the
+stable API that the hub, the Family app and the later milestones all
+use. The database is per user, per machine, and is never on the network.
+
+    clayos-progress profile
+    clayos-progress set-profile --language ar --group little
+    clayos-progress award org.example.App.desktop star 3
+    clayos-progress totals [--app org.example.App.desktop]
+    clayos-progress report [--json]
+
+The output is one ``key=value`` per line, so a script can read it
+without parsing prose.
+"""
+
+import argparse
+import json
+import sys
+
+from clayos_learn.progress import (
+    AWARD_KINDS,
+    GROUP_IDS,
+    LANGUAGES,
+    ProgressError,
+    ProgressStore,
+    UnknownKindError,
+)
+
+
+def _profile_line(profile) -> str:
+    return "language=%s group=%s name=%s" % (
+        profile.language,
+        profile.group if profile.group else "-",
+        profile.display_name if profile.display_name else "-",
+    )
+
+
+def _print_totals(store, app_id=None) -> None:
+    if app_id is None:
+        totals = store.totals()
+        for name in sorted(totals):
+            for kind in sorted(totals[name]):
+                print(
+                    "app=%s kind=%s value=%d" % (name, kind, totals[name][kind])
+                )
+        overall = store.grand_totals()
+        for kind in sorted(overall):
+            print("overall kind=%s value=%d" % (kind, overall[kind]))
+        return
+    totals = store.totals(app_id)
+    for kind in AWARD_KINDS:
+        print("app=%s kind=%s value=%d" % (app_id, kind, totals.get(kind, 0)))
+
+
+def _print_report(store, as_json: bool) -> None:
+    report = store.report()
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False, indent=1, sort_keys=True))
+        return
+    print("database=%s" % report["database"])
+    profile = report["profile"]
+    print(
+        "profile language=%s group=%s name=%s"
+        % (
+            profile.get("language") or "-",
+            profile.get("group") or "-",
+            profile.get("display_name") or "-",
+        )
+    )
+    for entry in report["apps"]:
+        for kind in sorted(entry["totals"]):
+            print(
+                "app=%s kind=%s value=%d"
+                % (entry["app_id"], kind, entry["totals"][kind])
+            )
+    for kind in sorted(report["totals"]):
+        print("overall kind=%s value=%d" % (kind, report["totals"][kind]))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="clayos-progress",
+        description="read and write the CLAYOS Learn progress of this user",
+    )
+    subparsers = parser.add_subparsers(dest="command")
+
+    subparsers.add_parser("profile", help="show the profile of this learner")
+
+    setter = subparsers.add_parser(
+        "set-profile", help="choose the language and the age group"
+    )
+    setter.add_argument("--language", choices=LANGUAGES, help="the language")
+    setter.add_argument(
+        "--group", choices=GROUP_IDS, help="the age group of this learner"
+    )
+    setter.add_argument("--name", help="a name for this learner")
+
+    awarder = subparsers.add_parser("award", help="record a star, a badge or a level")
+    awarder.add_argument("app", help="the desktop id of the app")
+    awarder.add_argument("kind", choices=AWARD_KINDS, help="what is awarded")
+    awarder.add_argument(
+        "value", nargs="?", type=int, default=1, help="how many (default 1)"
+    )
+
+    totals = subparsers.add_parser("totals", help="the totals, per app or overall")
+    totals.add_argument("--app", help="only this app")
+
+    reporter = subparsers.add_parser(
+        "report", help="a read-only report for the parent"
+    )
+    reporter.add_argument(
+        "--json", action="store_true", help="print the report as JSON"
+    )
+
+    return parser
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    arguments = parser.parse_args(argv)
+    if not arguments.command:
+        parser.print_help()
+        return 2
+
+    try:
+        store = ProgressStore()
+    except ProgressError as exc:
+        sys.stderr.write("clayos-progress: %s\n" % exc)
+        return 1
+
+    try:
+        if arguments.command == "profile":
+            print(_profile_line(store.profile()))
+        elif arguments.command == "set-profile":
+            profile = store.set_profile(
+                language=arguments.language,
+                group=arguments.group,
+                display_name=arguments.name,
+            )
+            print(_profile_line(profile))
+        elif arguments.command == "award":
+            total = store.award(arguments.app, arguments.kind, arguments.value)
+            print(
+                "app=%s kind=%s value=%d total=%d"
+                % (arguments.app, arguments.kind, arguments.value, total)
+            )
+        elif arguments.command == "totals":
+            _print_totals(store, arguments.app)
+        elif arguments.command == "report":
+            _print_report(store, arguments.json)
+        else:  # pragma: no cover - argparse refuses anything else
+            parser.print_help()
+            return 2
+    except UnknownKindError as exc:
+        sys.stderr.write("clayos-progress: %s\n" % exc)
+        return 2
+    except ProgressError as exc:
+        sys.stderr.write("clayos-progress: %s\n" % exc)
+        return 1
+    finally:
+        store.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

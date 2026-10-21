@@ -60,7 +60,16 @@ PROFILES="clayos-base clayos-desktop clayos-server clayos-learn"
 # because "clayos-desktop-config" is a clayos-* name that is not in the profile list, and
 # because the .deb it needs was never built. It is not a PROFILE - it is not installed and
 # removed on its own here - but it is a package of this project.
-OUR_PACKAGES="$PROFILES clayos-desktop-config"
+#
+# THE SAME IS TRUE OF clayos-learn-hub, since L1: clayos-learn DEPENDS on it, so the
+# install of clayos-learn cannot resolve without it, and a package that is not built is a
+# package that cannot be installed. It is not a PROFILE either: it is a program, and the
+# profile pulls it in.
+OUR_PACKAGES="$PROFILES clayos-desktop-config clayos-learn-hub"
+# EVERY PACKAGE OF OURS IS LINTED, not only the four profiles. clayos-learn-hub was
+# added to the lint list with L1: a new package that nobody lints is a new package whose
+# lintian errors nobody sees.
+LINT_PACKAGES="$OUR_PACKAGES"
 
 command -v docker >/dev/null 2>&1 || {
 	printf '%s: docker is required\n' "$PROG" >&2
@@ -342,7 +351,7 @@ rm -f "$clone/.c1-deps.txt" "$clone/.c1-profiles.txt"
 
 # --- C1.3 lintian ----------------------------------------------------------------
 rule "C1.3"
-for p in $PROFILES; do
+for p in $LINT_PACKAGES; do
 	deb=$(find "$clone/packages" -maxdepth 1 -name "${p}_*.deb" | head -1)
 	if [ -z "$deb" ]; then
 		report "C1.3 lintian $p" 1 "no .deb to lint (C1.1 failed)"
@@ -368,7 +377,7 @@ done
 # An override without a written reason is a weakened gate, so every override file has to
 # carry at least one comment line per tag line. A package with no override file is fine —
 # C1.3 already proved it is lintian-clean, so there is nothing to justify.
-for p in $PROFILES; do
+for p in $LINT_PACKAGES; do
 	f="$clone/packages/$p/debian/$p.lintian-overrides"
 	if [ ! -f "$f" ]; then
 		report "C1.3 override reason $p" 0 "no override file; lintian is clean, so nothing needs justifying"

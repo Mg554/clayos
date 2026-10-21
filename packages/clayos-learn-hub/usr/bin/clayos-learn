@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+"""The CLAYOS Learn hub.
+
+A launcher for the learning apps on this machine, in the language the
+learner chose. It lists apps that are ALREADY INSTALLED: there is no
+web page, no server and no network access of any kind.
+"""
+
+import sys
+
+from clayos_learn.hub import main
+
+if __name__ == "__main__":
+    sys.exit(main())
