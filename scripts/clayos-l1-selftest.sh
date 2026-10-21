@@ -579,6 +579,14 @@ else
 	# The package's own file list, copied BEFORE the removal: dpkg forgets it afterwards.
 	pkg_file_list=/tmp/clayos-l1-pkg-files.txt
 	cp /var/lib/dpkg/info/clayos-learn-hub.list "$pkg_file_list" 2>/dev/null || : >"$pkg_file_list"
+	# The package's CONFFILES, read BEFORE the removal. Debian keeps a conffile
+	# until the PURGE, exactly as it keeps /usr/share/doc, so a conffile that is
+	# still there after a REMOVE is policy and not a leftover. The PURGE check asks
+	# about the conffiles too.
+	conffiles=$(dpkg-query -W -f='${Conffiles}' clayos-learn-hub 2>/dev/null |
+		tr ',' '\n' | sed '/^$/d')
+	say "the package's conffiles: ${conffiles:-none}"
+
 	# The files of the package that are STILL THERE.
 	#
 	# THE FILE LIST IS READ FROM THE FILE. The first version of this function read
@@ -587,20 +595,32 @@ else
 	# green. The mutation "leaky-package" found it - a maintainer script that puts
 	# one of the package's own files back did NOT break the check, because the
 	# check was not looking at anything.
+	#
+	# A DIRECTORY IS NOT A LEFTOVER. dpkg's file list names every directory the
+	# package touches - /., /etc, /usr, /usr/share, /usr/lib/python3 and so on -
+	# and every one of them exists after any removal, so counting them made BOTH
+	# checks fail on a CLEAN removal, and the leaky-package mutation would have
+	# "bitten" for the wrong reason. A directory the package ALONE owned and left
+	# behind is still caught, because the FILE inside it is in the list too.
 	survivors() { # file-list, exclude-docs|include-docs
-		local left="" f
+		local left="" f c
 		while IFS= read -r f; do
 			[ -n "$f" ] || continue
 			case "$f" in
 			/*) : ;;
 			*) continue ;;
 			esac
-			# Debian keeps /usr/share/doc until the PURGE, and that is policy, not a
-			# file left behind. The purge check below asks about the docs too.
+			if [ -d "$f" ] && [ ! -L "$f" ]; then
+				continue
+			fi
 			if [ "${2:-no}" = exclude-docs ]; then
+				# The documentation, and the conffiles, are kept until the purge.
 				case "$f" in
 				/usr/share/doc/*) continue ;;
 				esac
+				for c in $conffiles; do
+					[ "$c" = "$f" ] && continue 2
+				done
 			fi
 			if [ -e "$f" ]; then
 				left="$left $f"
