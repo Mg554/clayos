@@ -57,3 +57,6 @@ msgstr "لا توجد تطبيقات هنا بعد. المزيد من تطبيق
 
 msgid "The progress store could not be opened: {error}"
 msgstr "تعذّر فتح مخزن التقدّم: {error}"
+
+msgid "The hub could not restart in the chosen language: {error}"
+msgstr "تعذّر على المركز أن يعيد التشغيل باللغة المختارة: {error}"

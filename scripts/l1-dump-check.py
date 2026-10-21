@@ -161,13 +161,18 @@ def main(argv=None):
         % (direction, phase["direction"]),
     )
 
-    # 2. THE GROUP LIST, WHERE IT ACTUALLY IS. The allocations the hub reported, compared
-    #    with each other and with the width of the window.
+    # 2. THE GROUP LIST, WHERE IT ACTUALLY IS. The allocations the hub reported.
+    #    The group list and the app list are SIBLINGS in the same box, so their x
+    #    values are directly comparable, and the box's own x says where that box is
+    #    in the window. The window's width says which half of the window the group
+    #    list is in.
     layout = dump.get("layout") or {}
-    group_list = position(layout, "group_list_position")
-    app_list = position(layout, "app_list_position")
+    group_list = position(layout, "group_list")
+    app_list = position(layout, "app_list")
     window = position(layout, "window")
     width = float(window.get("width") or 0)
+    # The positions are the hub's OWN coordinates: where each widget is inside the
+    # window, which is what "the group list is on the right" means.
     group_x = float(group_list.get("x") or 0)
     group_w = float(group_list.get("width") or 0)
     app_x = float(app_list.get("x") or 0)
@@ -182,18 +187,13 @@ def main(argv=None):
         centre = group_x + group_w / 2.0
         if phase["side"] == "right":
             ok = group_x > app_x and centre > width / 2.0
-            detail = "the group list is at x=%d of a %d pixel window, the app list at x=%d" % (
-                group_x,
-                width,
-                app_x,
-            )
         else:
             ok = group_x < app_x and centre < width / 2.0
-            detail = "the group list is at x=%d of a %d pixel window, the app list at x=%d" % (
-                group_x,
-                width,
-                app_x,
-            )
+        detail = (
+            "the group list is at x=%d of a %d pixel window (the app list at x=%d), "
+            "and its middle is at %d"
+            % (group_x, width, app_x, centre)
+        )
         check(
             "the hub's group list is on the %s %s" % (phase["side"], layout_name),
             ok,

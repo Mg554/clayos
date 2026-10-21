@@ -18,6 +18,16 @@ trap 'rm -rf "$tmp"' EXIT
 
 pass=0
 fail=0
+# A verdict that is not a PAIR of snapshots: a rule that must hold, checked directly.
+v() { # name, 0|1 rc
+	if [ "$2" -eq 0 ]; then
+		pass=$((pass + 1))
+		printf 'PASS  %-46s\n' "$1"
+	else
+		fail=$((fail + 1))
+		printf 'FAIL  %-46s\n' "$1"
+	fi
+}
 t() { # name, expected-rc, before-heredoc-file, after-heredoc-file
 	local name=$1 want=$2
 	"$here/clayos-net-diff.sh" "$tmp/b" "$tmp/a" >"$tmp/out" 2>&1
@@ -118,6 +128,41 @@ default via 192.168.0.1 dev enp0s25
 EOF
 cp "$tmp/b" "$tmp/a"
 t "identical snapshots pass" 0
+
+# --- 8. the normalisation of the ROUTES, driven through the snapshot script ----------
+# A veth's addresses and its links are already dropped, and its ROUTES were not: the L1
+# gate's first run failed "the host network untouched" on four IPv6 route lines that
+# belonged to the USER's own Docker containers. The rule is applied through the
+# snapshot script's own filter, so this case cannot drift away from the rule.
+cat >"$tmp/routes-in" <<'EOF'
+default via 192.168.0.1 dev enp0s25
+anycast fe80:: dev vethc127ad0 table local proto kernel metric 0 pref medium
+fe80::/64 dev vethc127ad0 proto kernel metric 256 pref medium
+local fe80::b428:35ff:fe3e:ee4e dev vethc127ad0 table local proto kernel metric 0 pref medium
+multicast ff00::/8 dev vethc127ad0 proto kernel metric 256 pref medium
+EOF
+"$here/clayos-net-snapshot.sh" --filter-routes <"$tmp/routes-in" >"$tmp/routes-out" 2>/dev/null
+if grep -q 'veth' "$tmp/routes-out"; then
+	v "a route that names a veth is dropped by the normalisation" 1
+else
+	v "a route that names a veth is dropped by the normalisation" 0
+fi
+if grep -q 'default via 192.168.0.1 dev enp0s25' "$tmp/routes-out"; then
+	v "a real route is NOT dropped by the normalisation" 0
+else
+	v "a real route is NOT dropped by the normalisation" 1
+fi
+
+# --- 9. a route on a real interface: must NOT be dropped ------------------------------
+cat >"$tmp/routes-in" <<'EOF'
+default via 10.8.0.1 dev tap0
+EOF
+"$here/clayos-net-snapshot.sh" --filter-routes <"$tmp/routes-in" >"$tmp/routes-out" 2>/dev/null
+if grep -q 'tap0' "$tmp/routes-out"; then
+	v "a route on a tap0 is NOT dropped by the normalisation" 0
+else
+	v "a route on a tap0 is NOT dropped by the normalisation" 1
+fi
 
 # --- and the snapshot script itself, on the live host, twice, 8 seconds apart -----------
 "$here/clayos-net-snapshot.sh" >"$tmp/live1" 2>/dev/null

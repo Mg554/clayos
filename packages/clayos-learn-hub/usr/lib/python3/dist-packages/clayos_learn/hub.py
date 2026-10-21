@@ -113,8 +113,16 @@ def _direction_name(direction) -> str:
     return DIRECTION_NAMES.get(direction, "unknown")
 
 
-class LearnHub(Gio.Application):
-    """The hub application."""
+class LearnHub(Gtk.Application):
+    """The hub application.
+
+    A Gtk.Application and NOT a plain Gio.Application: Gtk.ApplicationWindow's
+    "application" property is a GtkApplication, and a Gio.Application cannot
+    be put in it. Measured, in the first boot of the first gate run:
+        TypeError: could not convert value for property `application' from
+        LearnHub to GtkApplication
+    and the window never opened.
+    """
 
     def __init__(
         self,
@@ -137,6 +145,7 @@ class LearnHub(Gio.Application):
         self._group_labels: List[Tuple[str, Gtk.Label]] = []
         self._window: Optional[Gtk.ApplicationWindow] = None
         self._group_list: Optional[Gtk.ListBox] = None
+        self._body: Optional[Gtk.Box] = None
         self._app_list: Optional[Gtk.ListBox] = None
         self._title_label: Optional[Gtk.Label] = None
         self._language_dropdown: Optional[Gtk.DropDown] = None
@@ -197,6 +206,43 @@ class LearnHub(Gio.Application):
                 return candidate
         return GROUP_ORDER[0]
 
+    def _apply_direction(self, widget, direction) -> None:
+        """Make this widget and everything inside it right to left.
+
+        ONE decision, applied once, to the whole tree.
+
+        IT HAS TO BE DONE THIS WAY, and the measurement is why. GTK 4.18 does NOT
+        inherit the direction from the parent widget: measured, in a window whose own
+        direction was RTL from the start,
+
+            window=rtl box=ltr label=ltr | lbl.x=0 lbl2.x=10
+
+        the box still laid its children out left to right. Setting the direction on the
+        box as well flips the layout:
+
+            window=rtl box=rtl label=ltr | lbl.x=390 lbl2.x=380
+
+        and setting it on the labels as well makes the TEXT right to left too. So the
+        direction is set on the window, and then on the tree below it, in one pass.
+
+        This is not a per-widget hack: it is one call, from one place, and every widget
+        in the window is given the same direction. A widget that was added later is
+        given it too, by _apply_direction, which is called again when that happens.
+        """
+        widget.set_direction(direction)
+        child = widget.get_first_child()
+        while child is not None:
+            self._apply_direction(child, direction)
+            child = child.get_next_sibling()
+
+    def _direction(self):
+        """The direction the window is laid out in."""
+        return (
+            Gtk.TextDirection.RTL
+            if self._language == "ar"
+            else Gtk.TextDirection.LTR
+        )
+
     # -- the window -------------------------------------------------------------
 
     def do_activate(self) -> None:  # noqa: N802 (a GObject virtual function)
@@ -213,13 +259,6 @@ class LearnHub(Gio.Application):
 
         window = Gtk.ApplicationWindow(application=self, title=self._("CLAYOS Learn"))
         window.set_default_size(1100, 720)
-        # ONE decision, on the window: in Arabic the whole window is right
-        # to left, and GTK lays everything inside it out that way.
-        window.set_direction(
-            Gtk.TextDirection.RTL
-            if self._language == "ar"
-            else Gtk.TextDirection.LTR
-        )
         self._window = window
 
         provider = Gtk.CssProvider()
@@ -235,6 +274,12 @@ class LearnHub(Gio.Application):
         root.append(self._build_body())
         root.append(self._build_footer())
         window.set_child(root)
+
+        # ONE decision, applied to the whole window: in Arabic the window is right to
+        # left, and everything inside it is laid out that way. See _apply_direction
+        # for the measurement that says why it has to be applied to the tree and not
+        # only to the window.
+        self._apply_direction(window, self._direction())
 
         window.connect("map", self._on_window_mapped)
         window.connect("close-request", self._on_close_request)
@@ -279,6 +324,7 @@ class LearnHub(Gio.Application):
         """The body: the age groups on one side, the apps of that group on the other."""
         body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         body.set_vexpand(True)
+        self._body = body
 
         group_list = Gtk.ListBox()
         group_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
@@ -351,7 +397,7 @@ class LearnHub(Gio.Application):
             return
         index = GROUP_ORDER.index(group) if group in GROUP_ORDER else 0
         row = self._group_list.get_row_at_index(index)
-        if row is not None and not row.get_selected():
+        if row is not None and not row.is_selected():
             self._group_list.select_row(row)
         # The list is filled here as well as in the handler, because a row
         # that is ALREADY selected fires no signal, and an empty app list
@@ -449,16 +495,19 @@ class LearnHub(Gio.Application):
         except ValueError:
             environment["CLAYOS_LEARN_GENERATION"] = "1"
         environment.pop("CLAYOS_LEARN_TEST_PICK_LANGUAGE", None)
-        script = os.path.abspath(sys.argv[0])
+        # The restart runs the MODULE, not the script that was on the command line: a
+        # program that is started through a path of its own must be able to start
+        # itself again, and its own path is not something it can rely on.
+        argv = [sys.executable, "-m", "clayos_learn.hub"] + list(sys.argv[1:])
         try:
             subprocess.Popen(
-                [sys.executable, script] + list(sys.argv[1:]),
+                argv,
                 env=environment,
                 close_fds=True,
             )
         except OSError as exc:
             self._set_status(
-                self._("The progress store could not be opened: {error}").format(
+                self._("The hub could not restart in the chosen language: {error}").format(
                     error=exc
                 )
             )
@@ -529,31 +578,45 @@ class LearnHub(Gio.Application):
         return GLib.SOURCE_REMOVE
 
     def _allocation(self, widget) -> Dict[str, int]:
-        rect = widget.get_allocation()
+        """A widget's size, in pixels."""
         return {
-            "x": int(rect.x),
-            "y": int(rect.y),
-            "width": int(rect.width),
-            "height": int(rect.height),
+            "x": 0,
+            "y": 0,
+            "width": int(widget.get_width()),
+            "height": int(widget.get_height()),
         }
 
     def _position_in_window(self, widget) -> Optional[Dict[str, int]]:
-        """Where a widget is, in the window's own coordinates."""
+        """Where a widget is, in the window's own coordinates.
+
+        gtk_widget_compute_bounds is the public way to ask this. (The older
+        gtk_widget_get_allocation is deprecated, and gtk_widget_translate_coordinates
+        answers FALSE for a widget whose parent has no allocation yet, which is
+        exactly when the dump is written.)
+        """
         if self._window is None:
             return None
         try:
-            moved, x, y = widget.translate_coordinates(self._window, 0, 0)
+            result = widget.compute_bounds(self._window)
         except (TypeError, ValueError):
             return None
-        if not moved:
+        # gtk_widget_compute_bounds answers (ok, rect): the rectangle is in the
+        # TARGET widget's coordinates, which is the window here.
+        try:
+            ok, rect = result
+        except (TypeError, ValueError):
             return None
-        rect = widget.get_allocation()
-        return {
-            "x": int(x),
-            "y": int(y),
-            "width": int(rect.width),
-            "height": int(rect.height),
-        }
+        if not ok or rect is None:
+            return None
+        try:
+            return {
+                "x": int(rect.origin.x),
+                "y": int(rect.origin.y),
+                "width": int(rect.size.width),
+                "height": int(rect.size.height),
+            }
+        except AttributeError:
+            return None
 
     def _dump_data(self) -> Dict[str, object]:
         """Everything the gate needs to check the hub, and nothing else."""
@@ -564,16 +627,12 @@ class LearnHub(Gio.Application):
         layout: Dict[str, object] = {}
         if window is not None:
             layout["window"] = self._allocation(window)
-            layout["window_position"] = self._position_in_window(window)
         if self._group_list is not None:
-            layout["group_list"] = self._allocation(self._group_list)
-            layout["group_list_position"] = self._position_in_window(self._group_list)
+            layout["group_list"] = self._position_in_window(self._group_list)
         if self._app_list is not None:
-            layout["app_list"] = self._allocation(self._app_list)
-            layout["app_list_position"] = self._position_in_window(self._app_list)
+            layout["app_list"] = self._position_in_window(self._app_list)
         if self._title_label is not None:
-            layout["title"] = self._allocation(self._title_label)
-            layout["title_position"] = self._position_in_window(self._title_label)
+            layout["title"] = self._position_in_window(self._title_label)
         try:
             generation = int(os.environ.get("CLAYOS_LEARN_GENERATION", "0") or 0)
         except ValueError:

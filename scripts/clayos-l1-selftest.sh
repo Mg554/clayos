@@ -57,6 +57,11 @@ MALFORMED_CATALOGUE=70-l1-malformed.json
 DUMP_BASE=/tmp/clayos-learn-hub
 USER_NAME=clayos
 USER_UID=1000
+# The progress store's own file. Defined HERE, in both phases: a variable that is only
+# set in one phase is an unbound variable in the other, and with `set -u` an unbound
+# variable STOPS the script - which is how the first run lost its last two checks.
+db=/home/$USER_NAME/.local/share/clayos-learn/progress.db
+dbdir=/home/$USER_NAME/.local/share/clayos-learn
 
 say "clayos-l1-selftest starting at $(date -u +%H:%M:%SZ)"
 emit "SELFTEST BEGIN"
@@ -385,8 +390,6 @@ if [ "$phase" = 1 ]; then
 	fi
 
 	# The store's own file: 0600, in a 0700 directory, and nobody else can read it.
-	db=/home/$USER_NAME/.local/share/clayos-learn/progress.db
-	dbdir=/home/$USER_NAME/.local/share/clayos-learn
 	if [ -f "$db" ]; then
 		db_mode=$(stat -c '%a' "$db" 2>/dev/null)
 		dir_mode=$(stat -c '%a' "$dbdir" 2>/dev/null)

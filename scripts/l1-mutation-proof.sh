@@ -1,0 +1,421 @@
+#!/bin/bash
+# l1-mutation-proof.sh — prove that an L1 gate check can FAIL.
+#
+# WHAT IT IS. A gate that has never been seen to fail is a gate that might not be able to.
+# For each named check, this script applies a MUTATION to the tree, builds the image from
+# the mutated tree, boots it, and reports WHICH NAMED CHECKS FAILED. The point is the
+# name: the mutation table has to say which check broke, so the mutation and the check have
+# to be in the same run.
+#
+# IT IS NOT THE GATE. The gate (scripts/verify-l1.sh) is unchanged and is what the
+# milestone is judged by. This is the instrument that shows the gate's checks bite.
+#
+# ONE MUTATION PER BOOT, ONE QEMU AT A TIME. The C2 lesson: the mutations INTERACT, and a
+# combined boot that proves nothing looks exactly like a row in the table. Every boot
+# waits for the previous one BY PID (the pidfile rule), never by a pattern.
+#
+# THE IMAGE IS BUILT ONCE. The mutations are applied to the STAGED TREE — the image's own
+# files, which is where the guest reads them from — and the image is rebuilt from it with
+# mkfs.ext4 -d, which takes a minute instead of the thirteen a fresh mmdebstrap takes.
+# The mutations that are about the BUILD ITSELF (the Arabic catalogue) are applied to the
+# package's source and the build must FAIL; that one needs no image at all.
+#
+# usage: l1-mutation-proof.sh <mutation-name> [...]
+set -uo pipefail
+export LC_ALL=C
+
+here=$(cd "$(dirname "$0")" && pwd)
+project_root=$(cd "$here/.." && pwd)
+work_root=${CLAYOS_L1_WORK:-/mnt/WD/clayos-work}
+mkdir -p "$work_root" || exit 1
+
+# The QEMU pidfile (supervisor note C2-21): every boot waits for the previous one BY PID.
+pidfile="$work_root/l1mutation/qemu.pid"
+mkdir -p "$(dirname "$pidfile")"
+wait_for_previous_boot() {
+	[ -f "$pidfile" ] || return 0
+	local old
+	old=$(cat "$pidfile" 2>/dev/null) || return 0
+	[ -n "$old" ] || return 0
+	kill -0 "$old" 2>/dev/null || return 0
+	printf 'waiting for the previous boot (pid %s)\n' "$old"
+	while kill -0 "$old" 2>/dev/null; do sleep 2; done
+}
+
+clone="$work_root/l1mutation/clone"
+# THE CACHED IMAGE IS TAGGED BY THE HEAD IT WAS BUILT FROM. A gate that runs on a stale
+# image is measuring something else (supervisor note C2-34), and the same is true of the
+# instrument: the image is rebuilt whenever the HEAD it was built from is not the HEAD
+# that is being measured.
+head=$(git -C "$project_root" rev-parse --short HEAD)
+image="$work_root/l1mutation/l1-$head.img"
+tree="$work_root/l1mutation/tree-$head"
+
+# The catalogue's fixture names live in the self-test and in the dump checker, and the
+# mutations below do not need them: they change the CODE, not the fixtures.
+
+# --- the mutations ------------------------------------------------------------------
+# Each one: a name, what it changes, and the checks it is expected to break.
+apply_mutation() { # name, tree-dir
+	local name=$1 tree_dir=$2
+	local hub="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/hub.py"
+	local catalog="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/catalog.py"
+	local progress="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/progress.py"
+	local postrm="$tree_dir/var/lib/dpkg/info/clayos-learn-hub.postrm"
+	case "$name" in
+	force-ltr-in-arabic)
+		# The window is laid out LEFT TO RIGHT even in Arabic. The hub's own report and
+		# the ink in the picture must both say so.
+		python3 - "$hub" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        window.set_direction(
+            Gtk.TextDirection.RTL
+            if self._language == "ar"
+            else Gtk.TextDirection.LTR
+        )"""
+new = """        window.set_direction(Gtk.TextDirection.LTR)"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the window is always left to right")
+PYEOF
+		echo "the hub's direction is rtl in Arabic"
+		echo "the hub's group list is on the right in Arabic"
+		echo "the header's ink is on the right in Arabic"
+		;;
+	no-catalogue-entry)
+		# The hub shows NO entries at all: the test entry never appears under its group.
+		python3 - "$catalog" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = "        catalogue.entries.append(entry)"
+new = "        pass  # MUTATION: the entry is dropped"
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: every catalogue entry is dropped")
+PYEOF
+		echo "the catalogue entry appears under its group only"
+		;;
+	catalogue-not-skipped)
+		# A malformed catalogue file is FATAL: the hub does not open at all.
+		python3 - "$catalog" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        try:
+            entry = validate_entry(data, source=name)
+        except ValueError as exc:
+            catalogue.errors.append((name, str(exc)))
+            continue"""
+new = """        entry = validate_entry(data, source=name)"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: a malformed catalogue file is fatal")
+PYEOF
+		echo "a malformed catalogue file is reported and skipped"
+		echo "the hub still opens with a malformed catalogue file"
+		;;
+	show-uninstalled-entry)
+		# The hub shows an entry whose desktop file is NOT installed: a broken app in
+		# the list, which is exactly what the rule exists to prevent.
+		python3 - "$catalog" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        if not _desktop_is_installed(entry.desktop_id, applications_dir):
+            catalogue.hidden.append(
+                (entry, "its desktop file %s is not installed" % entry.desktop_id)
+            )
+            continue"""
+new = """        pass  # MUTATION: the desktop file is not checked"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: an entry for an uninstalled app is shown")
+PYEOF
+		echo "an entry for an uninstalled app is hidden"
+		;;
+	store-in-tmp)
+		# The progress store lives under /tmp, which is not on the disk: the progress
+		# is gone after the reboot.
+		python3 - "$progress" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = '    base = os.environ.get("XDG_DATA_HOME") or ""'
+new = '    base = "/tmp"  # MUTATION: the store is not on the disk\n    base = os.environ.get("XDG_DATA_HOME") or ""'
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the progress store is under /tmp")
+PYEOF
+		echo "the progress survived the reboot"
+		;;
+	db-mode-0644)
+		# The database is created readable by everybody else.
+		python3 - "$progress" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = "            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)"
+new = "            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o644)  # MUTATION"
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the database is created 0644")
+PYEOF
+		echo "the progress database is private to its user"
+		;;
+	no-restart)
+		# The hub changes its direction without restarting: the Arabic window is the
+		# SAME process, and nothing was stored.
+		python3 - "$hub" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        environment.pop("CLAYOS_LEARN_TEST_PICK_LANGUAGE", None)
+        script = os.path.abspath(sys.argv[0])"""
+new = """        environment.pop("CLAYOS_LEARN_TEST_PICK_LANGUAGE", None)
+        self._language = language  # MUTATION: no restart, no new process
+        self._trans = i18n.translation(language)
+        self._window.set_direction(
+            Gtk.TextDirection.RTL if language == "ar" else Gtk.TextDirection.LTR
+        )
+        self._write_dump()
+        return
+        script = os.path.abspath(sys.argv[0])"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the hub changes its language without restarting")
+PYEOF
+		echo "the hub restarts itself in the chosen language"
+		echo "the hub restarted itself in the new language"
+		;;
+	leaky-package)
+		# A maintainer script puts one of the package's own files back after dpkg
+		# removed it.
+		cat >"$postrm" <<'EOF'
+#!/bin/sh
+set -e
+# MUTATION: a maintainer script that puts one of the package's own files back.
+printf 'left behind by a maintainer script\n' >/usr/share/clayos-learn/catalog.d/leaked.txt
+exit 0
+EOF
+		chmod 755 "$postrm"
+		echo "removing the hub leaves no file behind"
+		echo "purging the hub leaves no file behind"
+		;;
+	purge-deletes-progress)
+		# The purge takes the learner's progress with it: a package removal that
+		# deletes a child's stars.
+		cat >"$postrm" <<'EOF'
+#!/bin/sh
+set -e
+# MUTATION: the purge deletes the learner's progress.
+rm -rf /home/clayos/.local/share/clayos-learn
+exit 0
+EOF
+		chmod 755 "$postrm"
+		echo "the learner's progress survives the purge"
+		;;
+	incomplete-arabic)
+		# THE ARABIC IS INCOMPLETE. One message loses its Arabic, and the BUILD must
+		# fail: a half-translated hub shows an English sentence in the middle of an
+		# Arabic screen. This one is about the BUILD, so it needs no image and no
+		# boot: the package build itself has to refuse.
+		python3 - "$work_root/l1mutation/po-mutated.po" "$clone/packages/clayos-learn-hub/po/ar.po" <<'PYEOF'
+import sys
+target = sys.argv[1]
+source = sys.argv[2]
+text = open(source, encoding="utf-8").read()
+old = 'msgid "Little Ones"\nmsgstr "الصغار"'
+new = 'msgid "Little Ones"\nmsgstr ""'
+assert text.count(old) == 1, "the mutation's anchor is not in the po file"
+open(target, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: one Arabic message is empty")
+PYEOF
+		echo "the Arabic translation is complete at build time"
+		;;
+	*)
+		printf 'unknown mutation: %s\n' "$name" >&2
+		return 1
+		;;
+	esac
+}
+
+# --- build the image once --------------------------------------------------------------
+if [ ! -f "$image" ] || [ ! -d "$tree" ]; then
+	printf '=== building the L1 image once for the mutations ===\n'
+	rm -rf "$clone"
+	git clone --quiet --no-hardlinks "$project_root" "$clone" || exit 1
+	dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
+	build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
+	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
+		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || exit 1; done && mkdir -p /clayos/build && /clayos/scripts/l1-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l1.img" \
+		>"$work_root/l1mutation/build.log" 2>&1; then
+		printf 'the build failed; the mutations cannot run\n'
+		tail -5 "$work_root/l1mutation/build.log"
+		exit 1
+	fi
+	rm -rf "$tree"
+	cp -a "$clone/build/rootfs" "$tree"
+	cp "$clone/build/l1.img" "$image"
+	printf 'the image is built\n'
+fi
+
+# --- the boot -------------------------------------------------------------------------
+boot_and_collect() { # out-file, seconds, image-file
+	local out=$1 secs=$2 boot_image=$3
+	local kern initrd
+	kern=$(find "$tree/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sort | head -1)
+	initrd=$(find "$tree/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | sort | head -1)
+	[ -n "$kern" ] && [ -n "$initrd" ] || return 1
+	wait_for_previous_boot
+	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
+		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
+		-kernel "$kern" -initrd "$initrd" \
+		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
+		-chardev "file,id=clayosreport,path=$out" \
+		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
+		-chardev "file,id=clayoscred,path=$work_root/l1mutation/pass" \
+		-device virtserialport,chardev=clayoscred,name=clayos-cred \
+		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
+		-vga none -device virtio-gpu-pci \
+		-drive "file=$boot_image,if=virtio,format=raw" \
+		>"$work_root/l1mutation/console-$(basename "$out").log" 2>&1 &
+	local qpid=$!
+	echo "$qpid" >"$pidfile"
+	wait "$qpid"
+	rm -f "$pidfile"
+	[ -s "$out" ]
+}
+
+# The credential file the guest reads its password from. It is NOT the password of a user:
+# the mutation runs do not need a working login for the checks under test.
+printf 'mutation-run-password\n' >"$work_root/l1mutation/pass"
+
+# A HOST-SIDE CHECK is not in the guest's report: the guest sends the pictures and the
+# HOST measures them. For those, the mutation is proved by the HOST's own measurement
+# FAILING.
+extract_shot() { # report-file, shot-name, output-png
+	awk -v n="$2" '
+		$0 == "SHOT-BEGIN " n { inside = 1; next }
+		$0 == "SHOT-END " n   { inside = 0; next }
+		inside { print }
+	' "$1" 2>/dev/null | tr -d '\n' | base64 -d >"$3" 2>/dev/null
+	[ -s "$3" ]
+}
+
+host_check_failed() { # check-name, report-file
+	local c=$1 rf=$2
+	case "$c" in
+	"the header's ink is on the right in Arabic")
+		local png="$work_root/l1mutation/host-ar.png"
+		local rect rx ry rw rh x0 y0 x1 y1
+		extract_shot "$rf" "ar" "$png" || return 1
+		rect=$(grep -m1 '^WINDOW-RECT ar ' "$rf" 2>/dev/null | awk '{print $3}' | tr ',' ' ')
+		[ -n "$rect" ] || return 1
+		read -r rx ry rw rh <<<"$rect"
+		[ -n "$rh" ] || return 1
+		x0=$rx
+		y0=$ry
+		x1=$((rx + rw))
+		y1=$((ry + 42))
+		# The comparison must FAIL: the ink is on the LEFT, and the check asks for
+		# the right.
+		if "$project_root/scripts/clayos-c2-pngcheck" --ink-half "$x0" "$y0" "$x1" "$y1" \
+			right "$png" >/dev/null 2>&1; then
+			return 1
+		fi
+		return 0
+		;;
+	*)
+		return 1
+		;;
+	esac
+}
+
+rc=0
+for m in "$@"; do
+	printf '\n=== mutation: %s ===\n' "$m"
+
+	# THE BUILD-TIME MUTATION. The Arabic catalogue is checked by the package build,
+	# so the proof is that the BUILD fails. No image, no boot: the build is the
+	# thing under test.
+	if [ "$m" = incomplete-arabic ]; then
+		expected=$(apply_mutation "$m" "$tree") || {
+			printf 'mutation %s: the mutation itself failed\n' "$m"
+			rc=1
+			continue
+		}
+		printf 'expected to break: %s\n' "$(printf '%s' "$expected" | tr '\n' ',')"
+		cp "$work_root/l1mutation/po-mutated.po" "$clone/packages/clayos-learn-hub/po/ar.po"
+		build_log="$work_root/l1mutation/build-$m.log"
+		if "$clone/scripts/in-build-env.sh" --root --image "${CLAYOS_BUILD_IMAGE:-clayos-build-env:c2}" \
+			--repo "$clone" -- \
+			bash -c "cd /clayos/packages/clayos-learn-hub && dpkg-buildpackage -us -uc -b" \
+			>"$build_log" 2>&1; then
+			printf 'mutation %s: the BUILD SUCCEEDED with an incomplete Arabic, and it should have failed\n' "$m"
+			rc=1
+		elif grep -q 'the Arabic translation is not complete' "$build_log"; then
+			printf 'mutation %s: the expected check(s) failed as they should:%s\n' "$m" "$expected"
+			printf '  the build said: %s\n' "$(grep -m1 'the Arabic translation is not complete' "$build_log")"
+		else
+			printf 'mutation %s: the build failed, but NOT because of the translation\n' "$m"
+			tail -5 "$build_log"
+			rc=1
+		fi
+		continue
+	fi
+
+	# A FRESH copy of the staged tree for every mutation, so that one mutation cannot
+	# be the reason another one failed.
+	rm -rf "$work_root/l1mutation/tree-mutated"
+	cp -a "$tree" "$work_root/l1mutation/tree-mutated"
+
+	expected=$(apply_mutation "$m" "$work_root/l1mutation/tree-mutated") || {
+		printf 'mutation %s: the mutation itself failed\n' "$m"
+		rc=1
+		continue
+	}
+	printf 'expected to break: %s\n' "$(printf '%s' "$expected" | tr '\n' ',')"
+
+	mut_image="$work_root/l1mutation/mutated.img"
+	rm -f "$mut_image"
+	mkfs.ext4 -q -F -L clayos -d "$work_root/l1mutation/tree-mutated" "$mut_image" "${CLAYOS_IMAGE_MB:-4096}M" || {
+		printf 'mutation %s: the image could not be built from the mutated tree\n' "$m"
+		rc=1
+		continue
+	}
+
+	report="$work_root/l1mutation/report-$m.txt"
+	: >"$report"
+	boot_and_collect "$report" 1800 "$mut_image"
+
+	ok=0
+	broken=""
+	while IFS= read -r c; do
+		[ -n "$c" ] || continue
+		if grep -qF "CHECK FAIL $c ::" "$report"; then
+			broken="$broken $c"
+			ok=$((ok + 1))
+		elif host_check_failed "$c" "$report"; then
+			broken="$broken $c (on the host)"
+			ok=$((ok + 1))
+		else
+			printf 'mutation %s: %s was expected to FAIL and it did NOT\n' "$m" "$c"
+			ok=-1
+		fi
+	done <<EOF
+$expected
+EOF
+	if [ "$ok" -gt 0 ]; then
+		printf 'mutation %s: the expected check(s) failed as they should:%s\n' "$m" "$broken"
+	else
+		printf 'mutation %s: THE MUTATION DID NOT BREAK THE CHECK\n' "$m"
+		rc=1
+	fi
+	printf '  other checks that failed in this run: %s\n' \
+		"$(grep -E '^CHECK FAIL ' "$report" | sed -E 's/^CHECK FAIL (.*) ::.*/\1/' | grep -v -x -F -f <(printf '%s\n' "$expected") | tr '\n' ',')"
+	rm -rf "$work_root/l1mutation/tree-mutated" "$mut_image"
+done
+exit $rc

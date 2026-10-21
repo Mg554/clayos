@@ -35,9 +35,31 @@ ip -o link show 2>/dev/null |
 	grep -vE '^veth[0-9a-z]*[:@]' || true
 
 # Routes, all tables, sorted (the kernel does not promise an order and we compare sets).
-# `proto kernel ... linkdown` is dropped for the reason above: 14 such lines, all of them
-# the user's containers.
-ip route show table all 2>/dev/null |
+#
+#   * `proto kernel ... linkdown` is dropped for the reason above: 14 such lines, all of
+#     them the user's containers.
+#   * a route that names a VETH DEVICE is dropped for the same reason. Measured on the
+#     L1 gate's first run: the user's own Docker containers churn while the gate runs,
+#     and a veth that appears brings four IPv6 route lines with it (anycast, the prefix,
+#     the local address and the multicast). The gate failed on the USER's containers,
+#     which is the same false failure the lease countdown was, in a different place: the
+#     veth's addresses and its links were already dropped, and its routes were not.
+#
+# The rule is a FUNCTION, and the test drives the function through --filter-routes, so
+# the test cannot drift away from the rule it is testing.
+filter_routes() {
 	grep -vE 'proto kernel.*linkdown' |
-	sed -E 's/[[:space:]]+/ /g; s/[[:space:]]*$//' |
-	LC_ALL=C sort || true
+		grep -vE 'dev veth[0-9a-z]+' |
+		sed -E 's/[[:space:]]+/ /g; s/[[:space:]]*$//' |
+		LC_ALL=C sort
+}
+
+# --filter-routes reads ROUTES ON STDIN and prints the ones that survive. It exists so
+# that the normalisation above can be tested with a route table that is KNOWN, instead
+# of with whatever the host happens to have.
+if [ "${1:-}" = "--filter-routes" ]; then
+	filter_routes
+	exit 0
+fi
+
+ip route show table all 2>/dev/null | filter_routes || true

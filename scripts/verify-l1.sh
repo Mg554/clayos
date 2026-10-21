@@ -204,9 +204,14 @@ fi
 # THE PACKAGES AND THE IMAGE, in the build container, from the clone's freshly built
 # .debs. The image is built by C2's builder, configured for L1 by scripts/l1-make-rootfs.sh:
 # ONE builder, two milestones.
+#
+# THE PACKAGE BUILDS ARE NOT SENT TO /dev/null. The first run of this gate failed the
+# check "the Arabic translation is complete at build time" with "the build did not get
+# that far", and the reason was HERE: the build's own output was discarded, so the line
+# that check reads was never written. The check was right and the gate was wrong.
 if "$clone/scripts/in-build-env.sh" --root --image "$build_image" \
 	--repo "$clone" -- \
-	bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || { echo \"BUILD FAILED for \$p\"; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l1-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l1.img" \
+	bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub; do (cd \$p && dpkg-buildpackage -us -uc -b) || { echo \"BUILD FAILED for \$p\"; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l1-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l1.img" \
 	>"$tmp/build.log" 2>&1; then
 	# ONE writable copy of the image, and BOTH boots use it: the second boot has to
 	# find what the first one wrote, so it must be the same disk and not a snapshot.
@@ -348,8 +353,13 @@ if [ -f "$image" ]; then
 fi
 
 if [ -s "$report_file" ]; then
-	grep -E '^CHECK (PASS|FAIL)' "$report_file" | while read -r _ verdict name _; do
-		detail=$(grep -F "CHECK $verdict $name ::" "$report_file" | head -1 | sed 's/.*:: //')
+	# THE NAME IS EVERYTHING BETWEEN "CHECK PASS " AND " :: ". `read -r _ verdict name _`
+	# would take only the FIRST WORD of it, and the gate's own output would then show
+	# thirty checks called "the".
+	grep -E '^CHECK (PASS|FAIL)' "$report_file" | while IFS= read -r line; do
+		verdict=$(printf '%s' "$line" | awk '{print $2}')
+		name=$(printf '%s' "$line" | sed -E 's/^CHECK (PASS|FAIL) (.*) ::.*/\2/')
+		detail=$(printf '%s' "$line" | sed -E 's/^CHECK (PASS|FAIL) .* :: //')
 		printf '  %-4s %-50s %s\n' "$verdict" "$name" "$detail"
 	done
 	grep -E '^DIAG ' "$report_file" | sed 's/^/  diag /' | cut -c1-460
@@ -445,8 +455,10 @@ if [ -f "$image" ]; then
 fi
 
 if [ -s "$report_file2" ]; then
-	grep -E '^CHECK (PASS|FAIL)' "$report_file2" | while read -r _ verdict name _; do
-		detail=$(grep -F "CHECK $verdict $name ::" "$report_file2" | head -1 | sed 's/.*:: //')
+	grep -E '^CHECK (PASS|FAIL)' "$report_file2" | while IFS= read -r line; do
+		verdict=$(printf '%s' "$line" | awk '{print $2}')
+		name=$(printf '%s' "$line" | sed -E 's/^CHECK (PASS|FAIL) (.*) ::.*/\2/')
+		detail=$(printf '%s' "$line" | sed -E 's/^CHECK (PASS|FAIL) .* :: //')
 		printf '  %-4s %-50s %s\n' "$verdict" "$name" "$detail"
 	done
 	grep -E '^DIAG ' "$report_file2" | sed 's/^/  diag /' | cut -c1-460
