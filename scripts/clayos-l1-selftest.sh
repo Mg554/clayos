@@ -579,8 +579,16 @@ else
 	# The package's own file list, copied BEFORE the removal: dpkg forgets it afterwards.
 	pkg_file_list=/tmp/clayos-l1-pkg-files.txt
 	cp /var/lib/dpkg/info/clayos-learn-hub.list "$pkg_file_list" 2>/dev/null || : >"$pkg_file_list"
-	survivors() { # files-before, exclude-docs
-		local left=""
+	# The files of the package that are STILL THERE.
+	#
+	# THE FILE LIST IS READ FROM THE FILE. The first version of this function read
+	# the list from its standard input, which was not the file: the loop read
+	# nothing, the list of survivors was always empty, and the check was always
+	# green. The mutation "leaky-package" found it - a maintainer script that puts
+	# one of the package's own files back did NOT break the check, because the
+	# check was not looking at anything.
+	survivors() { # file-list, exclude-docs|include-docs
+		local left="" f
 		while IFS= read -r f; do
 			[ -n "$f" ] || continue
 			case "$f" in
@@ -589,13 +597,15 @@ else
 			esac
 			# Debian keeps /usr/share/doc until the PURGE, and that is policy, not a
 			# file left behind. The purge check below asks about the docs too.
-			if [ "${1:-no}" = exclude-docs ]; then
+			if [ "${2:-no}" = exclude-docs ]; then
 				case "$f" in
 				/usr/share/doc/*) continue ;;
 				esac
 			fi
-			[ -e "$f" ] && left="$left $f"
-		done
+			if [ -e "$f" ]; then
+				left="$left $f"
+			fi
+		done <"$1"
 		printf '%s' "$left"
 	}
 
