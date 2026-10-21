@@ -760,8 +760,13 @@ layout_switch() { # switch to the next layout
 layout_switch_to() { # a shell pattern for the layout's name
 	local i
 	for i in 1 2 3 4; do
+		# shellcheck disable=SC2254
+		# The pattern IS a glob - '*English*', '*Arab*' - and it is meant to match the
+		# layout's name ("English (US)", "Arabic (arabic)"). Quoting it made it a
+		# LITERAL string, so the pattern never matched, the switch ran its four rounds
+		# and gave up, and the two crops of the bar were never taken.
 		case "$(layout_name)" in
-		"$1") return 0 ;;
+		$1) return 0 ;;
 		esac
 		layout_switch
 	done
