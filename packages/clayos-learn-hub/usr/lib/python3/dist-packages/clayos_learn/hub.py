@@ -272,19 +272,20 @@ class LearnHub(Gtk.Application):
                 display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
             )
 
+        # ONE HEADER, AND IT IS OURS. GtkApplicationWindow draws a titlebar of its
+        # own, and setting a titlebar does NOT replace it: measured in the guest, the
+        # window had GTK's titlebar AND ours, and the title was drawn twice, in two
+        # different sizes, at the top of the window.
+        #
+        # So the titlebar is REMOVED (set_titlebar(None), measured: the window then
+        # has one child instead of two) and the hub's own header is the first thing
+        # in the window.
+        window.set_titlebar(None)
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        root.append(self._build_header())
         root.append(self._build_body())
         root.append(self._build_footer())
         window.set_child(root)
-        # THE HEADER IS THE TITLEBAR. One header, not two: GTK's own titlebar would
-        # draw the title a second time, at the top of the window, and the window
-        # would have two titles.
-        #
-        # The title is the FIRST child of a horizontal box, and a horizontal box
-        # puts its first child at the START - the left in English, the right in
-        # Arabic. That is the same rule the age groups are laid out by, and it is
-        # measured the same way.
-        window.set_titlebar(self._build_header())
 
         # ONE decision, applied to the whole window: in Arabic the window is right to
         # left, and everything inside it is laid out that way. See _apply_direction

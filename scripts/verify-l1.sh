@@ -426,13 +426,13 @@ ink_detail() { # file
 }
 
 if "$project_root/scripts/clayos-c2-pngcheck" --ink-band "$HUB_HEADER_COLOUR" \
-	"$artifacts/l1-hub-en.png" left >"$tmp/ink-en.txt" 2>&1; then
+	left "$artifacts/l1-hub-en.png" >"$tmp/ink-en.txt" 2>&1; then
 	report "the header's ink is on the left in English" 0 "$(ink_detail "$tmp/ink-en.txt")"
 else
 	report "the header's ink is on the left in English" 1 "$(ink_detail "$tmp/ink-en.txt")"
 fi
 if "$project_root/scripts/clayos-c2-pngcheck" --ink-band "$HUB_HEADER_COLOUR" \
-	"$artifacts/l1-hub-ar.png" right >"$tmp/ink-ar.txt" 2>&1; then
+	right "$artifacts/l1-hub-ar.png" >"$tmp/ink-ar.txt" 2>&1; then
 	report "the header's ink is on the right in Arabic" 0 "$(ink_detail "$tmp/ink-ar.txt")"
 else
 	report "the header's ink is on the right in Arabic" 1 "$(ink_detail "$tmp/ink-ar.txt")"
