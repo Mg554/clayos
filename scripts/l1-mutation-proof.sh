@@ -143,11 +143,18 @@ PYEOF
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = '    base = os.environ.get("XDG_DATA_HOME") or ""'
-new = '    base = "/tmp"  # MUTATION: the store is not on the disk\n    base = os.environ.get("XDG_DATA_HOME") or ""'
+old = '''    base = os.environ.get("XDG_DATA_HOME") or ""
+    if not base:
+        base = str(Path.home() / ".local" / "share")
+    return Path(base) / "clayos-learn" / "progress.db"'''
+new = '''
+    # MUTATION: the store is in the session's RUNTIME directory, which is a
+    # memory filesystem and is empty again after a reboot.
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    return Path(base) / "clayos-learn" / "progress.db"'''
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: the progress store is under /tmp")
+print("MUTATION: the progress store is in the runtime directory")
 PYEOF
 		echo "the progress survived the reboot"
 		;;
@@ -379,22 +386,34 @@ for m in "$@"; do
 	}
 
 	report="$work_root/l1mutation/report-$m.txt"
+	report2="$work_root/l1mutation/report-$m-2.txt"
 	: >"$report"
+	: >"$report2"
+	# TWO BOOTS, ON THE SAME DISK: the second one is the second PHASE of the
+	# self-test, and two of the checks under test live there. A mutation that is
+	# only run once would prove nothing about them.
 	boot_and_collect "$report" 1800 "$mut_image"
+	boot_and_collect "$report2" 1800 "$mut_image"
 
 	ok=0
 	broken=""
 	while IFS= read -r c; do
 		[ -n "$c" ] || continue
-		if grep -qF "CHECK FAIL $c ::" "$report"; then
-			broken="$broken $c"
-			ok=$((ok + 1))
+		# A CHECK THAT IS NO LONGER PASSING IS BROKEN. That includes a check the
+		# guest never reported at all: a mutation that stops the hub from opening
+		# takes the checks with it, and that is a break, not a mystery.
+		if grep -qF "CHECK PASS $c ::" "$report" || grep -qF "CHECK PASS $c ::" "$report2"; then
+			printf 'mutation %s: %s was expected to FAIL and it did NOT\n' "$m" "$c"
+			ok=-1
 		elif host_check_failed "$c" "$report"; then
 			broken="$broken $c (on the host)"
 			ok=$((ok + 1))
+		elif grep -qF "CHECK FAIL $c ::" "$report" || grep -qF "CHECK FAIL $c ::" "$report2"; then
+			broken="$broken $c"
+			ok=$((ok + 1))
 		else
-			printf 'mutation %s: %s was expected to FAIL and it did NOT\n' "$m" "$c"
-			ok=-1
+			broken="$broken $c (the guest never reported it)"
+			ok=$((ok + 1))
 		fi
 	done <<EOF
 $expected
