@@ -74,7 +74,10 @@ DIRECTION_NAMES = {
 
 CSS = b"""
 .clayos-learn-header {
-    background-color: #1c1c22;
+    /* A COLOUR OF ITS OWN, so that the gate can find the header in the
+       screenshot without knowing where the window is. The picture is the
+       witness, and a witness that has to be found by guesswork is not one. */
+    background-color: #243b53;
     padding: 10px 14px;
 }
 .clayos-learn-title {
@@ -270,10 +273,18 @@ class LearnHub(Gtk.Application):
             )
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        root.append(self._build_header())
         root.append(self._build_body())
         root.append(self._build_footer())
         window.set_child(root)
+        # THE HEADER IS THE TITLEBAR. One header, not two: GTK's own titlebar would
+        # draw the title a second time, at the top of the window, and the window
+        # would have two titles.
+        #
+        # The title is the FIRST child of a horizontal box, and a horizontal box
+        # puts its first child at the START - the left in English, the right in
+        # Arabic. That is the same rule the age groups are laid out by, and it is
+        # measured the same way.
+        window.set_titlebar(self._build_header())
 
         # ONE decision, applied to the whole window: in Arabic the window is right to
         # left, and everything inside it is laid out that way. See _apply_direction
@@ -524,9 +535,13 @@ class LearnHub(Gtk.Application):
     # -- the test dump ----------------------------------------------------------
 
     def _on_window_mapped(self, _window) -> None:
-        """Write the dump once the window is on the screen and laid out."""
-        GLib.idle_add(self._write_dump)
-        GLib.timeout_add(1500, self._write_dump_again)
+        """Write the dump once the window is on the screen and laid out.
+
+        The dump is written AGAIN AND AGAIN until the window has a size, and
+        the file is replaced atomically, so that whoever reads it reads a
+        whole one.
+        """
+        GLib.timeout_add(200, self._write_dump)
         # The test hook: pick a language THE WAY THE CHOOSER DOES, so that
         # the real path runs - the same signal, the same handler, the same
         # store and the same restart. The hook only sets the widget's
@@ -566,16 +581,26 @@ class LearnHub(Gtk.Application):
         base = os.environ.get("CLAYOS_LEARN_TEST_DUMP")
         if not base:
             return GLib.SOURCE_REMOVE
+        # A WINDOW THAT HAS NOT BEEN LAID OUT YET has no size, and a dump of it
+        # says nothing: the first run of the gate read a window of 0 pixels and
+        # failed the layout checks for a reason that had nothing to do with the
+        # layout. So the dump waits for a window that has a size.
+        if self._window is None or self._window.get_width() <= 0:
+            return GLib.SOURCE_CONTINUE
+        target = "%s.%s.json" % (base, self._language)
         try:
             payload = json.dumps(
                 self._dump_data(), ensure_ascii=False, indent=1, sort_keys=True
             )
-            with open("%s.%s.json" % (base, self._language), "w", encoding="utf-8") as handle:
+            # WRITTEN AND RENAMED, so that a reader never reads half a dump: the
+            # file appears complete or not at all.
+            with open(target + ".tmp", "w", encoding="utf-8") as handle:
                 handle.write(payload)
                 handle.write("\n")
+            os.replace(target + ".tmp", target)
         except OSError:
             pass
-        return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
 
     def _allocation(self, widget) -> Dict[str, int]:
         """A widget's size, in pixels."""

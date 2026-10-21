@@ -391,26 +391,17 @@ extract_shot() { # report-file, shot-name, output-png
 	[ -s "$3" ]
 }
 
-window_rect() { # report-file, label -> "x y w h"
-	grep -m1 "^WINDOW-RECT $2 " "$1" 2>/dev/null | awk '{print $3}' |
-		tr ',' ' '
-}
-
-ink_check() { # report-file, label, png, side
-	local rect png=$3 side=$4 rx ry rw rh x0 y0 x1 y1
-	rect=$(window_rect "$1" "$2")
-	[ -n "$rect" ] || return 2
-	read -r rx ry rw rh <<<"$rect"
-	[ -n "$rh" ] || return 2
-	x0=$rx
-	y0=$ry
-	x1=$((rx + rw))
-	# The header band is the top of the window: the title is drawn in it, and the app
-	# list starts below it. Forty-two rows is the title's own height and not one row
-	# more, so what is measured is the header and nothing else.
-	y1=$((ry + 42))
-	"$project_root/scripts/clayos-c2-pngcheck" --ink-half "$x0" "$y0" "$x1" "$y1" "$side" "$png"
-}
+# THE HEADER BAND IS FOUND BY ITS OWN COLOUR, and the ink is counted on the host,
+# from the PIXELS. The colour is the hub's own header colour, and it is written
+# down here because the gate has to know what to look for: the picture is the
+# witness, and a witness that has to be found by guesswork is not one.
+#
+# WHY THE COLOUR AND NOT THE WINDOW'S RECTANGLE: measured on the first run, sway's
+# window tree said the window was at y=55 and the title bar was DRAWN at y=30 — a
+# client-side title bar is a surface of its own, so the tree's rectangle is not
+# always the rectangle of the pixels on the screen. The colour does not care where
+# the window is.
+HUB_HEADER_COLOUR=243b53
 
 for label in en ar; do
 	png="$artifacts/l1-hub-$label.png"
@@ -429,17 +420,19 @@ done
 
 ink_detail() { # file
 	local out
-	out=$(grep '^INK' "$1" 2>/dev/null | cut -c1-90)
-	[ -n "$out" ] || out="the guest reported no window rectangle, so there was nothing to measure"
+	out=$(grep '^INKBAND' "$1" 2>/dev/null | cut -c1-100)
+	[ -n "$out" ] || out="the picture has no band of the header's colour, so there was nothing to measure"
 	printf '%s' "$out"
 }
 
-if ink_check "$report_file" en "$artifacts/l1-hub-en.png" left >"$tmp/ink-en.txt" 2>&1; then
+if "$project_root/scripts/clayos-c2-pngcheck" --ink-band "$HUB_HEADER_COLOUR" \
+	"$artifacts/l1-hub-en.png" left >"$tmp/ink-en.txt" 2>&1; then
 	report "the header's ink is on the left in English" 0 "$(ink_detail "$tmp/ink-en.txt")"
 else
 	report "the header's ink is on the left in English" 1 "$(ink_detail "$tmp/ink-en.txt")"
 fi
-if ink_check "$report_file" ar "$artifacts/l1-hub-ar.png" right >"$tmp/ink-ar.txt" 2>&1; then
+if "$project_root/scripts/clayos-c2-pngcheck" --ink-band "$HUB_HEADER_COLOUR" \
+	"$artifacts/l1-hub-ar.png" right >"$tmp/ink-ar.txt" 2>&1; then
 	report "the header's ink is on the right in Arabic" 0 "$(ink_detail "$tmp/ink-ar.txt")"
 else
 	report "the header's ink is on the right in Arabic" 1 "$(ink_detail "$tmp/ink-ar.txt")"

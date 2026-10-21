@@ -170,6 +170,27 @@ window_tree() {
 	as_user swaymsg -t get_tree 2>/dev/null
 }
 
+# The hub's window, WAITED FOR. A compositor's tree grows when the client commits its
+# first frame, and the hub's first frame comes after its first layout, so a tree that
+# is read the instant the window is mapped does not have the window in it yet. The
+# first run of the gate read the tree once and found nothing, and the check said the
+# window was not in the session - which was true of that instant and not of the
+# machine.
+wait_for_hub_window() { # tree-file, seconds
+	local limit=${2:-25} waited=0 line
+	while [ "$waited" -lt "$limit" ]; do
+		window_tree >"$1"
+		line=$(hub_window "$1")
+		if [ -n "$line" ]; then
+			printf '%s' "$line"
+			return 0
+		fi
+		sleep 1
+		waited=$((waited + 1))
+	done
+	return 1
+}
+
 # The hub's window: its app_id and its rectangle, read from sway's own tree.
 #
 # The app_id is compared with the TWO names the product uses - the desktop file's own id
@@ -316,8 +337,7 @@ if [ "$phase" = 1 ]; then
 
 	# The window, as sway sees it.
 	tree=/tmp/clayos-l1-tree-en.json
-	window_tree >"$tree"
-	hub_line=$(hub_window "$tree")
+	hub_line=$(wait_for_hub_window "$tree" 25 || true)
 	app_id=$(printf '%s' "$hub_line" | sed -n 's/.*app_id=\([^ ]*\).*/\1/p')
 	rect=$(printf '%s' "$hub_line" | sed -n 's/.*rect=\([0-9,]*\).*/\1/p')
 	diag "the hub's window (English)" "$hub_line"
@@ -348,8 +368,7 @@ if [ "$phase" = 1 ]; then
 	fi
 
 	tree=/tmp/clayos-l1-tree-ar.json
-	window_tree >"$tree"
-	hub_line=$(hub_window "$tree")
+	hub_line=$(wait_for_hub_window "$tree" 25 || true)
 	app_id=$(printf '%s' "$hub_line" | sed -n 's/.*app_id=\([^ ]*\).*/\1/p')
 	rect=$(printf '%s' "$hub_line" | sed -n 's/.*rect=\([0-9,]*\).*/\1/p')
 	diag "the hub's window (Arabic)" "$hub_line"
@@ -514,8 +533,7 @@ else
 	fi
 
 	tree=/tmp/clayos-l1-tree-reboot.json
-	window_tree >"$tree"
-	hub_line=$(hub_window "$tree")
+	hub_line=$(wait_for_hub_window "$tree" 25 || true)
 	app_id=$(printf '%s' "$hub_line" | sed -n 's/.*app_id=\([^ ]*\).*/\1/p')
 	rect=$(printf '%s' "$hub_line" | sed -n 's/.*rect=\([0-9,]*\).*/\1/p')
 	diag "the hub's window (after the reboot)" "$hub_line"

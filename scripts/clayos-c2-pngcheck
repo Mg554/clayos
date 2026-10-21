@@ -47,12 +47,15 @@
 #   clayos-c2-pngcheck --compare RRGGBB a.png b.png
 #                                             -> do two crops of a bar differ, and is
 #                                                anything drawn in either of them
-#   clayos-c2-pngcheck --ink-half <x0> <y0> <x1> <y1> left|right <file.png>
-#                                             -> is the INK of that region on the left
-#                                                or on the right? The region is given in
-#                                                the picture's own coordinates, so the
-#                                                caller measures the window from the
-#                                                COMPOSITOR and asks about the pixels.
+#   clayos-c2-pngcheck --ink-band RRGGBB <file.png> left|right
+#                                             -> is the INK of the BAND of that colour on
+#                                                the left or on the right? The band is
+#                                                FOUND BY ITS OWN COLOUR, so the caller
+#                                                does not have to know where the window
+#                                                is: a client-side title bar is a
+#                                                surface of its own, and the compositor's
+#                                                tree does not always name the pixels
+#                                                that are on the screen.
 #   clayos-c2-pngcheck --dump <file.png>     -> the decoded pixels, on stdout
 use strict;
 use warnings;
@@ -60,7 +63,7 @@ use Compress::Zlib qw(uncompress);
 
 my $mode = 'check';
 my $want_bar = '';
-my ($ink_x0, $ink_y0, $ink_x1, $ink_y1) = (0, 0, 0, 0);
+my $ink_colour = '';
 my $ink_side = '';
 if (@ARGV && $ARGV[0] eq '--bar-colour') {
 	shift @ARGV;
@@ -77,18 +80,14 @@ elsif (@ARGV && $ARGV[0] eq '--compare') {
 	$mode = 'compare';
 	$want_bar = shift @ARGV or die "--compare needs a RRGGBB value\n";
 }
-elsif (@ARGV && $ARGV[0] eq '--ink-half') {
+elsif (@ARGV && $ARGV[0] eq '--ink-band') {
 	shift @ARGV;
-	$mode = 'ink';
-	$ink_x0 = shift @ARGV;
-	$ink_y0 = shift @ARGV;
-	$ink_x1 = shift @ARGV;
-	$ink_y1 = shift @ARGV;
+	$mode = 'inkband';
+	$ink_colour = shift @ARGV;
 	$ink_side = shift @ARGV;
-	die "--ink-half needs five numbers and a side\n"
-		unless defined $ink_x0 && defined $ink_y0 && defined $ink_x1
-		&& defined $ink_y1 && defined $ink_side;
-	die "--ink-half: the side must be left or right, not $ink_side\n"
+	die "--ink-band needs a RRGGBB value and a side\n"
+		unless defined $ink_colour && defined $ink_side;
+	die "--ink-band: the side must be left or right, not $ink_side\n"
 		unless $ink_side eq 'left' || $ink_side eq 'right';
 }
 elsif (@ARGV && $ARGV[0] eq '--dump') {
@@ -304,67 +303,64 @@ if ($mode eq 'band') {
 	exit 1;
 }
 
-if ($mode eq 'ink') {
-	# WHERE IS THE INK OF THAT REGION?
+if ($mode eq 'inkband') {
+	# WHERE IS THE INK OF THE BAND, AND WHICH HALF OF IT HOLDS THE INK?
 	#
-	# The region is given by the caller in the PICTURE's coordinates, because the
-	# caller is the only one that knows where the window is: the window's rectangle
-	# comes from the COMPOSITOR (sway's own window tree), and the pixels come from
-	# here. Neither of them is guessed.
+	# THE BAND IS FOUND BY ITS OWN COLOUR. The caller says what colour the band is
+	# (the hub's header), and this finds the rows and the columns that carry it. That
+	# is what makes the measurement independent of anything the caller has to know
+	# about where the window is: the window's rectangle in a compositor's tree is not
+	# always the rectangle of the pixels on the screen, because a client-side title
+	# bar is a surface of its own. Measured on the L1 gate's first run: sway said the
+	# window was at y=55, and the title bar was drawn at y=30 - the tree named the
+	# CONTENT, and the title bar was a separate surface above it.
 	#
-	# The background of the region is its most common colour, and the INK is every
-	# pixel that is not that background: the text, and the antialiased edges of the
-	# text. A tolerance of 24 on each channel keeps the background's own noise out of
-	# the count and keeps the text's edges in it.
-	#
-	# The answer is which half of the region holds more ink. That is what "the title
-	# is drawn on the right" means when it is said about a picture instead of about
-	# a widget.
-	my %counts;
-	my $total = 0;
-	for (my $y = $ink_y0; $y <= $ink_y1; $y++) {
-		next if $y < 0 || $y > $#rows;
+	# The ink is every pixel of the band that is NOT the band's colour: the text, and
+	# the antialiased edges of the text. A tolerance of 24 on each channel keeps the
+	# background's own noise out of the count.
+	my ($band_r, $band_g, $band_b) = (
+		hex(substr($ink_colour, 0, 2)),
+		hex(substr($ink_colour, 2, 2)),
+		hex(substr($ink_colour, 4, 2)),
+	);
+	my ($first_row, $last_row) = (-1, -1);
+	my ($first_col, $last_col) = (-1, -1);
+	for my $y (0 .. $#rows) {
 		my $row = $rows[$y];
-		for (my $x = $ink_x0; $x < $ink_x1; $x++) {
-			next if $x < 0 || $x >= $width;
+		my $row_has = 0;
+		for (my $x = 0; $x < $width; $x++) {
 			my $i = $x * $bpp;
-			my $key = join(',', @{$row}[$i .. $i + $bpp - 1]);
-			$counts{$key}++;
-			$total++;
+			my ($pr, $pg, $pb) = @{$row}[$i .. $i + 2];
+			next unless abs($pr - $band_r) <= 6 && abs($pg - $band_g) <= 6
+				&& abs($pb - $band_b) <= 6;
+			$row_has = 1;
+			$first_col = $x if $first_col < 0;
+			$last_col = $x;
 		}
+		next unless $row_has;
+		$first_row = $y if $first_row < 0;
+		$last_row = $y;
 	}
-	if (!$total) {
-		printf "INK region=%dx%d+%d+%d left=0 right=0 side=none (the region is empty)\n",
-			($ink_x1 - $ink_x0), ($ink_y1 - $ink_y0 + 1), $ink_x0, $ink_y0;
+	if ($first_row < 0) {
+		printf "INKBAND rows=none cols=none left=0 right=0 side=none (the band colour %s is not in the picture)\n",
+			$ink_colour;
 		exit 1;
 	}
-	my ($background, $background_count) = ('', 0);
-	for my $key (keys %counts) {
-		if ($counts{$key} > $background_count) {
-			($background, $background_count) = ($key, $counts{$key});
-		}
-	}
-	my @background = split(/,/, $background);
-	my $middle = int(($ink_x0 + $ink_x1) / 2);
+	my $middle = int(($first_col + $last_col + 1) / 2);
 	my ($left_ink, $right_ink) = (0, 0);
-	for (my $y = $ink_y0; $y <= $ink_y1; $y++) {
-		next if $y < 0 || $y > $#rows;
+	for my $y ($first_row .. $last_row) {
 		my $row = $rows[$y];
-		for (my $x = $ink_x0; $x < $ink_x1; $x++) {
-			next if $x < 0 || $x >= $width;
+		for (my $x = $first_col; $x <= $last_col; $x++) {
 			my $i = $x * $bpp;
-			my @pixel = @{$row}[$i .. $i + 2];
-			my $different = 0;
-			for my $channel (0 .. 2) {
-				$different = 1 if abs($pixel[$channel] - $background[$channel]) > 24;
-			}
-			next unless $different;
+			my ($pr, $pg, $pb) = @{$row}[$i .. $i + 2];
+			next if abs($pr - $band_r) <= 24 && abs($pg - $band_g) <= 24
+				&& abs($pb - $band_b) <= 24;
 			if ($x < $middle) { $left_ink++; } else { $right_ink++; }
 		}
 	}
 	my $side = $left_ink > $right_ink ? 'left' : ($right_ink > $left_ink ? 'right' : 'tie');
-	printf "INK region=%dx%d+%d+%d left=%d right=%d side=%s\n",
-		($ink_x1 - $ink_x0), ($ink_y1 - $ink_y0 + 1), $ink_x0, $ink_y0,
+	printf "INKBAND rows=%d-%d cols=%d-%d left=%d right=%d side=%s\n",
+		$first_row, $last_row, $first_col, $last_col,
 		$left_ink, $right_ink, $side;
 	exit 0 if $side eq $ink_side;
 	exit 1;

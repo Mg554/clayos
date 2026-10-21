@@ -322,26 +322,29 @@ def write_png(path, w, h, rows):
         fh.write(out)
 
 w, h = 100, 40
-background = bytes((0x1c, 0x1c, 0x22)) * w
+band = bytes((0x24, 0x3b, 0x53)) * w
+outside = bytes((0x1c, 0x1c, 0x22)) * w
 light = bytes((0xf0, 0xf0, 0xf8))
 
 def with_text(start, width=20):
     rows = []
     for y in range(h):
-        row = bytearray(background)
-        if 10 <= y < 26:
-            for x in range(start, min(start + width, w)):
-                row[x * 3:x * 3 + 3] = light
+        row = bytearray(outside)
+        if 8 <= y < 32:
+            row = bytearray(band)
+            if 12 <= y < 28:
+                for x in range(start, min(start + width, w)):
+                    row[x * 3:x * 3 + 3] = light
         rows.append(bytes(row))
     return rows
 
 write_png(os.path.join(tmp, "ink-left.png"), w, h, with_text(4))
 write_png(os.path.join(tmp, "ink-right.png"), w, h, with_text(76))
-write_png(os.path.join(tmp, "ink-none.png"), w, h, [background for _ in range(h)])
+write_png(os.path.join(tmp, "ink-none.png"), w, h, with_text(0, width=0))
 print("ink pictures written")
 PYEOF3
 
-if "$checker" --ink-half 0 0 100 40 left "$tmp/ink-left.png" >/dev/null 2>&1; then
+if "$checker" --ink-band 243b53 left "$tmp/ink-left.png" >/dev/null 2>&1; then
 	ok "ink on the left is measured as being on the left"
 else
 	no "ink on the left is measured as being on the left"
@@ -353,22 +356,29 @@ else
 	ok "ink on the left is NOT measured as being on the right"
 fi
 
-if "$checker" --ink-half 0 0 100 40 right "$tmp/ink-right.png" >/dev/null 2>&1; then
+if "$checker" --ink-band 243b53 right "$tmp/ink-right.png" >/dev/null 2>&1; then
 	ok "ink on the right is measured as being on the right"
 else
 	no "ink on the right is measured as being on the right"
 fi
 
-if "$checker" --ink-half 0 0 100 40 left "$tmp/ink-right.png" >/dev/null 2>&1; then
+if "$checker" --ink-band 243b53 left "$tmp/ink-right.png" >/dev/null 2>&1; then
 	no "ink on the right is NOT measured as being on the left"
 else
 	ok "ink on the right is NOT measured as being on the left"
 fi
 
-if "$checker" --ink-half 0 0 100 40 left "$tmp/ink-none.png" >/dev/null 2>&1; then
-	no "a region with NO ink at all is NOT read as having ink on the left"
+if "$checker" --ink-band 243b53 left "$tmp/ink-none.png" >/dev/null 2>&1; then
+	no "a band with NO ink at all is NOT read as having ink on the left"
 else
-	ok "a region with NO ink at all is NOT read as having ink on the left"
+	ok "a band with NO ink at all is NOT read as having ink on the left"
+fi
+
+# A picture with NO such band at all: the measurement must say so, not pass.
+if "$checker" --ink-band 243b53 left "$tmp/bar-band.png" >/dev/null 2>&1; then
+	no "a picture with NO such band is NOT read as having ink on the left"
+else
+	ok "a picture with NO such band is NOT read as having ink on the left"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

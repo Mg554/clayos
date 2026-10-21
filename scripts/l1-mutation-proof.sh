@@ -310,19 +310,10 @@ host_check_failed() { # check-name, report-file
 	case "$c" in
 	"the header's ink is on the right in Arabic")
 		local png="$work_root/l1mutation/host-ar.png"
-		local rect rx ry rw rh x0 y0 x1 y1
 		extract_shot "$rf" "ar" "$png" || return 1
-		rect=$(grep -m1 '^WINDOW-RECT ar ' "$rf" 2>/dev/null | awk '{print $3}' | tr ',' ' ')
-		[ -n "$rect" ] || return 1
-		read -r rx ry rw rh <<<"$rect"
-		[ -n "$rh" ] || return 1
-		x0=$rx
-		y0=$ry
-		x1=$((rx + rw))
-		y1=$((ry + 42))
 		# The comparison must FAIL: the ink is on the LEFT, and the check asks for
-		# the right.
-		if "$project_root/scripts/clayos-c2-pngcheck" --ink-half "$x0" "$y0" "$x1" "$y1" \
+		# the right. The band is found by the hub's own header colour.
+		if "$project_root/scripts/clayos-c2-pngcheck" --ink-band 243b53 \
 			right "$png" >/dev/null 2>&1; then
 			return 1
 		fi
