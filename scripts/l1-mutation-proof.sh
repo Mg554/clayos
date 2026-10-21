@@ -49,7 +49,12 @@ clone="$work_root/l1mutation/clone"
 # that is being measured.
 head=$(git -C "$project_root" rev-parse --short HEAD)
 image="$work_root/l1mutation/l1-$head.img"
-tree="$work_root/l1mutation/tree-$head"
+# THE TREE IS THE CLONE'S OWN STAGED TREE. It is not copied: a staged tree has
+# /dev/null and /dev/random in it, and only root can create those, and this script
+# is not root. (Measured: `cp -a` of the tree reported "cannot create special file
+# .../dev/null: Operation not permitted" for every one of them, and the tree that
+# came out had no /dev at all.)
+tree="$clone/build/rootfs"
 
 # The catalogue's fixture names live in the self-test and in the dump checker, and the
 # mutations below do not need them: they change the CODE, not the fixtures.
@@ -263,8 +268,6 @@ if [ ! -f "$image" ] || [ ! -d "$tree" ]; then
 		tail -5 "$work_root/l1mutation/build.log"
 		exit 1
 	fi
-	rm -rf "$tree"
-	cp -a "$clone/build/rootfs" "$tree"
 	cp "$clone/build/l1.img" "$image"
 	printf 'the image is built\n'
 fi
@@ -365,12 +368,30 @@ for m in "$@"; do
 		continue
 	fi
 
-	# A FRESH copy of the staged tree for every mutation, so that one mutation cannot
-	# be the reason another one failed.
-	rm -rf "$work_root/l1mutation/tree-mutated"
-	cp -a "$tree" "$work_root/l1mutation/tree-mutated"
+	# THE TREE IS NOT COPIED. It cannot be: a staged tree has /dev/null and
+	# /dev/random in it, and only root can create those, and this script is not
+	# root. (Measured: `cp -a` of the tree reported "cannot create special file
+	# .../dev/null: Operation not permitted" for every one of them, and the copy
+	# that came out was a tree with no /dev at all.)
+	#
+	# So the four files a mutation can touch are BACKED UP and RESTORED around it,
+	# and the image is built from the tree itself.
+	backup="$work_root/l1mutation/backup"
+	rm -rf "$backup"
+	mkdir -p "$backup"
+	for f in \
+		usr/lib/python3/dist-packages/clayos_learn/hub.py \
+		usr/lib/python3/dist-packages/clayos_learn/catalog.py \
+		usr/lib/python3/dist-packages/clayos_learn/progress.py \
+		var/lib/dpkg/info/clayos-learn-hub.postrm; do
+		if [ -f "$tree/$f" ]; then
+			mkdir -p "$backup/$(dirname "$f")"
+			cp -p "$tree/$f" "$backup/$f"
+			echo "$f" >>"$backup/manifest"
+		fi
+	done
 
-	expected=$(apply_mutation "$m" "$work_root/l1mutation/tree-mutated") || {
+	expected=$(apply_mutation "$m" "$tree") || {
 		printf 'mutation %s: the mutation itself failed\n' "$m"
 		rc=1
 		continue
@@ -379,7 +400,7 @@ for m in "$@"; do
 
 	mut_image="$work_root/l1mutation/mutated.img"
 	rm -f "$mut_image"
-	mkfs.ext4 -q -F -L clayos -d "$work_root/l1mutation/tree-mutated" "$mut_image" "${CLAYOS_IMAGE_MB:-4096}M" || {
+	mkfs.ext4 -q -F -L clayos -d "$tree" "$mut_image" "${CLAYOS_IMAGE_MB:-4096}M" || {
 		printf 'mutation %s: the image could not be built from the mutated tree\n' "$m"
 		rc=1
 		continue
@@ -426,6 +447,18 @@ EOF
 	fi
 	printf '  other checks that failed in this run: %s\n' \
 		"$(grep -E '^CHECK FAIL ' "$report" | sed -E 's/^CHECK FAIL (.*) ::.*/\1/' | grep -v -x -F -f <(printf '%s\n' "$expected") | tr '\n' ',')"
-	rm -rf "$work_root/l1mutation/tree-mutated" "$mut_image"
+	# THE TREE IS PUT BACK, so that the next mutation starts from the product and
+	# not from the last mutation.
+	if [ -f "$backup/manifest" ]; then
+		while IFS= read -r f; do
+			[ -n "$f" ] || continue
+			if [ -f "$backup/$f" ]; then
+				cp -p "$backup/$f" "$tree/$f"
+			else
+				rm -f "$tree/$f"
+			fi
+		done <"$backup/manifest"
+	fi
+	rm -rf "$backup" "$mut_image"
 done
 exit $rc
