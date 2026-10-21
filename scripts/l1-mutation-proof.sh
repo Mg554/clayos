@@ -43,6 +43,10 @@ wait_for_previous_boot() {
 }
 
 clone="$work_root/l1mutation/clone"
+# THE BUILD IMAGE, by the hash of the clone's own Dockerfile, exactly as the gate
+# builds it: an image that is not the one the commit describes measures something else.
+dockerfile_sha=$(sha256sum "$project_root/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
+build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
 # THE CACHED IMAGE IS TAGGED BY THE HEAD IT WAS BUILT FROM. A gate that runs on a stale
 # image is measuring something else (supervisor note C2-34), and the same is true of the
 # instrument: the image is rebuilt whenever the HEAD it was built from is not the HEAD
@@ -75,15 +79,11 @@ apply_mutation() { # name, tree-dir
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = """        window.set_direction(
-            Gtk.TextDirection.RTL
-            if self._language == "ar"
-            else Gtk.TextDirection.LTR
-        )"""
-new = """        window.set_direction(Gtk.TextDirection.LTR)"""
+old = "self._apply_direction(window, self._direction())"
+new = "self._apply_direction(window, Gtk.TextDirection.LTR)  # MUTATION"
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: the window is always left to right")
+print("MUTATION: the window is always left to right", file=sys.stderr)
 PYEOF
 		echo "the hub's direction is rtl in Arabic"
 		echo "the hub's group list is on the right in Arabic"
@@ -99,7 +99,7 @@ old = "        catalogue.entries.append(entry)"
 new = "        pass  # MUTATION: the entry is dropped"
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: every catalogue entry is dropped")
+print("MUTATION: every catalogue entry is dropped", file=sys.stderr)
 PYEOF
 		echo "the catalogue entry appears under its group only"
 		;;
@@ -114,10 +114,10 @@ old = """        try:
         except ValueError as exc:
             catalogue.errors.append((name, str(exc)))
             continue"""
-new = """        entry = validate_entry(data, source=name)"""
+new = """        entry = validate_entry(data, source=name)  # MUTATION: not skipped"""
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: a malformed catalogue file is fatal")
+print("MUTATION: a malformed catalogue file is fatal", file=sys.stderr)
 PYEOF
 		echo "a malformed catalogue file is reported and skipped"
 		echo "the hub still opens with a malformed catalogue file"
@@ -137,29 +137,28 @@ old = """        if not _desktop_is_installed(entry.desktop_id, applications_dir
 new = """        pass  # MUTATION: the desktop file is not checked"""
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: an entry for an uninstalled app is shown")
+print("MUTATION: an entry for an uninstalled app is shown", file=sys.stderr)
 PYEOF
 		echo "an entry for an uninstalled app is hidden"
 		;;
 	store-in-tmp)
-		# The progress store lives under /tmp, which is not on the disk: the progress
-		# is gone after the reboot.
+		# The progress store lives in the session's RUNTIME directory, which is a
+		# memory filesystem: the progress is gone after the reboot.
 		python3 - "$progress" <<'PYEOF'
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = '''    base = os.environ.get("XDG_DATA_HOME") or ""
+old = """    base = os.environ.get("XDG_DATA_HOME") or ""
     if not base:
         base = str(Path.home() / ".local" / "share")
-    return Path(base) / "clayos-learn" / "progress.db"'''
-new = '''
-    # MUTATION: the store is in the session's RUNTIME directory, which is a
+    return Path(base) / "clayos-learn" / "progress.db""""
+new = """    # MUTATION: the store is in the session's RUNTIME directory, which is a
     # memory filesystem and is empty again after a reboot.
     base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    return Path(base) / "clayos-learn" / "progress.db"'''
+    return Path(base) / "clayos-learn" / "progress.db""""
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: the progress store is in the runtime directory")
+print("MUTATION: the progress store is in the runtime directory", file=sys.stderr)
 PYEOF
 		echo "the progress survived the reboot"
 		;;
@@ -169,35 +168,34 @@ PYEOF
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = "            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)"
-new = "            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o644)  # MUTATION"
+old = "os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)"
+new = "os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o644)  # MUTATION"
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: the database is created 0644")
+print("MUTATION: the database is created 0644", file=sys.stderr)
 PYEOF
 		echo "the progress database is private to its user"
 		;;
 	no-restart)
-		# The hub changes its direction without restarting: the Arabic window is the
+		# The hub changes its language without restarting: the Arabic window is the
 		# SAME process, and nothing was stored.
 		python3 - "$hub" <<'PYEOF'
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = """        environment.pop("CLAYOS_LEARN_TEST_PICK_LANGUAGE", None)
-        script = os.path.abspath(sys.argv[0])"""
+old = "        environment.pop(\"CLAYOS_LEARN_TEST_PICK_LANGUAGE\", None)"
 new = """        environment.pop("CLAYOS_LEARN_TEST_PICK_LANGUAGE", None)
-        self._language = language  # MUTATION: no restart, no new process
+        # MUTATION: no restart and no new process. The language changes in place,
+        # so nothing is stored, nothing is restarted, and the generation counter
+        # stays at zero.
+        self._language = language
         self._trans = i18n.translation(language)
-        self._window.set_direction(
-            Gtk.TextDirection.RTL if language == "ar" else Gtk.TextDirection.LTR
-        )
+        self._apply_direction(self._window, self._direction())
         self._write_dump()
-        return
-        script = os.path.abspath(sys.argv[0])"""
+        return"""
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: the hub changes its language without restarting")
+print("MUTATION: the hub changes its language without restarting", file=sys.stderr)
 PYEOF
 		echo "the hub restarts itself in the chosen language"
 		echo "the hub restarted itself in the new language"
@@ -243,7 +241,7 @@ old = 'msgid "Little Ones"\nmsgstr "الصغار"'
 new = 'msgid "Little Ones"\nmsgstr ""'
 assert text.count(old) == 1, "the mutation's anchor is not in the po file"
 open(target, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: one Arabic message is empty")
+print("MUTATION: one Arabic message is empty", file=sys.stderr)
 PYEOF
 		echo "the Arabic translation is complete at build time"
 		;;
@@ -398,13 +396,21 @@ for m in "$@"; do
 	}
 	printf 'expected to break: %s\n' "$(printf '%s' "$expected" | tr '\n' ',')"
 
-	mut_image="$work_root/l1mutation/mutated.img"
+	# THE IMAGE IS BUILT IN THE BUILD CONTAINER, because mkfs.ext4 is not on the
+	# host: the host has no e2fsprogs, and the tool is the project's toolchain.
+	# (Measured: "mkfs.ext4: command not found" on the host.) The image is written
+	# into the clone, which is the bind mount, and the container's handover gives
+	# it back to the host user.
+	mut_image="$clone/build/mutated.img"
 	rm -f "$mut_image"
-	mkfs.ext4 -q -F -L clayos -d "$tree" "$mut_image" "${CLAYOS_IMAGE_MB:-4096}M" || {
+	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
+		mkfs.ext4 -q -F -L clayos -d /clayos/build/rootfs /clayos/build/mutated.img \
+		"${CLAYOS_IMAGE_MB:-4096}M" >"$work_root/l1mutation/mkfs.log" 2>&1; then
 		printf 'mutation %s: the image could not be built from the mutated tree\n' "$m"
+		tail -3 "$work_root/l1mutation/mkfs.log"
 		rc=1
 		continue
-	}
+	fi
 
 	report="$work_root/l1mutation/report-$m.txt"
 	report2="$work_root/l1mutation/report-$m-2.txt"
