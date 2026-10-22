@@ -37,7 +37,7 @@ A profile is a meta-package: it installs no files of its own, it requires other 
 | **base** | `clayos-base` | What every CLAYOS machine needs: firmware and CPU microcode for any PC, unattended security updates, core tools. Every other profile depends on it. | **built, lint clean, install-tested** |
 | **desktop** | `clayos-desktop` | An ordinary workstation: sway, waybar, foot, greetd, PipeWire, NetworkManager, Arabic and Latin fonts, GPU userspace for Intel, AMD and (opt-in) NVIDIA. | **built; configuration is C2** |
 | **server** | `clayos-server` | A small home server: Docker with compose v2, restic, nftables, unattended-upgrades, cockpit/atop monitoring. Immich under systemd arrives in C3. | **built; configuration is C3** |
-| **learn** | `clayos-learn` | The learning track: bilingual (Arabic/English), for learners of all ages. **A placeholder today** — it requires only `clayos-desktop`. Filled in by L1..L6. See [docs/LEARNING-PLAN.md](docs/LEARNING-PLAN.md). | **placeholder** |
+| **learn** | `clayos-learn` | The learning track: bilingual (Arabic/English), for learners of all ages. **It has the Learn hub in it** — a bilingual launcher by age group, with Arabic fonts, right-to-left layout and a per-user progress store (`clayos-learn-hub`). The rest arrives in L2..L6. See [docs/LEARNING-PLAN.md](docs/LEARNING-PLAN.md) and [docs/learn/progress-api.md](docs/learn/progress-api.md). | **the hub is built and gated (L1)** |
 | **full** | *(desktop + server on one host)* | Both at once, for a single machine that is both. | **works: it is just both** |
 
 **Two things every profile inherits.** CLAYOS runs on **any PC or laptop** — Intel or AMD,
@@ -56,7 +56,7 @@ configured, released or installable from an official source yet.** The honest li
 | A pinned, reproducible build container (`build-env/Dockerfile`) | Desktop configuration (C2): greetd/PipeWire/Wi-Fi setup, the NVIDIA opt-in |
 | `scripts/verify-c0.sh` — toolchain proven, host protected (12 checks) | The learning track's content (L1..L6), including the **local AI** backend |
 | `scripts/verify-c1.sh` — the four meta-packages build, lint clean, install from the real archive and uninstall cleanly (29 checks) | Server configuration (C3): Immich under systemd, restic backup **and a proven restore** |
-| Four real packages: `clayos-base`, `clayos-desktop`, `clayos-server`, `clayos-learn` | The signed apt repository (C4) — until then these are only installable from a local file |
+| Five real packages: `clayos-base`, `clayos-desktop`, `clayos-desktop-config`, `clayos-learn`, `clayos-learn-hub` | The signed apt repository (C4) — until then these are only installable from a local file |
 | | The installer ISO (C5) and the CLAYOS Family ISO (L7) |
 
 No feature is claimed here that the code in this repository does not back. A profile listed as

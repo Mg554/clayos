@@ -31,7 +31,7 @@ build agent, and neither may be designed around for convenience.
 | C0 | Foundation | `scripts/verify-c0.sh` | **done — 13/13, accepted by the supervisor 2026-10-17** |
 | C1 | meta-packages `clayos-base`, `clayos-desktop`, `clayos-server`, `clayos-learn` | `scripts/verify-c1.sh` | **done — 31/31 at `7b8db83`, accepted by the supervisor 2026-10-18** |
 | C2 | desktop profile (sway, waybar, foot, greetd, PipeWire, NetworkManager; Wi-Fi tested in QEMU with `mac80211_hwsim` + `hostapd`) | `scripts/verify-c2.sh` | **done — 58/58 at `1a97c5d`, accepted by the supervisor 2026-10-21** |
-| L1 | Learn hub: bilingual launcher by age group, Arabic fonts, RTL, per-user progress store | `scripts/verify-l1.sh` | **in progress** |
+| L1 | Learn hub: bilingual launcher by age group, Arabic fonts, RTL, per-user progress store | `scripts/verify-l1.sh` | **done — 64/64 at `eafeb06`, accepted by the supervisor 2026-10-21** |
 | L2 | Family app (GUI, then TUI): kid accounts, per-child toggles | `TBD` — planned `scripts/verify-l2.sh` | not started |
 | L3 | Best existing apps, age-grouped, Arabic/RTL gaps fixed | `TBD` — planned `scripts/verify-l3.sh` | not started |
 | L4 | Linux Quest (story) + Linux lessons (course) | `TBD` — planned `scripts/verify-l4.sh` | not started |
