@@ -451,7 +451,7 @@ if boot_and_collect "$tmp/phase1.txt" 600 "$image"; then
 	report "L3 boot phase 1" 0 "guest booted and produced output"
 else
 	report "L3 boot phase 1" 1 "guest boot failed or produced no output"
-	cat "$tmp/qemu-console-phase1.log" 2>/dev/null | tail -20
+	tail -20 "$tmp/qemu-console-phase1.log" 2>/dev/null
 	exit 1
 fi
 
@@ -478,7 +478,7 @@ if boot_and_collect "$tmp/phase2.txt" 600 "$image"; then
 	report "L3 boot phase 2" 0 "second boot of same disk succeeded"
 else
 	report "L3 boot phase 2" 1 "second boot failed"
-	cat "$tmp/qemu-console-phase2.log" 2>/dev/null | tail -20
+	tail -20 "$tmp/qemu-console-phase2.log" 2>/dev/null
 	exit 1
 fi
 
