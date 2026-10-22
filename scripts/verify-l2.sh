@@ -296,6 +296,7 @@ the permissive child can open the terminal
 the strict child has no shell on the text consoles
 the screen time is counted on the disk
 the screen time count is on the disk, not in memory
+the screen time is counted from the child's session
 a child cannot run the helper
 the helper refuses to manage root
 the helper refuses to manage clayos

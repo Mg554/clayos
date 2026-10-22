@@ -63,6 +63,7 @@ apply_mutation() { # name, tree-dir
 	local helper="$tree_dir/usr/libexec/clayos-family/helper"
 	local policy="$tree_dir/usr/lib/python3/dist-packages/clayos_family/policy.py"
 	local screentime="$tree_dir/usr/libexec/clayos-family/screentime"
+	local postrm="$tree_dir/var/lib/dpkg/info/clayos-family.postrm"
 	case "$name" in
 	no-app-acl)
 		# The blocked app's ACL is NEVER SET, so the strict child can still run
@@ -238,6 +239,38 @@ print("MUTATION: the policy model accepts any value", file=sys.stderr)
 PYEOF
 		echo "the family app's unit tests pass"
 		;;
+	screen-time-counted-twice)
+		# The counting counts the same seconds AGAIN on every run, so a child
+		# uses their whole allowance in the first minute.
+		python3 - "$screentime" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """    addition = active - int(state.get("counted_active") or 0)"""
+new = """    addition = active  # MUTATION: the same seconds are counted again"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the screen time is counted again every run", file=sys.stderr)
+PYEOF
+		echo "the screen time is counted from the child's session"
+		;;
+	purge-leaves-the-rules)
+		# The purge does not take the polkit rule and the pam_access rule
+		# with it, so a rule outlives the package and still applies to
+		# accounts nobody is managing.
+		python3 - "$postrm" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """	rm -f /etc/polkit-1/rules.d/50-clayos-family.rules
+	rm -f /etc/security/access.d/50-clayos-family.conf"""
+new = """	# MUTATION: the rules are left behind"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the purge leaves the rules behind", file=sys.stderr)
+PYEOF
+		echo "purging the family app leaves no rule behind"
+		;;
 	*)
 		printf 'unknown mutation: %s\n' "$name" >&2
 		return 1
@@ -309,7 +342,8 @@ for m in "$@"; do
 	for f in \
 		usr/libexec/clayos-family/helper \
 		usr/libexec/clayos-family/screentime \
-		usr/lib/python3/dist-packages/clayos_family/policy.py; do
+		usr/lib/python3/dist-packages/clayos_family/policy.py \
+		var/lib/dpkg/info/clayos-family.postrm; do
 		if [ -f "$tree/$f" ]; then
 			mkdir -p "$backup/$(dirname "$f")"
 			cp -p "$tree/$f" "$backup/$f"
