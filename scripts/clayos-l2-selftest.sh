@@ -143,18 +143,57 @@ as_parent_with_password() { # password, command...
 # sway, and sway's session belongs to the parent. So the app is started
 # with the session's environment -- WAYLAND_DISPLAY, the Wayland socket,
 # everything a user's app gets -- or it would open on no display at all.
-swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
-wayland_display=$(find /run/user/1000 -maxdepth 1 -type s -name 'wayland-*' 2>/dev/null | sort | head -1)
-wayland_display=${wayland_display##*/}
-if [ -z "$swaysock" ]; then
-	diag "sway sockets" "no sway IPC socket for uid 1000, so the window cannot be measured"
-fi
+#
+# THE SOCKETS COME FROM THE LOGIN, not from the top of the script: the
+# parent is logged in LATER, right before the window is measured, and
+# the sockets do not exist until then. Measured in the 7th gate run: the
+# sockets were looked for at 0 seconds and found nothing, the app was
+# started on no display at all, and it died with
+#
+#     Gtk-CRITICAL gtk_icon_theme_get_for_display: assertion
+#     'GDK_IS_DISPLAY (display)' failed
+#     RuntimeError: Gtk couldn't be initialized.
+#
+# -- which is the app telling the truth about the harness.
+swaysock=""
+wayland_display=""
 as_user() { # command...
 	setpriv --reuid="$PARENT_UID" --regid="$PARENT_UID" --init-groups \
 		env HOME="/home/$PARENT" USER="$PARENT" LOGNAME="$PARENT" \
 		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="${swaysock:-}" \
 		WAYLAND_DISPLAY="${wayland_display:-}" \
 		"$@"
+}
+
+# THE LOG-IN, AND WHEN THE SESSION IS UP: it is right before the window
+# is measured, which is the only place that can wait for it.
+login_the_parent() {
+	type_text() { # text, tty
+		local text=$1 tty=${2:-/dev/tty1} err
+		err=$(printf '%b' "$text" | /usr/local/sbin/clayos-c2-type "$tty" 2>&1) || {
+			diag "type fail" "${err:-unknown error} while typing into $tty"
+			return 1
+		}
+		return 0
+	}
+	local attempt
+	for attempt in 1 2 3 4 5 6; do
+		# A SESSION THAT IS ALREADY UP MUST NOT BE STARTED A SECOND TIME.
+		if pgrep -x sway >/dev/null 2>&1; then
+			say "a sway session is already up before attempt $attempt"
+			return 0
+		fi
+		type_text "$PARENT\r" >/dev/null 2>&1 || true
+		sleep 5
+		type_text "$pw\r" >/dev/null 2>&1 || true
+		sleep 12
+		if pgrep -x sway >/dev/null 2>&1; then
+			return 0
+		fi
+		say "login attempt $attempt did not produce a sway session"
+		diag "greeter journal" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'tuigreet|greetd|pam_unix|authentication' | tail -6 | tr '\n' ' ')"
+	done
+	return 1
 }
 
 
@@ -678,12 +717,55 @@ except Exception:
 	#
 	# The session is closed again straight away, so the guest is not left
 	# with a session nobody asked for.
-	/usr/local/sbin/l2-pamsession "$STRICT" 30 >/dev/null 2>&1 &
+	# A SESSION WITH A VT, because the counter counts sessions logind has
+	# made ACTIVE, and logind makes a session active when it is the
+	# foreground session of its SEAT. The greeter holds seat0 on tty1, so
+	# a session without a tty waits behind it at "online" -- it WAS there
+	# (the user's session list named it) and the counter counted nothing.
+	# tty7 is a free VT, and it is not one of the consoles the family's
+	# access table forbids (tty2 tty3 tty4 tty5 tty6), so the account's
+	# own access rule allows the session the way a real login on a free
+	# console is allowed.
+	/usr/local/sbin/l2-pamsession "$STRICT" 30 tty7 >/dev/null 2>&1 &
 	sleep 3
 	# WHAT LOGIND SEES, before the counting: the counter reads logind's
 	# sessions, and a counter that reads nothing counts nothing.
 	diag "the child's sessions" "$(loginctl show-user "$STRICT" --property=Sessions --value 2>&1 | tr '\n' ' ')"
 	diag "loginctl is here" "$(command -v loginctl || echo 'NOT INSTALLED')"
+	# AND WHAT logind CALLS EACH ONE. The property that matters is
+	# ActiveState: a session that is not 'active' -- 'online', 'opening',
+	# 'closing' -- has no ActiveEnterTimestamp, and the counting program
+	# counts nothing for it by design: a locked screen and a session that
+	# has been closed are not screen time.
+	read -r -a strict_sessions <<<"$(loginctl show-user "$STRICT" --property=Sessions --value 2>/dev/null || true)"
+	for sid in "${strict_sessions[@]}"; do
+		diag "session $sid" "$(loginctl show-session "$sid" \
+			--property=Name --property=State --property=ActiveState --property=Active \
+			--property=Type --property=Class --property=Seat --property=VTNr \
+			--property=TTY --property=ActiveEnterTimestamp --value 2>/dev/null | tr '\n' ' ')"
+	done
+	# AND WHAT THE COUNTING PROGRAM'S OWN ARITHMETIC MAKES OF IT -- the
+	# product's module, imported and asked BEFORE the program is run, so
+	# that a session which is not counted is named by the thing that
+	# refuses to count it, not by a number that stayed where it was.
+	diag "what the counter reads" "$(python3 - "$STRICT" <<'PYCOUNT'
+import importlib.util
+import sys
+
+user = sys.argv[1]
+spec = importlib.util.spec_from_file_location(
+    "screentime", "/usr/libexec/clayos-family/screentime"
+)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+sessions = module.sessions_of(user)
+readings = [(sid, module.active_since_of(sid)) for sid in sessions]
+print(
+    "sessions=%s active_seconds=%s active_since=%s"
+    % (sessions, module.active_seconds(user), readings)
+)
+PYCOUNT
+)"
 	"$screentime_bin" >/tmp/l2-screentime2.log 2>&1
 	sleep 1
 	after_count=$(python3 -c "
@@ -741,56 +823,6 @@ except Exception:
 			"it made the parent a child"
 	fi
 
-	# --- removing a kid's policy leaves nothing behind ---------------------------------------
-	# The DIFF is the measurement: the ACLs and the firewall rules before, and the same
-	# after. A rule that is left behind is a rule that still applies to an account
-	# nobody is managing.
-	before_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$STRICT" || true)
-	strict_uid=$(id -u "$STRICT" 2>/dev/null || echo "")
-	before_nft=$(nft list table inet clayos_family 2>/dev/null | grep -c "$strict_uid" || true)
-	before_polkit=$(grep -c "subject.user === \"$STRICT\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
-	as_parent "clayos-family remove $STRICT" >/tmp/l2-remove.log 2>&1
-	after_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$STRICT" || true)
-	after_nft=$(nft list table inet clayos_family 2>/dev/null | grep -c "$strict_uid" || true)
-	after_polkit=$(grep -c "subject.user === \"$STRICT\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
-	diag "the ACLs and the rules" "before: $before_acls ACL entries, $before_nft firewall entries, $before_polkit polkit rules; after: $after_acls, $after_nft and $after_polkit"
-
-	if [ "$after_acls" -eq 0 ] && [ "$after_nft" -eq 0 ] && [ "$after_polkit" -eq 0 ]; then
-		check "removing a kid's policy leaves no ACL and no rule" 0 \
-			"every ACL, every firewall entry and every polkit rule that named $STRICT is gone"
-	else
-		check "removing a kid's policy leaves no ACL and no rule" 1 \
-			"after the removal there are still $after_acls ACL entries, $after_nft firewall entries and $after_polkit polkit rules that name $STRICT"
-	fi
-
-	# The PERMISSIVE child is untouched by the removal of the other one: a rule that
-	# took everybody with it would be a rule that stops the whole family.
-	permissive_polkit=$(grep -c "subject.user === \"$PERMISSIVE\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
-	permissive_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$PERMISSIVE" || true)
-	if [ "$permissive_polkit" -ge 1 ] && [ "$permissive_acls" -ge 1 ]; then
-		check "removing one child leaves the other child's rules alone" 0 \
-			"$PERMISSIVE still has $permissive_polkit polkit rule(s) and $permissive_acls ACL entries of their own"
-	else
-		check "removing one child leaves the other child's rules alone" 1 \
-			"$PERMISSIVE has $permissive_polkit polkit rules and $permissive_acls ACL entries left"
-	fi
-
-	if [ "$after_acls" -eq 0 ] && [ "$after_nft" -eq 0 ]; then
-		check "removing a kid's policy leaves no ACL and no firewall rule" 0 \
-			"every ACL and every firewall rule that named $STRICT is gone"
-	else
-		check "removing a kid's policy leaves no ACL and no firewall rule" 1 \
-			"$after_acls ACL entries and $after_nft firewall entries still name $STRICT"
-	fi
-
-	if [ ! -f "/etc/clayos/family/kids.d/$STRICT.json" ]; then
-		check "removing a kid's policy removes the policy file" 0 \
-			"/etc/clayos/family/kids.d/$STRICT.json is gone"
-	else
-		check "removing a kid's policy removes the policy file" 1 \
-			"the policy file of $STRICT is still there"
-	fi
-
 	# --- the window -----------------------------------------------------------------
 	# The app measures ITSELF and the measurement is read here: the
 	# direction it laid itself out in, and where its two panels ended up.
@@ -800,10 +832,29 @@ except Exception:
 	# the app.
 	#
 	# The app is started in the SESSION, because it is a window and a
-	# window needs a compositor.
+	# window needs a compositor. So the parent is LOGGED IN first, the
+	# way L1's own window check logs its test user in: through greetd, on
+	# the guest's first VT, with the typer. Without the login there is no
+	# compositor, no Wayland socket, and the app dies on
+	#     RuntimeError: Gtk couldn't be initialized.
+	# -- the 7th gate run's window checks all failed for exactly that.
+	if login_the_parent; then
+		swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
+		wayland_display=$(find /run/user/1000 -maxdepth 1 -type s -name 'wayland-*' 2>/dev/null | sort | head -1)
+		wayland_display=${wayland_display##*/}
+		diag "sway sockets" "sway is up; ipc=${swaysock:-none}, wayland=${wayland_display:-none}"
+		sleep 10
+	else
+		diag "sway sockets" "the parent could not be logged in, so the window checks measure a session that is not there"
+	fi
 	measure_window() { # language, output-file
 		local language=$1 out=$2
 		rm -f "$out"
+		if [ -z "$wayland_display" ]; then
+			# NO SESSION, NO WINDOW, AND NO 40 SECONDS WAITED FOR ONE.
+			printf 'there was no Wayland socket in /run/user/1000, so the app was never started\n' >"/tmp/l2-gui-$language.log"
+			return 1
+		fi
 		as_user env CLAYOS_FAMILY_TEST_DUMP="$DUMP_BASE" \
 			CLAYOS_FAMILY_LANGUAGE="$language" \
 			clayos-family-gui >"/tmp/l2-gui-$language.log" 2>&1 &
@@ -877,6 +928,68 @@ $2
 		check "the family app's layout dump is private" 1 \
 			"$DUMP_BASE.en.json is mode ${dump_mode:-missing}, and it carries the children's settings"
 	fi
+
+	# --- removing a kid's policy leaves nothing behind ---------------------------------------
+	# The DIFF is the measurement: the ACLs and the firewall rules before, and the same
+	# after. A rule that is left behind is a rule that still applies to an account
+	# nobody is managing.
+	#
+	# AT THE END OF PHASE 1, BECAUSE IT IS DESTRUCTIVE ON PURPOSE. The helper takes
+	# a kid's whole account of things away -- their ACLs, their rules, their policy
+	# file, and their screen-time accounting file with them -- so everything the
+	# second boot measures has to be measured BEFORE the removal runs. Before, this
+	# block ran right after the counting checks and deleted the strict child's
+	# accounting file out from under the very reboot check that reads it; the gate
+	# then found "no accounting file at /var/lib/..." and reported that the count
+	# had not survived the reboot, when it was the harness that had ended it
+	# (measured, gate run 7).
+	#
+	before_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$STRICT" || true)
+	strict_uid=$(id -u "$STRICT" 2>/dev/null || echo "")
+	before_nft=$(nft list table inet clayos_family 2>/dev/null | grep -c "$strict_uid" || true)
+	before_polkit=$(grep -c "subject.user === \"$STRICT\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
+	as_parent "clayos-family remove $STRICT" >/tmp/l2-remove.log 2>&1
+	after_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$STRICT" || true)
+	after_nft=$(nft list table inet clayos_family 2>/dev/null | grep -c "$strict_uid" || true)
+	after_polkit=$(grep -c "subject.user === \"$STRICT\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
+	diag "the ACLs and the rules" "before: $before_acls ACL entries, $before_nft firewall entries, $before_polkit polkit rules; after: $after_acls, $after_nft and $after_polkit"
+
+	if [ "$after_acls" -eq 0 ] && [ "$after_nft" -eq 0 ] && [ "$after_polkit" -eq 0 ]; then
+		check "removing a kid's policy leaves no ACL and no rule" 0 \
+			"every ACL, every firewall entry and every polkit rule that named $STRICT is gone"
+	else
+		check "removing a kid's policy leaves no ACL and no rule" 1 \
+			"after the removal there are still $after_acls ACL entries, $after_nft firewall entries and $after_polkit polkit rules that name $STRICT"
+	fi
+
+	# The PERMISSIVE child is untouched by the removal of the other one: a rule that
+	# took everybody with it would be a rule that stops the whole family.
+	permissive_polkit=$(grep -c "subject.user === \"$PERMISSIVE\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
+	permissive_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$PERMISSIVE" || true)
+	if [ "$permissive_polkit" -ge 1 ] && [ "$permissive_acls" -ge 1 ]; then
+		check "removing one child leaves the other child's rules alone" 0 \
+			"$PERMISSIVE still has $permissive_polkit polkit rule(s) and $permissive_acls ACL entries of their own"
+	else
+		check "removing one child leaves the other child's rules alone" 1 \
+			"$PERMISSIVE has $permissive_polkit polkit rules and $permissive_acls ACL entries left"
+	fi
+
+	if [ "$after_acls" -eq 0 ] && [ "$after_nft" -eq 0 ]; then
+		check "removing a kid's policy leaves no ACL and no firewall rule" 0 \
+			"every ACL and every firewall rule that named $STRICT is gone"
+	else
+		check "removing a kid's policy leaves no ACL and no firewall rule" 1 \
+			"$after_acls ACL entries and $after_nft firewall entries still name $STRICT"
+	fi
+
+	if [ ! -f "/etc/clayos/family/kids.d/$STRICT.json" ]; then
+		check "removing a kid's policy removes the policy file" 0 \
+			"/etc/clayos/family/kids.d/$STRICT.json is gone"
+	else
+		check "removing a kid's policy removes the policy file" 1 \
+			"the policy file of $STRICT is still there"
+	fi
+
 
 	install -d /var/lib
 	date -u +%FT%TZ >"$MARKER"

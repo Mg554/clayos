@@ -192,10 +192,47 @@ class FamilyApp(Gtk.Application):
     # -- the window ---------------------------------------------------------------
 
     def do_activate(self) -> None:  # noqa: N802 (a GObject virtual function)
-        """Build the window and show it."""
+        """Build the window and show it -- or say, plainly, why not.
+
+        THE DISPLAY IS NOT OURS TO CREATE. A window needs a compositor,
+        and where there is none GTK refuses the window. Measured, the
+        refusal came out THREE ways with no one of them saying the thing
+        as a sentence: Gtk-CRITICAL warnings about an icon theme with no
+        display, a RuntimeError from the window's own constructor, and a
+        PRINT of that RuntimeError's traceback -- and a traceback printed
+        from inside the activate callback is swallowed, so the app sat
+        in its main loop with no window and left with the exit status of
+        success. All three were measured on a machine with no session at
+        all. So the app asks the question itself, in ONE place:
+
+          * is there a display? -- the sentence, and exit 1;
+          * does the window refuse anyway? -- the same sentence with the
+            refusal in it, and exit 1.
+        """
         if self._window is not None:
             self._window.present()
             return
+        if Gdk.Display.get_default() is None:
+            self._refuse("there is no graphical session to open the window in")
+        try:
+            self._build_window()
+        except RuntimeError as exc:
+            self._refuse("the window refused to open: %s" % exc)
+
+    def _refuse(self, reason: str) -> "NoReturn":  # type: ignore[valid-type]
+        """Say why the window is not opening, and leave, nonzero."""
+        sys.stderr.write("clayos-family: %s\n" % reason)
+        try:
+            sys.stderr.flush()
+        finally:
+            # os._exit, not SystemExit: the exception would surface
+            # inside the SAME callback machinery that swallowed the
+            # RuntimeError, and the refusal would be a silent exit 0
+            # again.
+            os._exit(1)
+
+    def _build_window(self) -> None:
+        """Build the window, show it, and start its own measurement."""
         window = Gtk.ApplicationWindow(application=self, title=self._("CLAYOS Family"))
         window.set_default_size(900, 640)
         window.add_css_class("clayos-family-window")
