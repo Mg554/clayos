@@ -8,8 +8,9 @@
 # learner's progress, and for the same reason: a package removal is a decision
 # about the software and not about the children.
 #
-# What IS undone is the TIMER, because a timer for a program that is no longer
-# installed is a timer that fails every minute.
+# The PURGE takes the rules with it, and that is in the postrm: dpkg calls
+# prerm with "remove" and postrm with "purge", so a rule that is only removed
+# on a purge has to be removed by the script that is told about a purge.
 set -e
 
 case "$1" in

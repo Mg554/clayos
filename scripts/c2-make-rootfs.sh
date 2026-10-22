@@ -50,6 +50,11 @@ stage=${2:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir> <image>}
 #                           access point it will never use.
 #   CLAYOS_ROOTFS_EXTRA_SCRIPTS  extra helper scripts from scripts/ to install into
 #                           /usr/local/sbin in the guest. The default is empty.
+#   CLAYOS_ROOTFS_EXTRA_BINARIES  extra helpers that have to be COMPILED, from
+#                           scripts/<name>.c into /usr/local/sbin/<name> in the
+#                           guest. They are built HERE, in the build container,
+#                           which has a compiler, so that a compiler does not
+#                           have to be in the image. The default is empty.
 #
 # Everything else - the kernel, the locale, the greeter, the PAM check, the image itself -
 # is the same for both, and that is the point.
@@ -57,6 +62,9 @@ rootfs_packages=${CLAYOS_ROOTFS_PACKAGES:-clayos-base clayos-desktop clayos-desk
 selftest=${CLAYOS_ROOTFS_SELFTEST:-clayos-c2-selftest}
 rootfs_fixtures=${CLAYOS_ROOTFS_FIXTURES:-jq hostapd dnsmasq iproute2 iputils-ping iw libnotify-bin}
 extra_scripts=${CLAYOS_ROOTFS_EXTRA_SCRIPTS:-}
+# Helpers that have to be COMPILED, for a milestone that needs one in the
+# guest. The default is empty, so C2's image is exactly what it was.
+extra_binaries=${CLAYOS_ROOTFS_EXTRA_BINARIES:-}
 
 # Stage into the CONTAINER'S OWN filesystem, never onto the bind mount. Measured:
 # with the target on /clayos/build (a bind mount of the repo) mmdebstrap tries to unshare the
@@ -350,6 +358,29 @@ install -D -m 0755 "$clone/scripts/clayos-c2-type" "$work/usr/local/sbin/clayos-
 # default is empty, so C2's image is exactly what it was.
 for s in $extra_scripts; do
 	install -D -m 0755 "$clone/scripts/$s" "$work/usr/local/sbin/$s"
+done
+# A helper that has to be COMPILED, built HERE and not in the guest.
+#
+# The L2 gate needs a program that asks PAM about an account the way a
+# login on a console asks: the origin of a pam_access rule is the PAM
+# ITEM PAM_TTY, and the only way to set that item is to ask PAM, so the
+# check has to be a program and not a shell command.
+#
+# It is built HERE, in the BUILD CONTAINER, which has a compiler, and the
+# binary goes into the guest. The alternative -- a compiler in the guest
+# image -- would put a build environment on every user's machine to
+# measure one thing.
+#
+# The variable is empty by default, so C2's image is exactly what it was.
+for b in $extra_binaries; do
+	source_c="$clone/scripts/$b.c"
+	binary_name="$b"
+	if [ ! -f "$source_c" ]; then
+		printf 'ERROR: the extra binary %s has no source at %s\n' "$b" "$source_c" >&2
+		exit 1
+	fi
+	cc -O2 -o "$work/usr/local/sbin/$binary_name" "$source_c" -lpam
+	printf '   built the extra helper %s\n' "$binary_name"
 done
 mkdir -p "$work/usr/lib/systemd/system"
 cat >"$work/usr/lib/systemd/system/$selftest.service" <<UNIT

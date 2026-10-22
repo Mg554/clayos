@@ -241,25 +241,47 @@ def check_kid(user: str, kid) -> None:
         return
 
     state = read_state(user)
-    if state.get("date") != today():
-        # A NEW DAY: the count starts again. And the file is written
+    limit_seconds = minutes * 60
+    counted = int(state.get("seconds") or 0)
+    active = active_seconds(user)
+    # A STATE WITH NO DATE has never been counted: there is no yesterday
+    # to charge the child for, so the whole of today's session time is
+    # counted now.
+    first_count = not state.get("date")
+
+    if first_count or state.get("date") != today():
+        # A NEW DAY. The count starts again, and the file is written
         # RIGHT NOW, before anything is counted, so that the accounting
         # exists even if the counting itself cannot be done: a kid with a
         # limit and no accounting file is a kid whose day would start
         # from nothing, and the day is what the limit is measured
         # against.
-        state = {"date": today(), "seconds": 0, "counted_active": 0}
+        #
+        # AND THE TIME SINCE MIDNIGHT IS KEPT. A session that was open
+        # when the day turned over has been active for longer than
+        # today, and counting all of it would charge the child for
+        # yesterday. So the count for the new day is the time the
+        # sessions have been active SINCE THE DAY BEGAN.
+        #
+        # On the VERY FIRST count there is no day to speak of, so the
+        # whole of the session's time is counted: the child has been
+        # using the machine, and pretending otherwise would be a limit
+        # that does not count.
+        state = {
+            "date": today(),
+            "seconds": active if first_count else max(0, active - seconds_since_midnight()),
+            # The sessions' own total is ALREADY counted, up to now.
+            "counted_active": active,
+        }
+        counted = int(state["seconds"])
         write_state(user, state)
 
-    limit_seconds = minutes * 60
-    counted = int(state.get("seconds") or 0)
-
     # What the sessions have added since the last count.
-    addition = active_seconds(user) - int(state.get("counted_active") or 0)
+    addition = active - int(state.get("counted_active") or 0)
     if addition > 0:
         counted += addition
         state["seconds"] = counted
-        state["counted_active"] = active_seconds(user)
+        state["counted_active"] = active
         write_state(user, state)
 
     left = limit_seconds - counted
@@ -272,6 +294,18 @@ def check_kid(user: str, kid) -> None:
         return
     if left <= WARNING_MINUTES * 60:
         warn(user, max(0, left // 60))
+
+
+def seconds_since_midnight() -> int:
+    """How many seconds ago the day began.
+
+    Midnight LOCAL time, because that is the day the parent thinks in:
+    a child who uses the machine until midnight and then again at six in
+    the morning has had six hours today, not thirty.
+    """
+    now = time.localtime()
+    midnight = time.mktime((now.tm_year, now.tm_mon, now.tm_mday, 0, 0, 0, 0, 0, -1))
+    return int(max(0, time.time() - midnight))
 
 
 def main() -> int:

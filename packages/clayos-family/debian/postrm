@@ -1,0 +1,31 @@
+#!/bin/sh
+# What the PURGE takes with it.
+#
+# THE RULES. The polkit rule and the pam_access rule are written by the
+# HELPER, not by the package, and they are not in the package's file list --
+# so dpkg does not know about them and a purge would leave them behind. A rule
+# that outlives the package is a rule that still applies to accounts nobody is
+# managing, and the L2 gate checks that a purge leaves NO rule behind.
+#
+# The PAM block the helper added to the login stack goes back to the way the
+# login package shipped it, so that a machine without the family app has the
+# PAM stack it had.
+#
+# This is the postrm and not the prerm, because dpkg calls the prerm with
+# "remove" and the postrm with "purge": a rule that is only removed on a purge
+# has to be removed by the script that is told about a purge.
+set -e
+
+case "$1" in
+purge)
+	rm -f /etc/polkit-1/rules.d/50-clayos-family.rules
+	rm -f /etc/security/access.d/50-clayos-family.conf
+	if [ -f /etc/pam.d/login ]; then
+		sed -i '/# CLAYOS Family: the children who may not have a shell on the text consoles\./,+1d' \
+			/etc/pam.d/login 2>/dev/null || true
+	fi
+	;;
+esac
+
+#DEBHELPER#
+exit 0

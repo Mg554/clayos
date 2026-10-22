@@ -577,30 +577,13 @@ PEOF
 	# deny does not work.
 	#
 	# So the check asks PAM itself, with the item set the way a login on
-	# that console sets it.
-	cat >/tmp/l2-pamcheck.c <<'CEOF'
-#include <security/pam_appl.h>
-#include <security/pam_modules.h>
-#include <stdio.h>
-int main(int argc, char **argv) {
-    struct pam_conv conv = { NULL, NULL };
-    pam_handle_t *pam = NULL;
-    int r;
-    if (argc < 3) return 2;
-    r = pam_start("login", argv[1], &conv, &pam);
-    if (r != PAM_SUCCESS) return 3;
-    pam_set_item(pam, PAM_TTY, argv[2]);
-    r = pam_acct_mgmt(pam, 0);
-    pam_end(pam, r);
-    /* 0 is PAM_SUCCESS: the account may have a session on that console.
-       6 is PAM_PERM_DENIED and 7 is PAM_AUTH_ERR: it may not. */
-    return (r == PAM_SUCCESS) ? 0 : 6;
-}
-CEOF
-	if cc -o /tmp/l2-pamcheck /tmp/l2-pamcheck.c -lpam >/dev/null 2>&1; then
-		strict_console=$(/tmp/l2-pamcheck "$STRICT" tty2 >/dev/null 2>&1; echo $?)
-		strict_graphical=$(/tmp/l2-pamcheck "$STRICT" tty1 >/dev/null 2>&1; echo $?)
-		permissive_console=$(/tmp/l2-pamcheck "$PERMISSIVE" tty2 >/dev/null 2>&1; echo $?)
+	# that console sets it. The program is built in the build container and
+	# is in the guest as /usr/local/sbin/l2-pamcheck.
+	pamcheck=/usr/local/sbin/l2-pamcheck
+	if [ -x "$pamcheck" ]; then
+		strict_console=$("$pamcheck" "$STRICT" tty2 >/dev/null 2>&1; echo $?)
+		strict_graphical=$("$pamcheck" "$STRICT" tty1 >/dev/null 2>&1; echo $?)
+		permissive_console=$("$pamcheck" "$PERMISSIVE" tty2 >/dev/null 2>&1; echo $?)
 		if [ "$strict_console" -ne 0 ] && [ "$strict_graphical" -eq 0 ] && \
 			[ "$permissive_console" -eq 0 ]; then
 			check "the strict child has no shell on the text consoles" 0 \
@@ -611,7 +594,7 @@ CEOF
 		fi
 	else
 		check "the strict child has no shell on the text consoles" 1 \
-			"the PAM check could not be built, so the rule was not measured"
+			"the PAM check is not in the guest, so the rule was not measured"
 	fi
 
 	# --- the screen time -----------------------------------------------------------------
@@ -655,6 +638,36 @@ except Exception:
 	else
 		check "the screen time count is on the disk, not in memory" 1 \
 			"there is no accounting file at $screen_state, so the count would be lost on a reboot"
+	fi
+
+	# THE COUNT HAS TO COUNT SOMETHING. A counting program that counts
+	# nothing writes a file that says zero, and a file that says zero is
+	# indistinguishable from a file that was never written. So the child
+	# gets a session, the counting program is run against it, and the
+	# accounting has to have MOVED.
+	#
+	# The session is a real logind session: `su` from the parent, with the
+	# child as the target, which is what logind sees. It is ended again
+	# straight away, so the guest is not left with a session nobody
+	# asked for.
+	su "$STRICT" -c "sleep 30" >/dev/null 2>&1 &
+	sleep 3
+	"$screentime_bin" >/tmp/l2-screentime2.log 2>&1
+	sleep 1
+	after_count=$(python3 -c "
+import json
+try:
+    print(json.load(open('$screen_state')).get('seconds', 0))
+except Exception:
+    print(0)
+" 2>/dev/null)
+	diag "the screen time after a session" "${after_count:-0} seconds"
+	if [ "${after_count:-0}" -gt "${counted:-0}" ]; then
+		check "the screen time is counted from the child's session" 0 \
+			"the accounting went from ${counted:-0} to ${after_count:-0} seconds"
+	else
+		check "the screen time is counted from the child's session" 1 \
+			"the accounting stayed at ${counted:-0} seconds: $(tr '\n' ' ' </tmp/l2-screentime2.log | cut -c1-60)"
 	fi
 
 	# --- the child cannot run the helper ---------------------------------------------------
@@ -711,10 +724,10 @@ except Exception:
 	diag "the ACLs and the rules" "before: $before_acls ACL entries, $before_nft firewall entries, $before_polkit polkit rules; after: $after_acls, $after_nft and $after_polkit"
 
 	if [ "$after_acls" -eq 0 ] && [ "$after_nft" -eq 0 ] && [ "$after_polkit" -eq 0 ]; then
-		check "removing a kid's policy leaves no ACL and no firewall rule" 0 \
+		check "removing a kid's policy leaves no ACL and no rule" 0 \
 			"every ACL, every firewall entry and every polkit rule that named $STRICT is gone"
 	else
-		check "removing a kid's policy leaves no ACL and no firewall rule" 1 \
+		check "removing a kid's policy leaves no ACL and no rule" 1 \
 			"after the removal there are still $after_acls ACL entries, $after_nft firewall entries and $after_polkit polkit rules that name $STRICT"
 	fi
 
@@ -756,6 +769,9 @@ else
 	say "this is the second boot of the same disk"
 
 	# --- the screen time survived the reboot -----------------------------------------
+	# The count has to SURVIVE the reboot, and the thing that survives is the
+	# FILE. So the file is measured, and the number in it is measured with it:
+	# a count of zero seconds is a count that was never made.
 	screen_state=/var/lib/clayos-family/screentime/$STRICT.json
 	if [ -f "$screen_state" ]; then
 		counted=$(python3 -c "
@@ -764,7 +780,7 @@ try:
     print(json.load(open('$screen_state')).get('seconds', 0))
 except Exception:
     print(0)
-")
+" 2>/dev/null)
 		if [ "${counted:-0}" -gt 0 ]; then
 			check "the screen time count survived the reboot" 0 \
 				"the accounting on the same disk says $counted seconds"

@@ -20,6 +20,11 @@
 #                               uses them), and pkcon is here so that the gate can
 #                               MEASURE the PackageKit decision instead of assuming
 #                               it.
+#   CLAYOS_ROOTFS_EXTRA_BINARIES  l2-pamcheck, the program that asks PAM about an
+#                               account the way a login on a console asks. It is
+#                               COMPILED in the build container, which has a
+#                               compiler, so that a compiler does not have to be in
+#                               the image.
 #   CLAYOS_ROOTFS_EXTRA_SCRIPTS  nothing extra: the L2 self-test carries its own
 #                               test host.
 #
@@ -32,6 +37,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 export CLAYOS_ROOTFS_PACKAGES="clayos-base clayos-desktop clayos-desktop-config clayos-learn clayos-learn-hub clayos-family"
 export CLAYOS_ROOTFS_SELFTEST="clayos-l2-selftest"
 export CLAYOS_ROOTFS_FIXTURES="jq gettext acl nftables packagekit iproute2"
+export CLAYOS_ROOTFS_EXTRA_BINARIES="l2-pamcheck"
 export CLAYOS_ROOTFS_EXTRA_SCRIPTS=""
 
 exec "$here/c2-make-rootfs.sh" "$@"

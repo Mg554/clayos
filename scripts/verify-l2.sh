@@ -301,7 +301,7 @@ the helper refuses to manage root
 the helper refuses to manage clayos
 the helper refuses to manage nosuchuser
 the helper refuses to make the parent a child
-removing a kid's policy leaves no ACL and no firewall rule
+removing a kid's policy leaves no ACL and no rule
 removing one child leaves the other child's rules alone
 removing a kid's policy removes the policy file"
 
