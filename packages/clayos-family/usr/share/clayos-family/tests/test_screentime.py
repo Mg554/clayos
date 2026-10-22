@@ -191,14 +191,36 @@ class ActiveSinceIsWhatLogindSays(unittest.TestCase):
 
     def test_a_stamp_with_an_unknown_zone_is_still_read(self):
         # Python's %Z knows UTC and GMT and the local zone, and not every
-        # zone a machine can be in: the stamp is read again without the
-        # zone rather than thrown away. (Measured in trixie's python
-        # 3.13: "Thu 2026-10-22 10:38:59 UTC" parses, and
-        # "Fri 2026-10-16 20:46:48 EEST" does not.)
+        # zone a machine can be in: the stamp is read again with the zone
+        # cut off rather than thrown away. (Measured in trixie's python
+        # 3.13: "Thu 2026-10-22 10:38:59 UTC" parses in a UTC guest, and
+        # "Fri 2026-10-16 20:46:48 EEST" does not -- and the PACKAGE BUILD
+        # runs in a UTC container, so the build is where the zone matters.)
         real = _load_screentime()
         self.assertIsInstance(real._parse_stamp("Thu 2026-10-22 10:38:59 UTC"), int)
         self.assertIsInstance(real._parse_stamp("Fri 2026-10-16 20:46:48 EEST"), int)
         self.assertIsNone(real._parse_stamp("not a timestamp at all"))
+
+    def test_a_zone_python_cannot_read_is_cut_off(self):
+        real = _load_screentime()
+        calls = []
+
+        def strptime(stamp, fmt):
+            calls.append((stamp, fmt))
+            if fmt.endswith("%Z"):
+                raise ValueError("this zone is not mine")
+            if stamp.count(" ") > 2:
+                # The zone is still attached, and strptime says so.
+                raise ValueError("unconverted data remains")
+            return (2026, 10, 22, 12, 0, 0, 2, 295, 0)
+
+        real.time = types.SimpleNamespace(
+            strptime=strptime, mktime=lambda t: 1000000
+        )
+        self.assertEqual(real._parse_stamp("Thu 2026-10-22 12:00:00 EEST"), 1000000)
+        self.assertIn(
+            ("Thu 2026-10-22 12:00:00", "%a %Y-%m-%d %H:%M:%S"), calls
+        )
 
 
 if __name__ == "__main__":

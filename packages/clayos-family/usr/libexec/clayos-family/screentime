@@ -221,10 +221,11 @@ def _parse_stamp(stamp: str) -> Optional[int]:
 
     logind writes the time the way ``date`` writes it: "Thu 2026-10-22
     10:38:59 UTC". The zone is part of it, and Python's ``%Z`` knows
-    UTC and GMT and the local zone, but not every zone name a machine
-    can be in -- so a stamp with a zone nobody knows is read again
-    without the zone, which is the local time, and is the best that can
-    be said about it.
+    UTC and GMT and the LOCAL zone -- but not every zone a machine can
+    be in: a guest in UTC cannot read "EEST", and a guest in EEST
+    cannot read "JST". So a stamp whose zone Python does not know is
+    read again with THE ZONE CUT OFF, which leaves the local time, and
+    the local time is the best that can be said about it.
     """
     for fmt in ("%a %Y-%m-%d %H:%M:%S %Z", "%a %Y-%m-%d %H:%M:%S"):
         try:
@@ -232,7 +233,12 @@ def _parse_stamp(stamp: str) -> Optional[int]:
         except ValueError:
             continue
         return int(time.mktime(parsed))
-    return None
+    head = stamp.rsplit(" ", 1)[0] if " " in stamp else stamp
+    try:
+        parsed = time.strptime(head, "%a %Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    return int(time.mktime(parsed))
 
 
 def end_sessions(user: str) -> bool:
