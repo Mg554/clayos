@@ -428,6 +428,33 @@ PYEOF
 		echo "the polkit rule denies installing software to the strict child"
 		echo "the permissive child may install software"
 		;;
+	firewall-elements-without-commas)
+		# The members of the firewall's set are written WITHOUT the comma
+		# between them, which is what the product did before the mutation
+		# internet-off-for-everybody found it: nft refuses the whole
+		# ruleset ("unexpected number, expecting comma or '}'"), and a
+		# refused ruleset is NO firewall at all -- so a child whose
+		# internet is off reaches the internet, and so does everybody
+		# else.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        lines.append("        elements = { %s }" % ", ".join(str(uid) for uid in off))"""
+new = """        # MUTATION: the members of the set are not separated by commas
+        lines.append("        elements = { %s }" % " ".join(str(uid) for uid in off))"""
+assert text.count(old) == 1, "the mutation's off-set anchor is not in the file"
+text = text.replace(old, new, 1)
+old = """            "        elements = { %s }" % ", ".join(str(uid) for _u, uid in filtered)"""
+new = """            # MUTATION: the members of the set are not separated by commas
+            "        elements = { %s }" % " ".join(str(uid) for _u, uid in filtered)"""
+assert text.count(old) == 1, "the mutation's filtered-set anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the firewall's set is written without commas", file=sys.stderr)
+PYEOF
+		echo "the strict child cannot reach the test host"
+		echo "two children with the internet off are both stopped"
+		;;
 	internet-off-for-everybody)
 		# The firewall puts EVERY child on the internet-off list, so the
 		# permissive child's traffic is stopped too, for a reason that is

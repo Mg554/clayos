@@ -311,18 +311,21 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
     are a function of the policies and nothing else.
 
     THE SYNTAX, MEASURED. A set's members go in an ``elements = { ... }``
-    list:
+    list, separated by COMMAS:
 
         set internet_off {
             type uid
-            elements = { 1000 }
+            elements = { 1000, 1001 }
         }
 
     and NOT as bare lines after the type. The bare form is a SYNTAX
     ERROR -- "syntax error, unexpected number" -- and the whole
     ruleset is refused by nft if ONE of its lines is wrong, and a
     ruleset that is refused leaves NO table at all, so the syntax here
-    is worth a measurement rather than a guess.
+    is worth a measurement rather than a guess. The commas are the
+    same kind of thing: "elements = { 1000 1001 }" is refused with
+    "expecting comma or '}'", and a refused ruleset is no firewall at
+    all.
     """
     off = [
         uid_of(user)
@@ -344,14 +347,22 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
     # refuses the WHOLE ruleset, which means no table at all, which
     # means the child's internet is not filtered. So an empty set is
     # written with no members line.
+    # THE ELEMENTS ARE SEPARATED BY COMMAS, and nft says so: a set with
+    # two members written "elements = { 1001 1002 }" is a SYNTAX ERROR
+    # ("unexpected number, expecting comma or '}'"), and nft refuses the
+    # WHOLE ruleset when ONE line of it is wrong -- so two children with
+    # the internet off would have taken the firewall away from
+    # everybody, and the child whose internet is ON would have been
+    # stopped as well. (Measured in trixie's nftables, and found by the
+    # mutation internet-off-for-everybody.)
     if off:
-        lines.append("        elements = { %s }" % " ".join(str(uid) for uid in off))
+        lines.append("        elements = { %s }" % ", ".join(str(uid) for uid in off))
     lines.append("    }")
     lines.append("    set %s {" % NFT_SET_INTERNET_FILTERED)
     lines.append("        type uid")
     if filtered:
         lines.append(
-            "        elements = { %s }" % " ".join(str(uid) for _u, uid in filtered)
+            "        elements = { %s }" % ", ".join(str(uid) for _u, uid in filtered)
         )
     lines.append("    }")
     lines.append("    chain output {")

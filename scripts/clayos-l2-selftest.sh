@@ -529,6 +529,54 @@ except OSError:
 			"$PARENT could not reach the test host: the rule is too broad"
 	fi
 
+	# --- two children with the internet off ------------------------------------------------
+	# The firewall's set of the children whose internet is off holds a UID
+	# for each of them, and a set with TWO members is written with a
+	# COMMA between them: "elements = { 1001 1002 }" is a syntax error
+	# ("unexpected number, expecting comma or '}'"), and nft refuses the
+	# WHOLE ruleset when one line of it is wrong -- so two children with
+	# the internet off would have taken the firewall away from
+	# everybody, and the child whose internet is ON would have been
+	# stopped as well. (Measured in trixie's nftables; found by the
+	# mutation internet-off-for-everybody.)
+	#
+	# So the permissive child is turned OFF as well, and BOTH of them
+	# are measured: the ruleset has to be there, with two members, and
+	# both children have to be stopped. Then the permissive child is
+	# turned back on, so that the checks after this one measure what
+	# they are for.
+	set_for "$PERMISSIVE" internet off
+	off_uids=$(nft list table inet clayos_family 2>/dev/null |
+		sed -n 's/.*elements = { \(.*\) }.*/\1/p' | tr ',' ' ' | tr ' ' '\n' |
+		grep -c '[0-9]')
+	diag "the off set with two children" "$off_uids member(s): $(nft list table inet clayos_family 2>/dev/null | tr '\n' ' ' | cut -c1-120)"
+	strict_blocked=1
+	permissive_blocked=1
+	as_child "$STRICT" timeout 5 python3 -c "
+import socket, sys
+try:
+    socket.create_connection(('127.0.0.1', 8099), timeout=3).close()
+    sys.exit(0)
+except OSError:
+    sys.exit(1)
+" >/dev/null 2>&1 && strict_blocked=0
+	as_child "$PERMISSIVE" timeout 5 python3 -c "
+import socket, sys
+try:
+    socket.create_connection(('127.0.0.1', 8099), timeout=3).close()
+    sys.exit(0)
+except OSError:
+    sys.exit(1)
+" >/dev/null 2>&1 && permissive_blocked=0
+	if [ "$off_uids" -ge 2 ] && [ "$strict_blocked" -eq 1 ] && [ "$permissive_blocked" -eq 1 ]; then
+		check "two children with the internet off are both stopped" 0 \
+			"the off set has $off_uids members and both children are stopped"
+	else
+		check "two children with the internet off are both stopped" 1 \
+			"the off set has ${off_uids:-0} member(s), the strict child is blocked: $strict_blocked, the permissive one: $permissive_blocked (1 is blocked)"
+	fi
+	set_for "$PERMISSIVE" internet on
+
 	# --- installing software is denied ----------------------------------------------------
 	# THE MEASUREMENT IS pkcheck, NOT pkcon. pkcon would measure PackageKit's own
 	# default -- and PackageKit's default for an install is auth_admin, which means
