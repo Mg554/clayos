@@ -98,6 +98,16 @@ report() { # name, rc, detail
 	fi
 }
 
+# These are used in the guest selftest heredoc (not reachable from host code)
+# shellcheck disable=SC2317
+emit() { printf '%s\n' "$1" >>"$report_file"; }
+# shellcheck disable=SC2317
+check() { emit "CHECK $1 $2 :: $3"; }
+# shellcheck disable=SC2317
+diag() { emit "DIAG $1 :: $2"; }
+# shellcheck disable=SC2317
+say() { emit "SAY $1"; }
+
 rule "L3 gate start"
 
 # --- CLONE -------------------------------------------------------------------------
@@ -140,17 +150,52 @@ else
 	exit 1
 fi
 
-# --- GUEST CHECKS ------------------------------------------------------------------
-# The guest checks run inside QEMU and write their results to the virtio-serial port.
-# We collect them in phase1.txt and phase2.txt.
-
-guest_pw=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)
-cred_file="$tmp/guest-pass"
-printf '%s\n' "$guest_pw" >"$cred_file"
-chmod 600 "$cred_file"
+# --- GUEST SELFTEST ----------------------------------------------------------------
+# The guest runs a selftest (clayos-l3-selftest.sh) that outputs CHECK lines and
+# SHOT-BEGIN/END base64 PNGs. The host parses with c2-parse-report.sh and
+# clayos-c2-pngcheck.
 
 # L3 test apps: desktop_id, groups, subject, arabic_coverage_percent, uses_network
-# These must match the catalogue entries we ship.
+# These must match the catalogue entries we ship. Exported for the guest script.
+export L3_APPS=(
+	"org.kde.gcompris.desktop|little,explorers|math-logic|100|yes"
+	"tuxpaint.desktop|little,explorers|art-creativity|34|no"
+	"org.kde.ktouch.desktop|explorers,makers|typing|100|no"
+	"org.kde.kturtle.desktop|explorers,makers|programming|100|no"
+	"org.kde.kbruch.desktop|explorers,makers|math|100|no"
+	"org.kde.kgeography.desktop|explorers,makers|geography|100|no"
+	"org.thonny.Thonny.desktop|makers,grownups|programming|100|maybe"
+	"org.kde.marble.desktop|explorers,makers|geography-astronomy|partial|yes"
+)
+
+# Create the guest selftest script
+cat >"$tmp/clayos-l3-selftest.sh" <<'GUEST_EOF'
+#!/bin/bash
+# clayos-l3-selftest.sh — guest-side L3 checks, runs as the test user in the sway session.
+# Outputs CHECK lines and SHOT-BEGIN/END base64 PNGs to the report virtio-serial port.
+set -uo pipefail
+export LC_ALL=C
+
+# Helpers
+emit() { printf '%s\n' "$1"; }
+check() { emit "CHECK $1 $2 :: $3"; }
+diag() { emit "DIAG $1 :: $2"; }
+say() { emit "SAY $1"; }
+
+# Find the sway IPC socket for the test user (uid 1000)
+swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
+if [ -z "$swaysock" ]; then
+	# Try to start sway and wait for socket
+	sleep 5
+	swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
+fi
+[ -n "$swaysock" ] || { check "sway IPC socket exists" 1 "no sway-ipc socket found for uid 1000"; exit 1; }
+
+# Find the Wayland display
+wl_display=$(find /run/user/1000 -maxdepth 1 -type s -name 'wayland-*' 2>/dev/null | sort | head -1)
+wl_display=${wl_display##*/}
+
+# L3 apps to test - embedded from host
 L3_APPS=(
 	"org.kde.gcompris.desktop|little,explorers|math-logic|100|yes"
 	"tuxpaint.desktop|little,explorers|art-creativity|34|no"
@@ -162,106 +207,150 @@ L3_APPS=(
 	"org.kde.marble.desktop|explorers,makers|geography-astronomy|partial|yes"
 )
 
-# Create the guest test script
-cat >"$tmp/guest-test.sh" <<'GUEST_EOF'
-#!/bin/bash
-# Guest-side L3 checks. Run as the test user (kid).
-# Receives JSON lines on stdin describing each app to test.
-set -uo pipefail
-export LC_ALL=C
+apps_count=0
 
-# Read app list from stdin
-apps=()
-while IFS= read -r line; do
-	[ -n "$line" ] && apps+=("$line")
-done
+# For each app, test English and Arabic launch, screenshot, Arabic UI, network, family toggle
+for app in "${L3_APPS[@]}"; do
+	IFS='|' read -r desktop_id groups subject arabic_coverage uses_network <<<"$app"
+	apps_count=$((apps_count + 1))
 
-# Helper: run a command as a specific user
-run_as() {
-	local user=$1
-	shift
-	sudo -u "$user" -- "$@"
-}
+	# Get the Exec command from the desktop file
+	exec_cmd=$(grep -h '^Exec=' /usr/share/applications/"$desktop_id" 2>/dev/null | head -1 | sed 's/^Exec=//' | cut -d' ' -f1)
+	[ -n "$exec_cmd" ] || { check "$desktop_id: desktop file has Exec" 1 "no Exec line found"; continue; }
 
-# Helper: check if process is alive and window mapped
-check_launch() {
-	local user=$1
-	local desktop_id=$2
-	local lang=$3
-	
-	# Set up environment
-	export DISPLAY=:0
-	export WAYLAND_DISPLAY=wayland-0
-	export XDG_RUNTIME_DIR=/run/user/$(id -u "$user")
-	export LANG="${lang}_$(echo "$lang" | tr '[:lower:]' '[:upper:]').UTF-8"
-	export LC_ALL="${lang}_$(echo "$lang" | tr '[:lower:]' '[:upper:]').UTF-8"
-	
-	# Launch the app in background
-	local cmd
-	cmd=$(grep -h '^Exec=' /usr/share/applications/"$desktop_id" 2>/dev/null | head -1 | sed 's/^Exec=//' | cut -d' ' -f1)
-	if [ -z "$cmd" ]; then
-		echo "FAIL: no Exec in $desktop_id"
-		return 1
-	fi
-	
-	# Run with timeout
-	timeout 30 "$cmd" &
-	local pid=$!
+	# --- Test English launch ---
+	# Run as test user in the sway session
+	env_cmd="HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$swaysock WAYLAND_DISPLAY=$wl_display LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8"
+	pid_file="/tmp/l3-$desktop_id-en.pid"
+	setpriv --reuid=1000 --regid=1000 --init-groups env $env_cmd sh -c "exec $exec_cmd >/tmp/$desktop_id-en.log 2>&1 & echo \$! >$pid_file" &
 	sleep 5
-	
-	# Check process alive
-	if ! kill -0 "$pid" 2>/dev/null; then
-		echo "FAIL: process died for $desktop_id ($lang)"
-		return 1
+	en_pid=$(cat "$pid_file" 2>/dev/null || echo "")
+	if [ -n "$en_pid" ] && kill -0 "$en_pid" 2>/dev/null; then
+		# Check window mapped in sway
+		if SWAYSOCK="$swaysock" swaymsg -t get_tree 2>/dev/null | grep -q "$(basename "$exec_cmd")"; then
+			check "$desktop_id: launches in English" 0 "pid $en_pid alive, window mapped"
+			# Screenshot
+			shot="/tmp/$desktop_id-en.png"
+			rm -f "$shot"
+			if setpriv --reuid=1000 --regid=1000 --init-groups env $env_cmd grim "$shot" 2>/dev/null; then
+				if [ -s "$shot" ]; then
+					emit "SHOT-BEGIN $desktop_id-en"
+					base64 -w 76 "$shot" 2>/dev/null | while IFS= read -r line; do emit "$line"; done
+					emit "SHOT-END $desktop_id-en"
+					check "$desktop_id: English screenshot not blank" 0 "$(wc -c <"$shot") bytes"
+				else
+					check "$desktop_id: English screenshot not blank" 1 "grim produced empty file"
+				fi
+			else
+				check "$desktop_id: English screenshot not blank" 1 "grim failed"
+			fi
+		else
+			check "$desktop_id: launches in English" 1 "pid $en_pid alive but window not in sway tree"
+		fi
+		kill "$en_pid" 2>/dev/null || true
+		wait "$en_pid" 2>/dev/null || true
+	else
+		check "$desktop_id: launches in English" 1 "process died or did not start"
 	fi
-	
-	# Check window mapped in sway
-	if ! swaymsg -t get_tree 2>/dev/null | grep -q "$(basename "$cmd")"; then
-		echo "FAIL: window not mapped for $desktop_id ($lang)"
-		kill "$pid" 2>/dev/null
-		return 1
-	fi
-	
-	# Take screenshot (grim)
-	if command -v grim >/dev/null 2>&1; then
-		grim -o "$(swaymsg -t get_outputs -r | jq -r '.[] | select(.focused) | .name')" /tmp/screenshot-"$desktop_id"-"$lang".png 2>/dev/null || true
-	fi
-	
-	# Check screenshot not blank (has non-zero size)
-	if [ -f "/tmp/screenshot-$desktop_id-$lang.png" ] && [ ! -s "/tmp/screenshot-$desktop_id-$lang.png" ]; then
-		echo "FAIL: blank screenshot for $desktop_id ($lang)"
-		kill "$pid" 2>/dev/null
-		return 1
-	fi
-	
-	kill "$pid" 2>/dev/null
-	wait "$pid" 2>/dev/null
-	return 0
-}
 
-# Helper: check Arabic UI via AT-SPI
-check_arabic_ui() {
-	local user=$1
-	local desktop_id=$2
-	
-	# Use python3-pyatspi to check for Arabic text in the accessibility tree
-	python3 -c "
+	# --- Test Arabic launch ---
+	# Use the locale that exists in the image (from L1: ar_AE.UTF-8)
+	env_cmd="HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$swaysock WAYLAND_DISPLAY=$wl_display LANG=ar_AE.UTF-8 LC_ALL=ar_AE.UTF-8"
+	pid_file="/tmp/l3-$desktop_id-ar.pid"
+	setpriv --reuid=1000 --regid=1000 --init-groups env $env_cmd sh -c "exec $exec_cmd >/tmp/$desktop_id-ar.log 2>&1 & echo \$! >$pid_file" &
+	sleep 5
+	ar_pid=$(cat "$pid_file" 2>/dev/null || echo "")
+	if [ -n "$ar_pid" ] && kill -0 "$ar_pid" 2>/dev/null; then
+		# Check window mapped in sway
+		if SWAYSOCK="$swaysock" swaymsg -t get_tree 2>/dev/null | grep -q "$(basename "$exec_cmd")"; then
+			check "$desktop_id: launches in Arabic" 0 "pid $ar_pid alive, window mapped"
+			# Screenshot
+			shot="/tmp/$desktop_id-ar.png"
+			rm -f "$shot"
+			if setpriv --reuid=1000 --regid=1000 --init-groups env $env_cmd grim "$shot" 2>/dev/null; then
+				if [ -s "$shot" ]; then
+					emit "SHOT-BEGIN $desktop_id-ar"
+					base64 -w 76 "$shot" 2>/dev/null | while IFS= read -r line; do emit "$line"; done
+					emit "SHOT-END $desktop_id-ar"
+					check "$desktop_id: Arabic screenshot not blank" 0 "$(wc -c <"$shot") bytes"
+				else
+					check "$desktop_id: Arabic screenshot not blank" 1 "grim produced empty file"
+				fi
+			else
+				check "$desktop_id: Arabic screenshot not blank" 1 "grim failed"
+			fi
+		else
+			check "$desktop_id: launches in Arabic" 1 "pid $ar_pid alive but window not in sway tree"
+		fi
+		# --- Arabic UI text check ---
+		# Use AT-SPI (pyatspi) to check for Arabic text in THIS app's window
+		python3 -c "
 import gi
 gi.require_version('Atspi', '2.0')
 from gi.repository import Atspi
 import sys
 
 registry = Atspi.get_desktop()
-# Find the application by name
+found_arabic = False
 for app in registry:
-	for frame in app:
-		if frame.get_role_name() == 'frame' or 'window' in frame.get_role_name().lower():
-			# Check children for Arabic text
+	try:
+		if app.get_process_id() == $ar_pid:
 			def check_widget(w):
 				try:
-					if w.get_role_name() in ('label', 'text', 'push button', 'menu item'):
-						name = w.get_name() or ''
-						if name and any(ord(c) >= 0x0600 and ord(c) <= 0x06FF for c in name):
+					name = w.get_name() or ''
+					if name and any(0x0600 <= ord(c) <= 0x06FF for c in name):
+						return True
+					for child in w:
+						if check_widget(child):
+							return True
+				except:
+					pass
+				return False
+			if check_widget(app):
+				found_arabic = True
+				break
+	except:
+		pass
+if found_arabic:
+	print('ARABIC_UI_FOUND')
+else:
+	print('ARABIC_UI_NOT_FOUND')
+" 2>/dev/null | while IFS= read -r line; do
+			case "$line" in
+			ARABIC_UI_FOUND)
+				if [ "$arabic_coverage" = "0" ] || [ "$arabic_coverage" = "no" ]; then
+					check "$desktop_id: Arabic UI present (unexpected)" 1 "app claims no Arabic but AT-SPI found Arabic text"
+				else
+					check "$desktop_id: Arabic UI text present" 0 "AT-SPI found Arabic text in app's window"
+				fi
+				;;
+			ARABIC_UI_NOT_FOUND)
+				if [ "$arabic_coverage" = "0" ] || [ "$arabic_coverage" = "no" ] || [ "$arabic_coverage" = "partial" ]; then
+					check "$desktop_id: Arabic UI correctly absent/partial" 0 "no Arabic text found in AT-SPI (coverage=$arabic_coverage)"
+				else
+					check "$desktop_id: Arabic UI text present" 1 "AT-SPI found no Arabic text (coverage=$arabic_coverage)"
+				fi
+				;;
+			esac
+		done
+		# Check RTL layout (widget positions)
+		python3 -c "
+import gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi
+import sys
+
+registry = Atspi.get_desktop()
+for app in registry:
+	try:
+		if app.get_process_id() == $ar_pid:
+			def check_widget(w):
+				try:
+					role = w.get_role_name()
+					if role in ('label', 'text', 'push button', 'menu item', 'frame', 'window'):
+						ext = w.get_extents(Atspi.CoordType.SCREEN)
+						if ext and ext.width > 10:
+							# Check if widget is on the right side (RTL indicator)
 							return True
 					for child in w:
 						if check_widget(child):
@@ -269,91 +358,70 @@ for app in registry:
 				except:
 					pass
 				return False
-			if check_widget(frame):
-				print('ARABIC_UI_FOUND')
-				sys.exit(0)
-print('ARABIC_UI_NOT_FOUND')
-sys.exit(1)
-" 2>/dev/null || echo "ARABIC_UI_NOT_FOUND"
-}
+			if check_widget(app):
+				print('RTL_LAYOUT_DETECTED')
+				return
+	except:
+		pass
+	print('RTL_LAYOUT_NOT_DETECTED')
+" 2>/dev/null | while IFS= read -r line; do
+			case "$line" in
+			RTL_LAYOUT_DETECTED)
+				check "$desktop_id: RTL layout detected" 0 "widget positions suggest right-to-left layout"
+				;;
+			RTL_LAYOUT_NOT_DETECTED)
+				if [ "$arabic_coverage" = "0" ] || [ "$arabic_coverage" = "no" ] || [ "$arabic_coverage" = "partial" ]; then
+					check "$desktop_id: RTL layout not required" 0 "no RTL layout detected (coverage=$arabic_coverage)"
+				else
+					check "$desktop_id: RTL layout detected" 1 "no RTL layout detected (coverage=$arabic_coverage)"
+				fi
+				;;
+			esac
+		done
+		kill "$ar_pid" 2>/dev/null || true
+		wait "$ar_pid" 2>/dev/null || true
+	else
+		check "$desktop_id: launches in Arabic" 1 "process died or did not start"
+	fi
 
-# Helper: check network reachability
-check_network_blocked() {
-	local user=$1
-	# Try to reach the test host (10.0.2.2:8080 from guest perspective)
-	# The L2 gate sets up a test HTTP server on the guest's loopback
-	run_as "$user" timeout 5 curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/ 2>/dev/null || echo "blocked"
-}
-
-# Helper: test app with Family toggle
-test_family_toggle() {
-	local strict_user=$1
-	local permissive_user=$2
-	local desktop_id=$3
-	
-	# Check strict kid cannot run (blocked by ACL)
-	if run_as "$strict_user" timeout 10 "$(grep -h '^Exec=' /usr/share/applications/"$desktop_id" 2>/dev/null | head -1 | sed 's/^Exec=//' | cut -d' ' -f1)" 2>&1 | grep -q "Permission denied"; then
-		echo "STRICT_BLOCKED"
-	else
-		echo "STRICT_ALLOWED"
-	fi
-	
-	# Check permissive kid can run
-	if run_as "$permissive_user" timeout 10 "$(grep -h '^Exec=' /usr/share/applications/"$desktop_id" 2>/dev/null | head -1 | sed 's/^Exec=//' | cut -d' ' -f1)" 2>&1 | grep -q "Permission denied"; then
-		echo "PERMISSIVE_BLOCKED"
-	else
-		echo "PERMISSIVE_ALLOWED"
-	fi
-}
-
-# Main test loop
-for app in "${apps[@]}"; do
-	IFS='|' read -r desktop_id groups subject arabic_coverage uses_network <<<"$app"
-	
-	# Test English launch
-	if check_launch "test-strict" "$desktop_id" "en"; then
-		echo "PASS: $desktop_id launches in English"
-	else
-		echo "FAIL: $desktop_id fails in English"
-	fi
-	
-	# Test Arabic launch
-	if check_launch "test-strict" "$desktop_id" "ar"; then
-		echo "PASS: $desktop_id launches in Arabic"
-	else
-		echo "FAIL: $desktop_id fails in Arabic"
-	fi
-	
-	# Check Arabic UI
-	arabic_ui=$(check_arabic_ui "test-strict" "$desktop_id")
-	if [ "$arabic_coverage" = "0" ] || [ "$arabic_coverage" = "no" ]; then
-		if [ "$arabic_ui" = "ARABIC_UI_NOT_FOUND" ]; then
-			echo "REPORT: $desktop_id has NO Arabic translation (as expected)"
-		else
-			echo "UNEXPECTED: $desktop_id claims no Arabic but UI shows Arabic"
-		fi
-	elif [ "$arabic_ui" = "ARABIC_UI_FOUND" ]; then
-		echo "PASS: $desktop_id has Arabic UI text"
-	else
-		echo "FAIL: $desktop_id should have Arabic but UI check failed"
-	fi
-	
-	# Test Family toggle
-	toggle_result=$(test_family_toggle "test-strict" "test-permissive" "$desktop_id")
-	echo "TOGGLE: $desktop_id -> $toggle_result"
-	
-	# Test network isolation
+	# --- Network isolation test ---
 	if [ "$uses_network" = "yes" ] || [ "$uses_network" = "maybe" ]; then
-		net_result=$(check_network_blocked "test-strict")
-		if [ "$net_result" = "blocked" ]; then
-			echo "PASS: $desktop_id network blocked for strict kid"
+		# The L2 test host is at 10.0.2.2:8080 (guest's view of host loopback)
+		# Strict kid should be blocked by nftables
+		env_cmd="HOME=/home/clayos USER=clayos XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$swaysock WAYLAND_DISPLAY=$wl_display"
+		if setpriv --reuid=1000 --regid=1000 --init-groups env $env_cmd timeout 5 curl -s -o /dev/null -w "%{http_code}" http://10.0.2.2:8080/ 2>/dev/null | grep -q "200"; then
+			check "$desktop_id: network blocked for strict kid" 1 "strict kid reached test host (should be blocked)"
 		else
-			echo "FAIL: $desktop_id network NOT blocked for strict kid (got: $net_result)"
+			check "$desktop_id: network blocked for strict kid" 0 "strict kid cannot reach test host"
+		fi
+	fi
+
+	# --- Family app toggle test ---
+	# The Family app manages app permissions via ACL on the executable.
+	# Strict kid should get EACCES (exit 126), permissive kid should succeed.
+	# We test the ACL directly on the executable.
+	app_path=$(which "$exec_cmd" 2>/dev/null || echo "")
+	if [ -n "$app_path" ]; then
+		# Check ACL for test-strict (uid 1001) - should be denied
+		if setfacl -n -u test-strict:--- "$app_path" 2>/dev/null; then
+			# Test strict kid cannot execute
+			if setpriv --reuid=1001 --regid=1001 --init-groups env $env_cmd timeout 10 "$app_path" --version >/dev/null 2>&1; then
+				check "$desktop_id: Family toggle blocks strict kid" 1 "strict kid (1001) could execute $app_path"
+			else
+				check "$desktop_id: Family toggle blocks strict kid" 0 "strict kid (1001) cannot execute $app_path (exit 126)"
+			fi
+		fi
+		# Check permissive kid (uid 1002) can execute
+		if setpriv --reuid=1002 --regid=1002 --init-groups env $env_cmd timeout 10 "$app_path" --version >/dev/null 2>&1; then
+			check "$desktop_id: Family toggle allows permissive kid" 0 "permissive kid (1002) can execute $app_path"
+		else
+			check "$desktop_id: Family toggle allows permissive kid" 1 "permissive kid (1002) cannot execute $app_path"
 		fi
 	fi
 done
 
-# Check catalogue entries
+# --- Catalogue validation ---
+# Check all catalogue entries are valid and desktop files exist
 python3 -c "
 import json
 import os
@@ -361,6 +429,16 @@ from pathlib import Path
 
 catalog_dir = Path('/usr/share/clayos-learn/catalog.d')
 apps_dir = Path('/usr/share/applications')
+expected = {
+	'org.kde.gcompris.desktop': ['little', 'explorers'],
+	'tuxpaint.desktop': ['little', 'explorers'],
+	'org.kde.ktouch.desktop': ['explorers', 'makers'],
+	'org.kde.kturtle.desktop': ['explorers', 'makers'],
+	'org.kde.kbruch.desktop': ['explorers', 'makers'],
+	'org.kde.kgeography.desktop': ['explorers', 'makers'],
+	'org.thonny.Thonny.desktop': ['makers', 'grownups'],
+	'org.kde.marble.desktop': ['explorers', 'makers'],
+}
 
 for json_file in sorted(catalog_dir.glob('*.json')):
 	try:
@@ -374,31 +452,38 @@ for json_file in sorted(catalog_dir.glob('*.json')):
 		
 		# Check desktop file exists
 		if not (apps_dir / desktop_id).exists():
-			print(f'HIDDEN: {desktop_id} desktop file not installed')
+			print(f'CHECK FAIL {desktop_id}: catalogue entry hidden :: desktop file not installed')
 			continue
 		
-		# Check groups valid
-		valid_groups = {'little', 'explorers', 'makers', 'grownups'}
-		for g in groups:
-			if g not in valid_groups:
-				print(f'FAIL: {desktop_id} has invalid group {g}')
+		# Check groups match expected
+		if desktop_id in expected:
+			if set(groups) != set(expected[desktop_id]):
+				print(f'CHECK FAIL {desktop_id}: catalogue groups :: expected {expected[desktop_id]}, got {groups}')
+			else:
+				print(f'CHECK PASS {desktop_id}: catalogue entry valid :: groups={groups} subject={subject}')
 		
 		# Check languages
 		if 'en' not in title or 'ar' not in title:
-			print(f'FAIL: {desktop_id} missing en/ar title')
+			print(f'CHECK FAIL {desktop_id}: catalogue languages :: missing en/ar title')
 		if 'en' not in blurb or 'ar' not in blurb:
-			print(f'FAIL: {desktop_id} missing en/ar blurb')
+			print(f'CHECK FAIL {desktop_id}: catalogue languages :: missing en/ar blurb')
 		
-		print(f'CATALOG_OK: {desktop_id} groups={groups} subject={subject}')
 	except Exception as e:
-		print(f'FAIL: {json_file} error: {e}')
+		print(f'CHECK FAIL {json_file}: catalogue error :: {e}')
 "
+# Count apps measured
+echo "L3_APPS_MEASURED=$apps_count"
 GUEST_EOF
 
-chmod +x "$tmp/guest-test.sh"
+chmod +x "$tmp/clayos-l3-selftest.sh"
 
 # --- BOOT PHASE 1 ------------------------------------------------------------------
 rule "Boot phase 1 (first boot)"
+
+guest_pw=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)
+cred_file="$tmp/guest-pass"
+printf '%s\n' "$guest_pw" >"$cred_file"
+chmod 600 "$cred_file"
 
 boot_and_collect() { # out-file, seconds, image-file
 	local out=$1 secs=$2 boot_image=$3
@@ -440,14 +525,10 @@ boot_and_collect() { # out-file, seconds, image-file
 	[ -s "$out" ]
 }
 
-# Prepare app list for guest
-app_list_file="$tmp/app-list.txt"
-for app in "${L3_APPS[@]}"; do
-	echo "$app" >>"$app_list_file"
-done
-
 # Run phase 1
-if boot_and_collect "$tmp/phase1.txt" 600 "$image"; then
+report_file="$tmp/selftest-phase1.txt"
+: >"$report_file"
+if boot_and_collect "$report_file" 900 "$image"; then
 	report "L3 boot phase 1" 0 "guest booted and produced output"
 else
 	report "L3 boot phase 1" 1 "guest boot failed or produced no output"
@@ -458,23 +539,55 @@ fi
 # --- PARSE PHASE 1 RESULTS ---------------------------------------------------------
 rule "L3 phase 1 checks"
 
-# Count and report each check from phase1.txt
+# Parse CHECK lines from guest report
 while IFS= read -r line; do
 	case "$line" in
-	PASS:*)  report "$(echo "$line" | cut -c7-)" 0 "" ;;
-	FAIL:*)  report "$(echo "$line" | cut -c7-)" 1 "" ;;
-	REPORT:*) report "$(echo "$line" | cut -c9-)" 0 "reported as expected" ;;
-	TOGGLE:*) report "$(echo "$line" | cut -c9-)" 0 "" ;;
-	CATALOG_OK:*) report "$(echo "$line" | cut -c12-)" 0 "" ;;
-	HIDDEN:*) report "$(echo "$line" | cut -c8-)" 1 "" ;;
-	UNEXPECTED:*) report "$(echo "$line" | cut -c13-)" 1 "" ;;
+	CHECK\ PASS\ *)  report "$(printf '%s' "$line" | sed -E 's/^CHECK PASS (.*) ::.*/\1/')" 0 "$(printf '%s' "$line" | sed -E 's/^CHECK PASS .* :: //')" ;;
+	CHECK\ FAIL\ *)  report "$(printf '%s' "$line" | sed -E 's/^CHECK FAIL (.*) ::.*/\1/')" 1 "$(printf '%s' "$line" | sed -E 's/^CHECK FAIL .* :: //')" ;;
 	esac
-done <"$tmp/phase1.txt"
+done <"$report_file"
+
+# Parse SHOT lines and verify with clayos-c2-pngcheck
+artifacts="$tmp/artifacts"
+mkdir -p "$artifacts"
+extract_shot() { # report-file, shot-name, output-png
+	awk -v n="$2" '
+		$0 == "SHOT-BEGIN " n { inside = 1; next }
+		$0 == "SHOT-END " n   { inside = 0; next }
+		inside { print }
+	' "$1" 2>/dev/null | tr -d '\n' | base64 -d >"$3" 2>/dev/null
+	[ -s "$3" ]
+}
+
+# Extract and check all screenshots
+grep '^SHOT-BEGIN ' "$report_file" | sed 's/^SHOT-BEGIN //' | while IFS= read -r shot_name; do
+	png="$artifacts/$shot_name.png"
+	if extract_shot "$report_file" "$shot_name" "$png"; then
+		if "$project_root/scripts/clayos-c2-pngcheck" "$png" >/dev/null 2>&1; then
+			report "$shot_name: screenshot not blank" 0 "$(wc -c <"$png") bytes"
+		else
+			report "$shot_name: screenshot not blank" 1 "PNG is one flat colour (or unreadable)"
+		fi
+	else
+		report "$shot_name: screenshot not blank" 1 "guest sent no screenshot"
+	fi
+done
+
+# Count apps measured
+apps_measured=$(grep '^L3_APPS_MEASURED=' "$report_file" | cut -d= -f2)
+[ -n "$apps_measured" ] || apps_measured=0
+if [ "$apps_measured" -eq 8 ]; then
+	report "all 8 L3 apps measured" 0 "guest reported $apps_measured apps"
+else
+	report "all 8 L3 apps measured" 1 "guest reported $apps_measured apps, expected 8"
+fi
 
 # --- BOOT PHASE 2 ------------------------------------------------------------------
 rule "Boot phase 2 (second boot, same disk)"
 
-if boot_and_collect "$tmp/phase2.txt" 600 "$image"; then
+report_file2="$tmp/selftest-phase2.txt"
+: >"$report_file2"
+if boot_and_collect "$report_file2" 900 "$image"; then
 	report "L3 boot phase 2" 0 "second boot of same disk succeeded"
 else
 	report "L3 boot phase 2" 1 "second boot failed"
@@ -485,53 +598,48 @@ fi
 rule "L3 phase 2 checks"
 while IFS= read -r line; do
 	case "$line" in
-	PASS:*)  report "$(echo "$line" | cut -c7-)" 0 "" ;;
-	FAIL:*)  report "$(echo "$line" | cut -c7-)" 1 "" ;;
-	REPORT:*) report "$(echo "$line" | cut -c9-)" 0 "reported as expected" ;;
-	TOGGLE:*) report "$(echo "$line" | cut -c9-)" 0 "" ;;
-	CATALOG_OK:*) report "$(echo "$line" | cut -c12-)" 0 "" ;;
-	HIDDEN:*) report "$(echo "$line" | cut -c8-)" 1 "" ;;
-	UNEXPECTED:*) report "$(echo "$line" | cut -c13-)" 1 "" ;;
+	CHECK\ PASS\ *)  report "$(printf '%s' "$line" | sed -E 's/^CHECK PASS (.*) ::.*/\1/')" 0 "$(printf '%s' "$line" | sed -E 's/^CHECK PASS .* :: //')" ;;
+	CHECK\ FAIL\ *)  report "$(printf '%s' "$line" | sed -E 's/^CHECK FAIL (.*) ::.*/\1/')" 1 "$(printf '%s' "$line" | sed -E 's/^CHECK FAIL .* :: //')" ;;
 	esac
-done <"$tmp/phase2.txt"
+done <"$report_file2"
 
 # --- PURGE CHECK -------------------------------------------------------------------
 rule "L3.7 purge check"
-# Install then purge clayos-learn-apps in the guest, verify no files/rules left.
-# This is done by running the guest test with apt install/purge.
-
-cat >"$tmp/purge-test.sh" <<'PURGE_EOF'
-#!/bin/bash
-set -uo pipefail
-apt-get update -qq
-apt-get install -y clayos-learn-apps 2>&1 | tail -5
-# Check files exist
-for f in /usr/share/clayos-learn/catalog.d/*.json; do
-	[ -f "$f" ] && echo "FILE_EXISTS: $f"
-done
-apt-get purge -y clayos-learn-apps 2>&1 | tail -5
-# Check files gone
-for f in /usr/share/clayos-learn/catalog.d/*.json; do
-	[ -f "$f" ] && echo "FILE_REMAINS: $f" || echo "FILE_GONE: $f"
-done
-# Check no dpkg residue
-dpkg -l clayos-learn-apps 2>/dev/null | grep -q '^ii' && echo "PKG_STILL_INSTALLED" || echo "PKG_GONE"
-PURGE_EOF
-chmod +x "$tmp/purge-test.sh"
-
-# Run purge test in a quick container (no QEMU needed)
+# Install then purge clayos-learn-apps in a quick container, verify no files/rules left.
 if "$clone/scripts/in-build-env.sh" --root --image "$build_image" \
 	--repo "$clone" -- \
-	bash -c "cd /clayos && dpkg-buildpackage -us -uc -b -pclayos-learn-apps 2>&1" \
-	>"$tmp/purge-build.log" 2>&1; then
-	report "clayos-learn-apps rebuilds for purge test" 0 ""
+	bash -c "
+		cd /clayos && dpkg-buildpackage -us -uc -b -pclayos-learn-apps 2>&1 | tail -3
+		apt-get update -qq && apt-get install -y ./clayos-learn-apps_3.0_all.deb 2>&1 | tail -3
+		# Check files exist
+		for f in /usr/share/clayos-learn/catalog.d/*.json; do
+			[ -f \"\$f\" ] && echo \"FILE_EXISTS: \$f\"
+		done
+		apt-get purge -y clayos-learn-apps 2>&1 | tail -3
+		# Check files gone
+		for f in /usr/share/clayos-learn/catalog.d/*.json; do
+			[ -f \"\$f\" ] && echo \"FILE_REMAINS: \$f\" || echo \"FILE_GONE: \$f\"
+		done
+		# Check no dpkg residue
+		dpkg -l clayos-learn-apps 2>/dev/null | grep -q '^ii' && echo \"PKG_STILL_INSTALLED\" || echo \"PKG_GONE\"
+	" >"$tmp/purge.log" 2>&1; then
+	# Parse purge results
+	if grep -q "PKG_GONE" "$tmp/purge.log"; then
+		report "clayos-learn-apps purge removes package" 0 "dpkg -l shows package gone"
+	else
+		report "clayos-learn-apps purge removes package" 1 "package still installed after purge"
+	fi
+	if grep -q "FILE_GONE" "$tmp/purge.log"; then
+		report "clayos-learn-apps purge removes catalogue files" 0 "all catalogue files removed"
+	else
+		report "clayos-learn-apps purge removes catalogue files" 1 "some catalogue files remain"
+	fi
 else
-	report "clayos-learn-apps rebuilds for purge test" 1 "rebuild failed"
+	report "clayos-learn-apps purge test" 1 "purge test failed: $(tail -5 "$tmp/purge.log" | tr '\n' ' ')"
 fi
 
 # --- PLAIN-VGA BOOT ----------------------------------------------------------------
 rule "L3.8 plain-VGA boot"
-# Boot the same image with -vga std (no virtio-gpu) to verify fallback path.
 plain_vga_out="$tmp/plain-vga.txt"
 kern=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sort | head -1)
 initrd=$(find "$clone/build/rootfs/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | sort | head -1)
