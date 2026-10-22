@@ -121,6 +121,7 @@ def main(argv=None):
     parser.add_argument("--test-group", default="")
     parser.add_argument("--missing-app", default="")
     parser.add_argument("--malformed-file", default="")
+    parser.add_argument("--nested-file", default="")
     arguments = parser.parse_args(argv)
 
     phase = PHASES[arguments.phase]
@@ -281,6 +282,17 @@ def main(argv=None):
         check(
             "a malformed catalogue file is reported and skipped",
             malformed in error_files,
+            "the catalogue reports %s" % (", ".join(error_files) or "nothing"),
+        )
+        # A file that is VALID JSON but nested too deeply to be parsed.
+        # json.loads raises RecursionError on it, which is not a ValueError,
+        # so it used to escape the catalogue reader and stop the hub from
+        # opening at all. The contract is that EVERY bad file is reported
+        # and skipped, so this one is measured too.
+        nested = arguments.nested_file
+        check(
+            "a deeply nested catalogue file is reported and skipped",
+            nested in error_files,
             "the catalogue reports %s" % (", ".join(error_files) or "nothing"),
         )
         check(

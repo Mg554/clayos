@@ -253,6 +253,26 @@ print("MUTATION: the profile is read outside the write transaction", file=sys.st
 PYEOF
 		echo "the progress unit tests pass in the guest"
 		;;
+	deep-json-crashes-the-hub)
+		# A deeply NESTED but VALID catalogue file. json.loads parses JSON
+		# recursively, so this file raises RecursionError -- a RuntimeError, not
+		# a ValueError -- and it used to escape the catalogue reader and stop
+		# the hub from opening at all.
+		python3 - "$catalog" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = "        except RecursionError:"
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+start = text.index(old)
+end = text.index("        try:\n            entry = validate_entry", start)
+# MUTATION: the RecursionError handler is gone, so the exception escapes.
+open(path, "w", encoding="utf-8").write(text[:start] + text[end:])
+print("MUTATION: a deeply nested catalogue file stops the hub", file=sys.stderr)
+PYEOF
+		echo "a deeply nested catalogue file is reported and skipped"
+		echo "the hub still opens with a malformed catalogue file"
+		;;
 	purge-deletes-progress)
 		# The purge takes the learner's progress with it: a package removal that
 		# deletes a child's stars.

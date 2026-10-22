@@ -83,6 +83,53 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(catalogue.errors[0][0], "20-broken.json")
         self.assertIn("not valid JSON", catalogue.errors[0][1])
 
+    def test_a_deeply_nested_file_is_reported_and_skipped(self):
+        """A deeply nested but VALID file is a malformed file.
+
+        ``json.loads`` parses JSON recursively, so a file nested more
+        deeply than Python's recursion limit raises ``RecursionError`` --
+        which is a ``RuntimeError`` and NOT a ``ValueError``. The
+        catalogue's rule is that a file which cannot be read is REPORTED
+        and SKIPPED, so this file has to end up in ``errors`` like any
+        other bad file, and the good entry next to it has to survive.
+
+        It used to escape: the exception was not a ``ValueError``, so it
+        was not caught, and it left ``load_catalogue`` -- and with it
+        the whole hub, which calls this with no guard around it.
+        """
+        self.install_desktop("org.example.App.desktop")
+        self.write_entry("10-app.json", an_entry())
+        # VALID JSON: the brackets match. It is only DEEP.
+        depth = 2000
+        (self.catalog / "20-nested.json").write_text(
+            "[" * depth + "]" * depth, encoding="utf-8"
+        )
+        catalogue = load_catalogue(self.catalog, self.applications)
+        # The good entry is still there: one bad file does not stop the
+        # catalogue from being read.
+        self.assertEqual(len(catalogue.entries), 1)
+        # And the deep file is reported.
+        self.assertEqual(len(catalogue.errors), 1)
+        self.assertEqual(catalogue.errors[0][0], "20-nested.json")
+        self.assertIn("nested too deeply", catalogue.errors[0][1])
+
+    def test_a_deeply_nested_file_does_not_stop_the_catalogue_from_being_read(self):
+        """The whole catalogue is read, and the deep file is one of the problems.
+
+        The schema check reads every file and names every problem, so it
+        must not stop at the first one either.
+        """
+        depth = 2000
+        (self.catalog / "20-nested.json").write_text(
+            "[" * depth + "]" * depth, encoding="utf-8"
+        )
+        (self.catalog / "30-broken.json").write_text("{", encoding="utf-8")
+        count, problems = check_catalogue(self.catalog, self.applications)
+        self.assertEqual(count, 0)
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(any("20-nested.json" in p for p in problems))
+        self.assertTrue(any("30-broken.json" in p for p in problems))
+
     def test_an_entry_that_breaks_the_schema_is_reported_and_skipped(self):
         broken = an_entry()
         del broken["title"]["ar"]

@@ -296,6 +296,7 @@ the hub's group names are the EN strings in English
 the catalogue entry appears under its group only
 an entry for an uninstalled app is hidden
 a malformed catalogue file is reported and skipped
+a deeply nested catalogue file is reported and skipped
 the hub still opens with a malformed catalogue file
 the English screenshot was taken
 the hub restarts itself in the chosen language

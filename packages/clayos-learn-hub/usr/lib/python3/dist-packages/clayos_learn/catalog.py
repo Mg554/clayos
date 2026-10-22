@@ -243,6 +243,25 @@ def load_catalogue(
         except ValueError as exc:
             catalogue.errors.append((name, "is not valid JSON (%s)" % exc))
             continue
+        except RecursionError:
+            # A deeply NESTED but perfectly VALID file. json.loads parses it
+            # recursively, and Python's recursion limit is reached before the
+            # file is done -- so the failure is a RecursionError, which is a
+            # RuntimeError and NOT a ValueError.
+            #
+            # It used to escape this function entirely: load_catalogue is
+            # called by the hub with no guard around it, so one such file
+            # took the whole hub down, and the rule "a malformed file is
+            # reported and skipped" was a rule about a typo and not about a
+            # file.
+            #
+            # A RecursionError leaves the interpreter close to its limit, so
+            # the message is built by hand rather than by formatting the
+            # exception (which is where the recursion usually bites).
+            catalogue.errors.append(
+                (name, "is nested too deeply to be read")
+            )
+            continue
         try:
             entry = validate_entry(data, source=name)
         except ValueError as exc:

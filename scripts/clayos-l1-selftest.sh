@@ -54,6 +54,13 @@ TEST_GROUP=little
 MISSING_DESKTOP=clayos-l1-absent.desktop
 MISSING_CATALOGUE=60-l1-not-installed.json
 MALFORMED_CATALOGUE=70-l1-malformed.json
+# A file that is VALID JSON but nested more deeply than Python can parse:
+# json.loads raises RecursionError on it, which is a RuntimeError and NOT a
+# ValueError, so it used to escape the catalogue reader entirely and stop
+# the hub from opening. It is a fixture here for the same reason the other
+# malformed file is one: the contract is "a bad catalogue file never stops
+# the hub", and that has to hold for every kind of bad file.
+NESTED_CATALOGUE=80-l1-nested.json
 DUMP_BASE=/tmp/clayos-learn-hub
 USER_NAME=clayos
 USER_UID=1000
@@ -253,6 +260,15 @@ ENTRY
 	cat >"/usr/share/clayos-learn/catalog.d/$MALFORMED_CATALOGUE" <<'ENTRY'
 { "desktop_id": "this file is not valid JSON, and the hub must skip it",
 ENTRY
+	# The deeply nested file: VALID JSON, and unreadable by json.loads.
+	# The brackets match, so it is not a syntax error; it is simply deeper
+	# than the interpreter's recursion limit.
+	python3 - "/usr/share/clayos-learn/catalog.d/$NESTED_CATALOGUE" <<'PYEOF'
+import sys
+depth = 2000
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    handle.write("[" * depth + "]" * depth)
+PYEOF
 }
 
 # --- start the hub in the session -----------------------------------------------------
@@ -284,7 +300,8 @@ run_dump_checks() { # language, phase
 	out=$(as_user python3 /usr/local/sbin/l1-dump-check.py \
 		--dump "$DUMP_BASE.$language.json" --phase "$phase" \
 		--test-app "$TEST_DESKTOP" --test-group "$TEST_GROUP" \
-		--missing-app "$MISSING_DESKTOP" --malformed-file "$MALFORMED_CATALOGUE" 2>&1)
+		--missing-app "$MISSING_DESKTOP" --malformed-file "$MALFORMED_CATALOGUE" \
+		--nested-file "$NESTED_CATALOGUE" 2>&1)
 	local rc=$?
 	printf '%s\n' "$out" | while IFS= read -r line; do
 		case "$line" in
