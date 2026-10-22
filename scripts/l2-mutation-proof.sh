@@ -456,7 +456,11 @@ assert text.count(old) == 1, "the mutation's filtered-set anchor is not in the f
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
 print("MUTATION: the firewall's set is written without commas", file=sys.stderr)
 PYEOF
-		echo "the strict child cannot reach the test host"
+		# NOT the strict child's own check: with ONE child in the set the
+		# elements line is "elements = { 1001 }", which nft reads fine,
+		# and that child's traffic IS stopped. The case the missing comma
+		# breaks is the one with TWO members -- and the check that
+		# measures it is the one that turns a second child off.
 		echo "two children with the internet off are both stopped"
 		;;
 	internet-off-for-everybody)
