@@ -1,0 +1,7 @@
+{
+  "desktop_id": "org.kde.ktouch.desktop",
+  "groups": ["explorers", "makers"],
+  "subject": "typing",
+  "title": {"en": "KTouch", "ar": "كتاتش"},
+  "blurb": {"en": "Touch typing tutor with Arabic and English keyboard layouts, lessons and progress tracking", "ar": "مدرب كتابة باللمس مع تخطيطات لوحة مفاتيح عربية وإنجليزية، دروس وتتبع التقدم"}
+}

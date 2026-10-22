@@ -1,0 +1,7 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_install:
+	dh_auto_install
+	# Catalogue files are already in place under usr/share/clayos-learn/catalog.d/

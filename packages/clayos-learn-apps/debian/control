@@ -1,0 +1,31 @@
+Source: clayos-learn-apps
+Section: metapackages
+Priority: optional
+Maintainer: CLAYOS Maintainers <maintainers@clayos.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://clayos.org
+
+Package: clayos-learn-apps
+Architecture: all
+Depends: gcompris-qt, gcompris-qt-data,
+         tuxpaint, tuxpaint-data,
+         ktouch, ktouch-data,
+         kturtle,
+         kbruch,
+         kgeography, kgeography-data
+Recommends: thonny,
+            marble, marble-data
+Description: Curated learning apps for CLAYOS, age-grouped with Arabic support
+ This meta-package pulls in the best existing learning applications from
+ Debian trixie, curated for Arabic/English bilingual use and grouped by
+ age (little, explorers, makers, grownups).
+ .
+ It ships L1 catalogue entries (one JSON per app under
+ /usr/share/clayos-learn/catalog.d) with Arabic and English titles and
+ descriptions, so the Learn hub (clayos-learn-hub) can display them in
+ the right age groups without code changes.
+ .
+ The Depends are small, offline-capable apps with full or good Arabic
+ translation coverage. The Recommends are larger or may use the network
+ (Thonny for pip, Marble for map tiles) and can be dropped on small PCs.

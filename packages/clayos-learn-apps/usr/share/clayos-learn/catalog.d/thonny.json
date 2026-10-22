@@ -1,0 +1,7 @@
+{
+  "desktop_id": "org.thonny.Thonny.desktop",
+  "groups": ["makers", "grownups"],
+  "subject": "programming",
+  "title": {"en": "Thonny", "ar": "ثوني"},
+  "blurb": {"en": "Beginner-friendly Python IDE with debugger, variable inspector and step-by-step execution", "ar": "بيئة تطوير بايثون سهلة للمبتدئين مع مصحح أخطاء، مفتش متغيرات وتنفيذ خطوة بخطوة"}
+}

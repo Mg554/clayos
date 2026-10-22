@@ -1,0 +1,7 @@
+{
+  "desktop_id": "org.kde.marble.desktop",
+  "groups": ["explorers", "makers"],
+  "subject": "geography-astronomy",
+  "title": {"en": "Marble", "ar": "مربل"},
+  "blurb": {"en": "Virtual globe and world atlas — explore maps, satellite view, and plan routes", "ar": "كرة أرضية افتراضية وأطلس عالمي — استكشف الخرائط والمنظر الفضائي وخطط المسارات"}
+}

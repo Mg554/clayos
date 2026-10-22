@@ -55,7 +55,8 @@ License: MIT
 Depends: ${misc:Depends},
  clayos-desktop,
  clayos-learn-hub,
- clayos-family
+ clayos-family,
+ clayos-learn-apps
 Description: learning profile for CLAYOS
  The learning track for CLAYOS: bilingual, Arabic and English, for
  learners of all ages.

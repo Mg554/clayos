@@ -1,0 +1,7 @@
+{
+  "desktop_id": "org.kde.kturtle.desktop",
+  "groups": ["explorers", "makers"],
+  "subject": "programming",
+  "title": {"en": "KTurtle", "ar": "كترتل"},
+  "blurb": {"en": "Logo-inspired turtle graphics programming — learn coding by guiding a turtle", "ar": "برمجة الرسومات التبكعية مستوحاة من لغة لوغو — تعلم البرمجة بتوجيه السلحفاة"}
+}

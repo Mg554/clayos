@@ -1,0 +1,7 @@
+{
+  "desktop_id": "org.kde.gcompris.desktop",
+  "groups": ["little", "explorers"],
+  "subject": "math-logic",
+  "title": {"en": "GCompris", "ar": "جيكومريس"},
+  "blurb": {"en": "A complete educational suite with 150+ activities for reading, math, logic and science", "ar": "مجموعة تعليمية متكاملة مع أكثر من 150 نشاطاً للقراءة والرياضيات والمنطق والعلوم"}
+}

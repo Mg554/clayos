@@ -1,0 +1,7 @@
+{
+  "desktop_id": "tuxpaint.desktop",
+  "groups": ["little", "explorers"],
+  "subject": "art-creativity",
+  "title": {"en": "Tux Paint", "ar": "تكس بينت"},
+  "blurb": {"en": "A fun drawing program for young children with stamps, magic tools and sound effects", "ar": "برنامج رسم ممتع للأطفال الصغار مع الطوابع والأدوات السحرية والمؤثرات الصوتية"}
+}

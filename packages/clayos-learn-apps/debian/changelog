@@ -1,0 +1,8 @@
+clayos-learn-apps (3.0) unstable; urgency=medium
+
+  * Initial release: curated learning apps for CLAYOS L3
+  * Depends: gcompris-qt, tuxpaint, ktouch, kturtle, kbruch, kgeography (all with data packages)
+  * Recommends: thonny, marble (optional, larger or may use network)
+  * Ships L1 catalogue entries with Arabic/English titles for all 8 apps
+
+ -- CLAYOS Maintainers <maintainers@clayos.org>  Thu, 22 Oct 2026 00:00:00 +0000
