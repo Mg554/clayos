@@ -159,19 +159,20 @@ def sessions_of(user: str) -> List[str]:
 def active_since_of(session: str) -> Optional[int]:
     """When this kid's real session began, as a unix time, or None.
 
-    WHAT LOGIND PUBLISHES, MEASURED (systemd 252 and 257.13): a session
-    carries a ``Timestamp`` -- when it was opened -- and ``ActiveState``
-    and ``Seat``. It carries NO ``ActiveEnterTimestamp``: the string is
-    not in the daemon at all, so a counter asking for it is asking for
+    WHAT LOGIND PUBLISHES, MEASURED (systemd 252 and 257.13, the
+    guest's own): a session carries a ``Timestamp`` -- when it was
+    opened -- a ``Seat`` and a ``State``. It carries NO
+    ``ActiveEnterTimestamp`` and NO ``ActiveState``: neither string is
+    in the daemon at all, so a counter asking for them is asking for
     something no logind ever said, and would count nothing for ever.
-    (Measured, gate run 8: two sessions of the child, both without the
-    property, count zero.)
+    (Measured, gate runs 8 and 9: a real session of a child, active,
+    on a seat, with a VT -- and a count of zero, twice.)
 
     So the counting reads what there is:
 
-      * the session must BE active now -- ``ActiveState == "active"``.
-        An online session is behind another one on the seat, and a
-        session logind calls not-active is not at the screen;
+      * the session must BE active now -- the session's ``State`` is
+        "active". An online session is behind another one on the seat,
+        and a session logind does not call active is not at the screen;
       * the session must have a SEAT. Not everything logind lists as a
         session is a child at a screen: systemd's own manager registers
         a session of one of the users that has no seat, no VT and no
@@ -189,7 +190,7 @@ def active_since_of(session: str) -> Optional[int]:
             "loginctl",
             "show-session",
             session,
-            "--property=ActiveState",
+            "--property=State",
             "--property=Seat",
             "--property=Timestamp",
         ],
@@ -204,7 +205,7 @@ def active_since_of(session: str) -> Optional[int]:
     stamp = ""
     for line in text.splitlines():
         key, _, value = line.partition("=")
-        if key == "ActiveState":
+        if key == "State":
             state = value.strip()
         elif key == "Seat":
             seat = value.strip()
@@ -212,11 +213,26 @@ def active_since_of(session: str) -> Optional[int]:
             stamp = value.strip()
     if state != "active" or not seat or not stamp:
         return None
-    try:
-        parsed = time.strptime(stamp, "%a %Y-%m-%d %H:%M:%S %Z")
-    except ValueError:
-        return None
-    return int(time.mktime(parsed))
+    return _parse_stamp(stamp)
+
+
+def _parse_stamp(stamp: str) -> Optional[int]:
+    """When logind's timestamp was, as a unix time, or None.
+
+    logind writes the time the way ``date`` writes it: "Thu 2026-10-22
+    10:38:59 UTC". The zone is part of it, and Python's ``%Z`` knows
+    UTC and GMT and the local zone, but not every zone name a machine
+    can be in -- so a stamp with a zone nobody knows is read again
+    without the zone, which is the local time, and is the best that can
+    be said about it.
+    """
+    for fmt in ("%a %Y-%m-%d %H:%M:%S %Z", "%a %Y-%m-%d %H:%M:%S"):
+        try:
+            parsed = time.strptime(stamp, fmt)
+        except ValueError:
+            continue
+        return int(time.mktime(parsed))
+    return None
 
 
 def end_sessions(user: str) -> bool:

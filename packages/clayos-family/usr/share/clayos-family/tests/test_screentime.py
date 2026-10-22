@@ -151,12 +151,12 @@ class ScreenTimeCountingTest(unittest.TestCase):
 class ActiveSinceIsWhatLogindSays(unittest.TestCase):
     """The line the counter reads for a REAL session, made fake.
 
-    GUARDS GATE RUN 8: logind publishes a session's ``Timestamp`` (when
-    it was opened), ``ActiveState`` and ``Seat`` -- and NO
-    ``ActiveEnterTimestamp`` (the string is not in systemd-logind 257
-    at all, and not in 252 either). So the counter counts an active,
-    SEATED session from the opening, and nothing for a session logind
-    calls online, or that has no seat.
+    GUARDS GATE RUNS 8 AND 9: logind publishes a session's ``Timestamp``
+    (when it was opened), ``Seat`` and ``State`` -- and NO
+    ``ActiveEnterTimestamp`` and NO ``ActiveState``: neither string is in
+    systemd-logind 257 at all, and not in 252 either. So the counter
+    counts an active, SEATED session from the opening, and nothing for
+    a session logind calls online, or that has no seat.
     """
 
     def setUp(self):
@@ -174,11 +174,11 @@ class ActiveSinceIsWhatLogindSays(unittest.TestCase):
         )
 
     def test_an_active_seated_session_counts_from_its_opening(self):
-        self.say("ActiveState=active\nSeat=seat0\nTimestamp=Wed 2026-10-22 12:00:00 UTC\n")
+        self.say("State=active\nSeat=seat0\nTimestamp=Thu 2026-10-22 12:00:00 UTC\n")
         self.assertEqual(self.module.active_since_of("3"), 1000000)
 
     def test_an_online_session_is_not_counted(self):
-        self.say("ActiveState=online\nSeat=seat0\nTimestamp=Wed 2026-10-22 12:00:00 UTC\n")
+        self.say("State=online\nSeat=seat0\nTimestamp=Thu 2026-10-22 12:00:00 UTC\n")
         self.assertIsNone(self.module.active_since_of("3"))
 
     def test_a_session_without_a_seat_is_not_counted(self):
@@ -186,8 +186,19 @@ class ActiveSinceIsWhatLogindSays(unittest.TestCase):
         # seat, no VT and no screen, and logind calls it active always.
         # Counting it would use up a child's whole day on the manager's
         # behalf.
-        self.say("ActiveState=active\nSeat=\nTimestamp=Wed 2026-10-22 12:00:00 UTC\n")
+        self.say("State=active\nSeat=\nTimestamp=Thu 2026-10-22 12:00:00 UTC\n")
         self.assertIsNone(self.module.active_since_of("4"))
+
+    def test_a_stamp_with_an_unknown_zone_is_still_read(self):
+        # Python's %Z knows UTC and GMT and the local zone, and not every
+        # zone a machine can be in: the stamp is read again without the
+        # zone rather than thrown away. (Measured in trixie's python
+        # 3.13: "Thu 2026-10-22 10:38:59 UTC" parses, and
+        # "Fri 2026-10-16 20:46:48 EEST" does not.)
+        real = _load_screentime()
+        self.assertIsInstance(real._parse_stamp("Thu 2026-10-22 10:38:59 UTC"), int)
+        self.assertIsInstance(real._parse_stamp("Fri 2026-10-16 20:46:48 EEST"), int)
+        self.assertIsNone(real._parse_stamp("not a timestamp at all"))
 
 
 if __name__ == "__main__":

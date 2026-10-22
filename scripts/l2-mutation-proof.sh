@@ -286,7 +286,7 @@ assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
 print("MUTATION: the screen time is counted again every run", file=sys.stderr)
 PYEOF
-		echo "the screen time is counted from the child's session"
+		echo "the family app's unit tests pass"
 		;;
 	purge-leaves-the-rules)
 		# The purge does not take the polkit rule and the pam_access rule

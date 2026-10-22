@@ -729,12 +729,24 @@ except Exception:
 	# first, so that the session below can be made active the way a user
 	# makes a session active, and the seat can be GIVEN BACK afterwards:
 	# the greeter must still be there for the login that follows.
-	read -r -a strict_sessions_before <<<"$(
-		loginctl list-sessions --no-legend 2>/dev/null | awk '$NF=="tty1" {print $1}'
-	)"
-	greeter_sid=${strict_sessions_before[0]:-}
+	#
+	# THE GREETER IS FOUND BY ITS VT, not by its user: greetd's greeter
+	# session is on tty1, and the list-sessions line of a session on a
+	# console ends with that console. Run 9 found "NONE" and the seat
+	# was never given back, so the search is wider now: ANY session that
+	# holds VT 1, and then ANY session on seat0 at all.
+	greeter_sid=""
+	for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+		vtnr=$(loginctl show-session "$sid" --property=VTNr --value 2>/dev/null)
+		if [ "$vtnr" = "1" ]; then
+			greeter_sid=$sid
+			break
+		fi
+	done
 	diag "the greeter session" "${greeter_sid:-NONE}"
+	diag "the foreground VT" "$(cat /sys/class/tty/tty0/active 2>/dev/null || echo UNKNOWN)"
 	/usr/local/sbin/l2-pamsession "$STRICT" 30 tty7 >/dev/null 2>&1 &
+	pamsession_pid=$!
 	sleep 3
 	# WHAT LOGIND SEES, before the counting: the counter reads logind's
 	# sessions, and a counter that reads nothing counts nothing.
@@ -750,15 +762,16 @@ except Exception:
 	# when it is the FOREGROUND session of its seat: the greeter holds
 	# tty1, so the tty7 session waits at 'online' until somebody asks
 	# logind to make it the foreground one, which is what a user does by
-	# switching consoles. The asks are ACTIVATE: the same request, and
-	# afterwards the seat's foreground VT is 7. If nothing was made
-	# active, the counting that follows counts nothing, and the diag
+	# switching consoles. The ask is ACTIVATE: the same request, and
+	# afterwards the seat's foreground VT is 7 (measured, gate run 9: the
+	# session's Active became yes and its State active). If nothing was
+	# made active, the counting that follows counts nothing, and the diag
 	# names the state that decided.
 	read -r -a strict_sessions <<<"$(loginctl show-user "$STRICT" --property=Sessions --value 2>/dev/null || true)"
 	activated=0
 	for sid in "${strict_sessions[@]}"; do
 		diag "session $sid" "$(loginctl show-session "$sid" \
-			--property=Name --property=State --property=ActiveState --property=Active \
+			--property=Name --property=State --property=Active \
 			--property=Type --property=Class --property=Seat --property=VTNr \
 			--property=TTY --property=Service --property=Leader --value 2>&1 |
 			tr '\n' ' ')"
@@ -773,9 +786,10 @@ except Exception:
 		fi
 	done
 	sleep 2
+	diag "the foreground VT" "$(cat /sys/class/tty/tty0/active 2>/dev/null || echo UNKNOWN)"
 	for sid in "${strict_sessions[@]}"; do
 		diag "session $sid after activate" "$(loginctl show-session "$sid" \
-			--property=ActiveState --property=Active --property=Seat --property=VTNr \
+			--property=State --property=Active --property=Seat --property=VTNr \
 			--property=Timestamp --value 2>&1 | tr '\n' ' ')"
 	done
 	# AND WHAT THE COUNTING PROGRAM'S OWN ARITHMETIC MAKES OF IT -- the
@@ -783,15 +797,20 @@ except Exception:
 	# that a session which is not counted is named by the thing that
 	# refuses to count it, not by a number that stayed where it was.
 	# THE STDERR IS IN THE DIAG TOO: a counter module that raised in
-	# run 8 left the diag empty and the reason on the console nobody
-	# saved.
-	diag "what the counter reads" "($activated) $(python3 - "$STRICT" <<'PYCOUNT'
+	# runs 8 and 9 left the diag empty and the reason on the console
+	# nobody saved. And the module is loaded with its LOADER NAMED: the
+	# program has no .py suffix, and without a named loader the loader
+	# is None and the import raises (measured in trixie's python 3.13).
+	diag "what the counter reads" "($activated) $(python3 - "$STRICT" 2>&1 <<'PYCOUNT'
+import importlib.machinery
 import importlib.util
 import sys
 
 user = sys.argv[1]
+path = "/usr/libexec/clayos-family/screentime"
 spec = importlib.util.spec_from_file_location(
-    "screentime", "/usr/libexec/clayos-family/screentime"
+    "clayos_screentime", path,
+    loader=importlib.machinery.SourceFileLoader("clayos_screentime", path),
 )
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -822,15 +841,25 @@ except Exception:
 	fi
 	# THE SEAT GOES BACK TO THE GREETER: the session above is closed by
 	# the pamsession program itself, and the greeter has to be the
-	# foreground session again for the login the next section does. The
-	# wait is for that closing, which happens after the pamsession's
-	# own sleep:
-	wait || true
+	# foreground session again for the login the next section does.
+	#
+	# THE WAIT IS FOR THAT ONE PROGRAM, and not for everything: the guest
+	# runs its own test servers in the background, they never end, and a
+	# bare `wait` waits for them too -- measured, gate run 9: the first
+	# boot hung there until the gate's own timeout, and the second boot
+	# found the machine half-done ("clayOS-strict already exists").
+	wait "$pamsession_pid" 2>/dev/null || true
+	# AND THE CONSOLE GOES BACK TO VT 1, which is where the greeter
+	# draws: the kernel's own interface, no tool needed.
+	if [ -w /sys/class/tty/tty0/active ]; then
+		echo 1 >/sys/class/tty/tty0/active 2>/dev/null || true
+	fi
 	if [ -n "$greeter_sid" ]; then
 		loginctl activate "$greeter_sid" >/dev/null 2>&1 && \
 			diag "the greeter again" "$greeter_sid is the foreground session" || \
 			diag "the greeter again" "the greeter $greeter_sid could NOT be made active: $(loginctl activate "$greeter_sid" 2>&1 | tr '\n' ' ' | cut -c1-60)"
 	fi
+	diag "the foreground VT now" "$(cat /sys/class/tty/tty0/active 2>/dev/null || echo UNKNOWN)"
 
 	# --- the child cannot run the helper ---------------------------------------------------
 	# The helper is reached through pkexec, and polkit asks whether the CALLER may run
