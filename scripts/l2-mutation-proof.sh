@@ -63,6 +63,7 @@ apply_mutation() { # name, tree-dir
 	local helper="$tree_dir/usr/libexec/clayos-family/helper"
 	local policy="$tree_dir/usr/lib/python3/dist-packages/clayos_family/policy.py"
 	local screentime="$tree_dir/usr/libexec/clayos-family/screentime"
+	local app="$tree_dir/usr/lib/python3/dist-packages/clayos_family/app.py"
 	local postrm="$tree_dir/var/lib/dpkg/info/clayos-family.postrm"
 	case "$name" in
 	no-app-acl)
@@ -271,6 +272,25 @@ print("MUTATION: the purge leaves the rules behind", file=sys.stderr)
 PYEOF
 		echo "purging the family app leaves no rule behind"
 		;;
+	always-left-to-right)
+		# The window is laid out LEFT TO RIGHT even in Arabic.
+		python3 - "$app" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        return (
+            Gtk.TextDirection.RTL
+            if self._language == "ar"
+            else Gtk.TextDirection.LTR
+        )"""
+new = """        return Gtk.TextDirection.LTR  # MUTATION: always left to right"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the window is always left to right", file=sys.stderr)
+PYEOF
+		echo "the family app is laid out right to left in Arabic"
+		echo "the children are on the right in Arabic"
+		;;
 	*)
 		printf 'unknown mutation: %s\n' "$name" >&2
 		return 1
@@ -343,6 +363,7 @@ for m in "$@"; do
 		usr/libexec/clayos-family/helper \
 		usr/libexec/clayos-family/screentime \
 		usr/lib/python3/dist-packages/clayos_family/policy.py \
+		usr/lib/python3/dist-packages/clayos_family/app.py \
 		var/lib/dpkg/info/clayos-family.postrm; do
 		if [ -f "$tree/$f" ]; then
 			mkdir -p "$backup/$(dirname "$f")"

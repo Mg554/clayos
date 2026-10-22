@@ -323,7 +323,12 @@ the helper refuses to manage nosuchuser
 the helper refuses to make the parent a child
 removing a kid's policy leaves no ACL and no rule
 removing one child leaves the other child's rules alone
-removing a kid's policy removes the policy file"
+removing a kid's policy removes the policy file
+the family app opens in English
+the family app opens in Arabic
+the family app is laid out right to left in Arabic
+the children are on the right in Arabic
+the family app's layout dump is private"
 
 phase2_checks="the screen time count survived the reboot
 purging the family app leaves no file behind

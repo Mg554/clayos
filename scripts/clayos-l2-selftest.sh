@@ -53,6 +53,7 @@ diag() { # label, value
 # REQUIRES each of them by name: a check the guest never mentions is a check the
 # gate reports as a failure.
 PARENT=clayos
+PARENT_UID=1000
 STRICT=clayos-strict
 PERMISSIVE=clayos-permissive
 
@@ -134,6 +135,26 @@ as_parent_with_password() { # password, command...
 	local password=$1
 	shift
 	printf '%s\n' "$password" | script -qec "$*" /dev/null 2>&1
+}
+
+# AS THE PARENT, IN THE GRAPHICAL SESSION.
+#
+# The window is a window: it needs a compositor, and the compositor is
+# sway, and sway's session belongs to the parent. So the app is started
+# with the session's environment -- WAYLAND_DISPLAY, the Wayland socket,
+# everything a user's app gets -- or it would open on no display at all.
+swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
+wayland_display=$(find /run/user/1000 -maxdepth 1 -type s -name 'wayland-*' 2>/dev/null | sort | head -1)
+wayland_display=${wayland_display##*/}
+if [ -z "$swaysock" ]; then
+	diag "sway sockets" "no sway IPC socket for uid 1000, so the window cannot be measured"
+fi
+as_user() { # command...
+	setpriv --reuid="$PARENT_UID" --regid="$PARENT_UID" --init-groups \
+		env HOME="/home/$PARENT" USER="$PARENT" LOGNAME="$PARENT" \
+		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="${swaysock:-}" \
+		WAYLAND_DISPLAY="${wayland_display:-}" \
+		"$@"
 }
 
 
@@ -764,6 +785,93 @@ except Exception:
 	else
 		check "removing a kid's policy removes the policy file" 1 \
 			"the policy file of $STRICT is still there"
+	fi
+
+	# --- the window -----------------------------------------------------------------
+	# The app measures ITSELF and the measurement is read here: the
+	# direction it laid itself out in, and where its two panels ended up.
+	# The dump is written by the app and is private to the user who ran
+	# it, and it is READ by the check rather than the other way round: a
+	# check that asks the app what it thinks is a check that believes
+	# the app.
+	#
+	# The app is started in the SESSION, because it is a window and a
+	# window needs a compositor.
+	measure_window() { # language, output-file
+		local language=$1 out=$2
+		rm -f "$out"
+		as_user env CLAYOS_FAMILY_TEST_DUMP="$DUMP_BASE" \
+			CLAYOS_FAMILY_LANGUAGE="$language" \
+			clayos-family-gui >"/tmp/l2-gui-$language.log" 2>&1 &
+		local waited=0
+		while [ "$waited" -lt 40 ]; do
+			[ -s "$out" ] && return 0
+			sleep 1
+			waited=$((waited + 1))
+		done
+		return 1
+	}
+
+	DUMP_BASE=/tmp/clayos-family-hub
+	if measure_window en "$DUMP_BASE.en.json"; then
+		check "the family app opens in English" 0 \
+			"the app wrote its layout to $DUMP_BASE.en.json"
+	else
+		check "the family app opens in English" 1 \
+			"the app wrote no layout: $(tr '\n' ' ' </tmp/l2-gui-en.log | cut -c1-90)"
+	fi
+	if measure_window ar "$DUMP_BASE.ar.json"; then
+		check "the family app opens in Arabic" 0 \
+			"the app wrote its layout to $DUMP_BASE.ar.json"
+	else
+		check "the family app opens in Arabic" 1 \
+			"the app wrote no layout: $(tr '\n' ' ' </tmp/l2-gui-ar.log | cut -c1-90)"
+	fi
+
+	# THE DIRECTION, AS THE APP MEASURED IT.
+	dump_field() { # file, python-expression
+		python3 -c "
+import json, sys
+try:
+    d = json.load(open('$1'))
+except Exception as exc:
+    print('')
+    sys.exit(0)
+$2
+" 2>/dev/null
+	}
+	en_direction=$(dump_field "$DUMP_BASE.en.json" "print(d.get('direction',''))")
+	ar_direction=$(dump_field "$DUMP_BASE.ar.json" "print(d.get('direction',''))")
+	if [ "$en_direction" = "ltr" ] && [ "$ar_direction" = "rtl" ]; then
+		check "the family app is laid out right to left in Arabic" 0 \
+			"the app reports $en_direction in English and $ar_direction in Arabic"
+	else
+		check "the family app is laid out right to left in Arabic" 1 \
+			"the app reports '${en_direction:-nothing}' in English and '${ar_direction:-nothing}' in Arabic"
+	fi
+
+	# AND WHERE THE PANELS ENDED UP. The children move from the LEFT of
+	# the window to the RIGHT in Arabic, and that is what "right to left"
+	# means in a picture.
+	en_kids_x=$(dump_field "$DUMP_BASE.en.json" "print((d.get('layout') or {}).get('kids',{}).get('x',''))")
+	ar_kids_x=$(dump_field "$DUMP_BASE.ar.json" "print((d.get('layout') or {}).get('kids',{}).get('x',''))")
+	en_width=$(dump_field "$DUMP_BASE.en.json" "print((d.get('layout') or {}).get('window',{}).get('width',0))")
+	if [ -n "$en_kids_x" ] && [ -n "$ar_kids_x" ] && [ "$en_kids_x" -lt "$ar_kids_x" ] 2>/dev/null; then
+		check "the children are on the right in Arabic" 0 \
+			"the children are at x=$en_kids_x in a $en_width pixel window in English and at x=$ar_kids_x in Arabic"
+	else
+		check "the children are on the right in Arabic" 1 \
+			"the children are at x=$en_kids_x in English and x=$ar_kids_x in Arabic, in a $en_width pixel window"
+	fi
+
+	# The dump carries the parent's view of the children, so it is private.
+	dump_mode=$(stat -c '%a' "$DUMP_BASE.en.json" 2>/dev/null || echo "")
+	if [ "$dump_mode" = "600" ]; then
+		check "the family app's layout dump is private" 0 \
+			"$DUMP_BASE.en.json is mode $dump_mode, and it carries the children's settings"
+	else
+		check "the family app's layout dump is private" 1 \
+			"$DUMP_BASE.en.json is mode ${dump_mode:-missing}, and it carries the children's settings"
 	fi
 
 	install -d /var/lib
