@@ -726,7 +726,7 @@ EOF
 			fi
 		done <"$backup/manifest"
 	fi
-	if [ -n "$mut_image" ]; then
+	if [ -n "${mut_image:-}" ]; then
 		rm -f "$mut_image"
 	fi
 	rm -rf "$backup"

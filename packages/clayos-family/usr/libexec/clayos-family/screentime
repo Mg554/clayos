@@ -121,17 +121,25 @@ def write_state(user: str, state: Dict[str, object]) -> None:
 def active_seconds(user: str) -> int:
     """How many seconds this kid's session has been ACTIVE, in total.
 
-    logind knows when each session became active. The accounting on
-    the disk remembers how much of that has already been counted, so
-    that a timer which runs every minute counts each minute once and
-    not again.
+    MONOTONIC, AND SO A CLOCK THAT MOVES CANNOT MOVE THE COUNT.
+    logind's ``TimestampMonotonic`` and this program's own monotonic
+    clock are the same clock -- the one that has counted seconds since
+    the machine booted and that does not care what the wall clock says.
+    A session's length is therefore measured with that clock, and a
+    machine whose clock is set backwards in the middle of a session
+    cannot add an hour to a child's day or take one away.
+
+    The accounting on the disk remembers how much of that has already
+    been counted, so that a timer which runs every minute counts each
+    minute once and not again.
     """
     total = 0
+    now = time.monotonic()
     for session in sessions_of(user):
-        active_since = active_since_of(session)
-        if active_since is None:
+        clocks = session_clocks(session)
+        if clocks is None:
             continue
-        total += int(max(0, time.time() - active_since))
+        total += int(max(0.0, now - clocks["monotonic"]))
     return total
 
 
@@ -156,35 +164,36 @@ def sessions_of(user: str) -> List[str]:
     return [part for part in text.replace(",", " ").split() if part]
 
 
-def active_since_of(session: str) -> Optional[int]:
-    """When this kid's real session began, as a unix time, or None.
+def session_clocks(session: str) -> Optional[Dict[str, float]]:
+    """What logind says about this session, as NUMBERS, or None.
 
-    WHAT LOGIND PUBLISHES, MEASURED (systemd 252 and 257.13, the
-    guest's own): a session carries a ``Timestamp`` -- when it was
-    opened -- a ``Seat`` and a ``State``. It carries NO
+    MEASURED (systemd 252 and 257.13, the guest's own): a session
+    carries a ``State`` ("active", "online"), a ``Seat``, and TWO
+    timestamps -- ``TimestampMonotonic`` (microseconds since the boot)
+    and ``Timestamp`` (microseconds since the epoch). It carries NO
     ``ActiveEnterTimestamp`` and NO ``ActiveState``: neither string is
-    in the daemon at all, so a counter asking for them is asking for
-    something no logind ever said, and would count nothing for ever.
-    (Measured, gate runs 8 and 9: a real session of a child, active,
-    on a seat, with a VT -- and a count of zero, twice.)
+    in the daemon at all.
 
-    So the counting reads what there is:
+    THE TIMESTAMPS ARE NUMBERS AND NOT DATES. loginctl prints the
+    wall-clock one as a date ("Thu 2026-10-22 10:38:59 EEST"), and a
+    date is a display format: the zone name is a name, the clock is a
+    wall clock, and the night the clocks go back makes an hour of it
+    ambiguous. The number is the API, and it is read as a number --
+    through busctl, which prints the property as it is:
 
-      * the session must BE active now -- the session's ``State`` is
-        "active". An online session is behind another one on the seat,
-        and a session logind does not call active is not at the screen;
-      * the session must have a SEAT. Not everything logind lists as a
-        session is a child at a screen: systemd's own manager registers
-        a session of one of the users that has no seat, no VT and no
-        screen, and logind calls it active always. A seat-less session
-        counts nothing, or the child would use up their whole day on
-        the manager's behalf;
-      * and the time it counts starts at the session's OPENING. A
-        session cannot be opened and left behind the foreground one at
-        the same time on a console a child is on, so for a session that
-        is active the opening is the earliest the child can be on it: the
-        count is a lower bound, and never more than the truth.
+        busctl get-property org.freedesktop.login1 \\
+            /org/freedesktop/login1/session/<id> \\
+            org.freedesktop.login1.Session Timestamp
+        -> t 1792172808648094
+
+    A session is counted only when it is ACTIVE and has a SEAT: an
+    online session is behind another one on the seat, and systemd's own
+    manager registers a seat-less session of the user that logind calls
+    active always -- counting that one would be a child's day spent by
+    nobody.
     """
+    if shutil.which("loginctl") is None:
+        return None
     result = subprocess.run(
         [
             "loginctl",
@@ -192,7 +201,7 @@ def active_since_of(session: str) -> Optional[int]:
             session,
             "--property=State",
             "--property=Seat",
-            "--property=Timestamp",
+            "--property=TimestampMonotonic",
         ],
         capture_output=True,
         check=False,
@@ -202,43 +211,100 @@ def active_since_of(session: str) -> Optional[int]:
     text = result.stdout.decode("utf-8", "replace")
     state = ""
     seat = ""
-    stamp = ""
+    monotonic = ""
     for line in text.splitlines():
         key, _, value = line.partition("=")
         if key == "State":
             state = value.strip()
         elif key == "Seat":
             seat = value.strip()
-        elif key == "Timestamp":
-            stamp = value.strip()
-    if state != "active" or not seat or not stamp:
+        elif key == "TimestampMonotonic":
+            monotonic = value.strip()
+    if state != "active" or not seat or not monotonic:
         return None
-    return _parse_stamp(stamp)
-
-
-def _parse_stamp(stamp: str) -> Optional[int]:
-    """When logind's timestamp was, as a unix time, or None.
-
-    logind writes the time the way ``date`` writes it: "Thu 2026-10-22
-    10:38:59 UTC". The zone is part of it, and Python's ``%Z`` knows
-    UTC and GMT and the LOCAL zone -- but not every zone a machine can
-    be in: a guest in UTC cannot read "EEST", and a guest in EEST
-    cannot read "JST". So a stamp whose zone Python does not know is
-    read again with THE ZONE CUT OFF, which leaves the local time, and
-    the local time is the best that can be said about it.
-    """
-    for fmt in ("%a %Y-%m-%d %H:%M:%S %Z", "%a %Y-%m-%d %H:%M:%S"):
-        try:
-            parsed = time.strptime(stamp, fmt)
-        except ValueError:
-            continue
-        return int(time.mktime(parsed))
-    head = stamp.rsplit(" ", 1)[0] if " " in stamp else stamp
     try:
-        parsed = time.strptime(head, "%a %Y-%m-%d %H:%M:%S")
+        started_monotonic = int(monotonic) / 1000000.0
     except ValueError:
         return None
-    return int(time.mktime(parsed))
+    started_wall = _wall_clock_of(session)
+    if started_wall is None:
+        # NO BUSCTL, OR NO ANSWER: the session's age in wall seconds is
+        # what this program's own clocks say, and that is what the day
+        # arithmetic needs.
+        started_wall = time.time() - max(0.0, time.monotonic() - started_monotonic)
+    return {"monotonic": started_monotonic, "wall": started_wall}
+
+
+def _wall_clock_of(session: str) -> Optional[float]:
+    """When the session was opened, in seconds since the epoch, or None.
+
+    The property is a number of microseconds, and it is read as one.
+    """
+    if shutil.which("busctl") is None:
+        return None
+    result = subprocess.run(
+        [
+            "busctl",
+            "get-property",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1/session/%s" % session,
+            "org.freedesktop.login1.Session",
+            "Timestamp",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    text = result.stdout.decode("utf-8", "replace").strip()
+    parts = text.split()
+    # busctl prints the type and the value: "t 1792172808648094".
+    if len(parts) != 2 or parts[0] != "t":
+        return None
+    try:
+        return int(parts[1]) / 1000000.0
+    except ValueError:
+        return None
+
+
+def active_seconds_wall(user: str) -> int:
+    """How many seconds this kid's session has been open, in total.
+
+    THE WALL CLOCK, and so a number that means the same thing after a
+    reboot: the session's own opening, as logind published it, until
+    now. This is what the VERY FIRST count of a day starts from -- the
+    child has been at the machine since the session opened, and that is
+    what has to be counted.
+    """
+    total = 0
+    now = time.time()
+    for session in sessions_of(user):
+        clocks = session_clocks(session)
+        if clocks is None:
+            continue
+        total += int(max(0.0, now - clocks["wall"]))
+    return total
+
+
+def active_seconds_today(user: str) -> int:
+    """How many seconds of this kid's active time fall on TODAY.
+
+    THE WALL CLOCK, because a day is a wall-clock notion: midnight is
+    a moment in the calendar, and the part of a session that happened
+    before it belongs to yesterday. The session's own wall-clock
+    opening is the number logind published, and the part of the session
+    that is on today is the time from the LATER of the two -- the
+    session's opening and midnight -- until now.
+    """
+    total = 0
+    now = time.time()
+    day_start = now - seconds_since_midnight()
+    for session in sessions_of(user):
+        clocks = session_clocks(session)
+        if clocks is None:
+            continue
+        total += int(max(0.0, now - max(clocks["wall"], day_start)))
+    return total
 
 
 def end_sessions(user: str) -> bool:
@@ -290,11 +356,18 @@ def check_kid(user: str, kid) -> None:
     state = read_state(user)
     limit_seconds = minutes * 60
     counted = int(state.get("seconds") or 0)
+    # THE COUNTED PART IS THE MONOTONIC ONE: the sessions' own total,
+    # measured with the clock that does not move when the wall clock
+    # does.
     active = active_seconds(user)
+    # AND THE DAY'S OWN TOTAL IS THE WALL-CLOCK ONE, because a day is a
+    # wall-clock notion.
+    today_active = active_seconds_today(user)
     # A STATE WITH NO DATE has never been counted: there is no yesterday
     # to charge the child for, so the whole of today's session time is
     # counted now.
     first_count = not state.get("date")
+    now_monotonic = int(time.monotonic() * 1000000)
 
     if first_count or state.get("date") != today():
         # A NEW DAY. The count starts again, and the file is written
@@ -308,7 +381,9 @@ def check_kid(user: str, kid) -> None:
         # when the day turned over has been active for longer than
         # today, and counting all of it would charge the child for
         # yesterday. So the count for the new day is the time the
-        # sessions have been active SINCE THE DAY BEGAN.
+        # sessions have been active SINCE THE DAY BEGAN -- the part of
+        # the session that is on today, and not the part that was
+        # yesterday's.
         #
         # On the VERY FIRST count there is no day to speak of, so the
         # whole of the session's time is counted: the child has been
@@ -316,12 +391,28 @@ def check_kid(user: str, kid) -> None:
         # that does not count.
         state = {
             "date": today(),
-            "seconds": active if first_count else max(0, active - seconds_since_midnight()),
+            # The whole of the session's time on the VERY FIRST count --
+            # the child has been using the machine -- and only the part of
+            # it that is on today when the day has turned over.
+            "seconds": active_seconds_wall(user) if first_count else today_active,
             # The sessions' own total is ALREADY counted, up to now.
             "counted_active": active,
+            # The monotonic clock as it was at this count, so that a
+            # REBOOT (which resets that clock) is noticed.
+            "monotonic": now_monotonic,
         }
         counted = int(state["seconds"])
         write_state(user, state)
+
+    # A REBOOT RESETS THE MONOTONIC CLOCK, and the sessions of the boot
+    # that ended went with it. The day's total is on the disk and stays
+    # -- that is the point of the disk -- but the counted part of the
+    # old boot's sessions is a number of a clock that no longer exists,
+    # and it is rebased to zero, so that the new boot's sessions are
+    # counted from their own start.
+    mark = int(state.get("monotonic") or 0)
+    if mark and now_monotonic < mark:
+        state["counted_active"] = 0
 
     # What the sessions have added since the last count.
     addition = active - int(state.get("counted_active") or 0)
@@ -329,6 +420,7 @@ def check_kid(user: str, kid) -> None:
         counted += addition
         state["seconds"] = counted
         state["counted_active"] = active
+        state["monotonic"] = now_monotonic
         write_state(user, state)
 
     left = limit_seconds - counted
