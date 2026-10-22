@@ -442,6 +442,42 @@ else
 	report "the header's ink is on the right in Arabic" 1 "$(ink_detail "$tmp/ink-ar.txt")"
 fi
 
+# --- the header's CONTRAST, measured from the pixels ---------------------------------
+# The header is a dark band with text on it, and the text was DARK GREY on
+# DARK NAVY: measured at 1.10:1, which is the ratio of two colours nobody
+# can tell apart. The subtitle was thinner still.
+#
+# The measurement is the WCAG contrast ratio of the WORST ink in the band
+# against the band itself, and WCAG AA asks for 4.5:1 for ordinary text.
+# The WORST ink and not the best, because the header holds a title AND a
+# subtitle, and a check that took the brightest would pass a header whose
+# subtitle was invisible.
+#
+# The threshold is 4.5 and not 3.0: the title is 20pt and would be "large
+# text" under WCAG, but the subtitle is 11pt and is not, and one
+# threshold for the whole header is a threshold that does not have to
+# argue about which is which.
+CONTRAST_MIN=4.5
+for label in en ar; do
+	case $label in
+	en) name=English ;;
+	*) name=Arabic ;;
+	esac
+	png="$artifacts/l1-hub-$label.png"
+	contrast_detail() { # file
+		local out
+		out=$(grep '^CONTRAST' "$1" 2>/dev/null | cut -c1-110)
+		[ -n "$out" ] || out="the picture has no band of the header's colour, so there was nothing to measure"
+		printf '%s' "$out"
+	}
+	if "$project_root/scripts/clayos-c2-pngcheck" --contrast "$HUB_HEADER_COLOUR" \
+		"$CONTRAST_MIN" "$png" >"$tmp/contrast-$label.txt" 2>&1; then
+		report "the header's contrast is readable in $name" 0 "$(contrast_detail "$tmp/contrast-$label.txt")"
+	else
+		report "the header's contrast is readable in $name" 1 "$(contrast_detail "$tmp/contrast-$label.txt")"
+	fi
+done
+
 # --- the second boot, on the SAME disk -------------------------------------------------
 # NOT a snapshot: a snapshot throws away exactly what this boot is about.
 rule "L1.5 (second boot, the same disk)"

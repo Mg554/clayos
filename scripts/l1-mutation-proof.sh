@@ -339,6 +339,41 @@ print("MUTATION: the layout dump is created 0644", file=sys.stderr)
 PYEOF
 		echo "the hub's layout dump is private to its user"
 		;;
+	low-contrast-header)
+		# The header's text goes back to the DARK GREY it had, on the DARK
+		# NAVY background: a contrast ratio of 1.10:1, which is the ratio of
+		# two colours nobody can tell apart. The measurement is made on the
+		# HOST, from the picture the guest sends, so this mutation is proved
+		# by the host's own measurement failing.
+		python3 - "$hub" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """.clayos-learn-title {
+    color: #f7f9fc;
+    font-size: 20pt;"""
+new = """.clayos-learn-title {
+    font-size: 20pt;"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+text = text.replace(old, new, 1)
+old = """.clayos-learn-subtitle {
+    color: #e8eef7;
+    font-size: 11pt;"""
+new = """.clayos-learn-subtitle {
+    font-size: 11pt;"""
+assert text.count(old) == 1, "the second anchor is not in the file"
+text = text.replace(old, new, 1)
+old = """    color: #f7f9fc;
+    padding: 10px 14px;"""
+new = """    padding: 10px 14px;"""
+assert text.count(old) == 1, "the third anchor is not in the file"
+text = text.replace(old, new, 1)
+open(path, "w", encoding="utf-8").write(text)
+print("MUTATION: the header's text is dark grey on dark navy", file=sys.stderr)
+PYEOF
+		echo "the header's contrast is readable in English"
+		echo "the header's contrast is readable in Arabic"
+		;;
 	purge-deletes-progress)
 		# The purge takes the learner's progress with it: a package removal that
 		# deletes a child's stars.
@@ -448,6 +483,26 @@ host_check_failed() { # check-name, report-file
 		# the right. The band is found by the hub's own header colour.
 		if "$project_root/scripts/clayos-c2-pngcheck" --ink-band 243b53 \
 			right "$png" >/dev/null 2>&1; then
+			return 1
+		fi
+		return 0
+		;;
+	"the header's contrast is readable in English")
+		local png="$work_root/l1mutation/host-en.png"
+		extract_shot "$rf" "en" "$png" || return 1
+		# The measurement must FAIL: the ink is dark grey on dark navy, and the
+		# ratio is far below the 4.5:1 that WCAG AA asks for.
+		if "$project_root/scripts/clayos-c2-pngcheck" --contrast 243b53 4.5 \
+			"$png" >/dev/null 2>&1; then
+			return 1
+		fi
+		return 0
+		;;
+	"the header's contrast is readable in Arabic")
+		local png="$work_root/l1mutation/host-ar.png"
+		extract_shot "$rf" "ar" "$png" || return 1
+		if "$project_root/scripts/clayos-c2-pngcheck" --contrast 243b53 4.5 \
+			"$png" >/dev/null 2>&1; then
 			return 1
 		fi
 		return 0

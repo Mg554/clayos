@@ -381,6 +381,120 @@ else
 	ok "a picture with NO such band is NOT read as having ink on the left"
 fi
 
+# --- the CONTRAST measurement ---------------------------------------------------------
+# A band of a background colour with a piece of text on it, in a colour of
+# a KNOWN contrast ratio against it. The point of these pictures is that
+# the answer is known BEFORE the measurement runs, so the measurement can
+# be caught being wrong.
+#
+# The background is #243b53, which is the L1 hub's header colour.
+python3 -I - "$tmp" <<'PYEOF'
+import struct, sys, zlib, os
+tmp = sys.argv[1]
+
+
+def chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+
+
+def write_png(path, w, h, rows):
+    raw = b"".join(b"\0" + row for row in rows)
+    out = b"\x89PNG\r\n\x1a\n"
+    out += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    out += chunk(b"IDAT", zlib.compress(raw, 6))
+    out += chunk(b"IEND", b"")
+    with open(path, "wb") as fh:
+        fh.write(out)
+
+
+def lum(r, g, b):
+    def f(c):
+        c = c / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+
+def ratio(l1, l2):
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def hx(s):
+    return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def picture(path, ink, second_ink=None, second_at=0):
+    """A band of #243b53 with one block of ink in it.
+
+    The second ink, when given, is a SECOND block further along, so a
+    picture can hold a bright title and a dim subtitle.
+    """
+    w, h = 200, 40
+    bg = hx("243b53")
+    outside = hx("242424")
+    rows = []
+    for y in range(h):
+        row = bytearray(bytes(bg) * w)
+        if not (10 <= y < 30):
+            row = bytearray(bytes(outside) * w)
+        else:
+            for x in range(20, 60):
+                row[x * 3:x * 3 + 3] = bytes(ink)
+            if second_ink is not None:
+                for x in range(second_at, second_at + 40):
+                    row[x * 3:x * 3 + 3] = bytes(second_ink)
+        rows.append(bytes(row))
+    write_png(os.path.join(tmp, path), w, h, rows)
+
+
+picture("contrast-good.png", hx("f7f9fc"))
+picture("contrast-bad.png", hx("2e3436"))
+# A bright title and a dim subtitle: the WORST of the two is the answer.
+picture("contrast-mixed.png", hx("ffffff"), hx("2e3436"), second_at=100)
+print("contrast ratio of #f7f9fc on #243b53 is %.2f" % ratio(lum(*hx("f7f9fc")), lum(*hx("243b53"))))
+print("contrast ratio of #2e3436 on #243b53 is %.2f" % ratio(lum(*hx("2e3436")), lum(*hx("243b53"))))
+print("contrast pictures written")
+PYEOF
+
+if "$checker" --contrast 243b53 4.5 "$tmp/contrast-good.png" >/dev/null 2>&1; then
+	ok "ink that is readable against the band passes the contrast check"
+else
+	no "ink that is readable against the band passes the contrast check"
+fi
+
+if "$checker" --contrast 243b53 4.5 "$tmp/contrast-bad.png" >/dev/null 2>&1; then
+	no "ink that is NOT readable against the band FAILS the contrast check"
+else
+	ok "ink that is NOT readable against the band FAILS the contrast check"
+fi
+
+# THE WORST INK, NOT THE BEST. A bright title must not carry a dim
+# subtitle past the check: the subtitle is what a child reads.
+if "$checker" --contrast 243b53 4.5 "$tmp/contrast-mixed.png" >/dev/null 2>&1; then
+	no "a bright title does NOT carry a dim subtitle past the contrast check"
+else
+	ok "a bright title does NOT carry a dim subtitle past the contrast check"
+fi
+
+# A picture with NO band of that colour at all: the measurement must say
+# so, not pass.
+if "$checker" --contrast 243b53 4.5 "$tmp/bar-band.png" >/dev/null 2>&1; then
+	no "a picture with NO such band FAILS the contrast check"
+else
+	ok "a picture with NO such band FAILS the contrast check"
+fi
+
+# The number the measurement reports is the number the picture was built
+# with, so the arithmetic is checked and not just the verdict.
+measured=$("$checker" --contrast 243b53 4.5 "$tmp/contrast-good.png" 2>/dev/null |
+	grep '^CONTRAST' | sed -n 's/.*ratio=\([0-9.]*\).*/\1/p')
+if [ "$measured" = "10.91" ]; then
+	ok "the measured ratio is the ratio the picture was built with (10.91)"
+else
+	no "the measured ratio is the ratio the picture was built with (got ${measured:-none}, wanted 10.91)"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

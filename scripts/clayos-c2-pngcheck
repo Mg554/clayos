@@ -56,6 +56,12 @@
 #                                                surface of its own, and the compositor's
 #                                                tree does not always name the pixels
 #                                                that are on the screen.
+#   clayos-c2-pngcheck --contrast RRGGBB MINRATIO <file.png>
+#                                             -> is the INK of the BAND of that colour
+#                                                readable against it? The WCAG contrast
+#                                                ratio of the WORST ink in the band, and
+#                                                the exit status says whether it is at
+#                                                least MINRATIO.
 #   clayos-c2-pngcheck --dump <file.png>     -> the decoded pixels, on stdout
 use strict;
 use warnings;
@@ -65,6 +71,7 @@ my $mode = 'check';
 my $want_bar = '';
 my $ink_colour = '';
 my $ink_side = '';
+my $min_ratio = '';
 if (@ARGV && $ARGV[0] eq '--bar-colour') {
 	shift @ARGV;
 	$mode = 'bar';
@@ -90,12 +97,22 @@ elsif (@ARGV && $ARGV[0] eq '--ink-band') {
 	die "--ink-band: the side must be left or right, not $ink_side\n"
 		unless $ink_side eq 'left' || $ink_side eq 'right';
 }
+elsif (@ARGV && $ARGV[0] eq '--contrast') {
+	shift @ARGV;
+	$mode = 'contrast';
+	$ink_colour = shift @ARGV;
+	$min_ratio = shift @ARGV;
+	die "--contrast needs a RRGGBB value and a minimum ratio\n"
+		unless defined $ink_colour && defined $min_ratio;
+	die "--contrast: the minimum ratio must be a number, not $min_ratio\n"
+		unless $min_ratio =~ /^\d+(?:\.\d+)?$/;
+}
 elsif (@ARGV && $ARGV[0] eq '--dump') {
 	shift @ARGV;
 	$mode = 'dump';
 }
 my $file = shift @ARGV
-	or die "usage: clayos-c2-pngcheck [--bar-colour RRGGBB|--bar-band RRGGBB|--compare RRGGBB|--dump] <file.png> [<file2.png>]\n";
+	or die "usage: clayos-c2-pngcheck [--bar-colour RRGGBB|--bar-band RRGGBB|--ink-band RRGGBB left|right|--contrast RRGGBB MINRATIO|--dump] <file.png> [<file2.png>]\n";
 my $file2 = '';
 if ($mode eq 'compare') {
 	$file2 = shift @ARGV or die "--compare needs TWO files\n";
@@ -204,8 +221,44 @@ sub decode_png {
 	};
 }
 
-my $img = decode_png($file);
-my $width = $img->{width};
+# --- the colour maths ----------------------------------------------------------------
+# THE WCAG RELATIVE LUMINANCE AND CONTRAST RATIO, exactly as the
+# specification states them. This is the whole of the accessibility
+# measurement, and it is here rather than in the gate because the gate
+# should not have a second, different implementation of it.
+#
+#     L = 0.2126 R + 0.7152 G + 0.0722 B, where each channel is
+#         linearised: c/12.92 if c <= 0.03928, else
+#         ((c + 0.055)/1.055) ^ 2.4
+#     ratio = (lighter + 0.05) / (darker + 0.05)
+#
+# The +0.05 is the standard's way of saying that the darkest black and
+# the lightest white are not quite zero and one, and it is what makes
+# two colours at the very ends of the range have a finite ratio.
+
+#: How many ink pixels a group needs before it counts as text rather
+#: than as a compression artefact.
+my $MIN_INK_PIXELS = 8;
+
+sub relative_luminance {
+	my ($r, $g, $b) = @_;
+	my @lin;
+	for my $c ($r, $g, $b) {
+		my $v = $c / 255.0;
+		push @lin, ($v <= 0.03928)
+			? $v / 12.92
+			: (($v + 0.055) / 1.055) ** 2.4;
+	}
+	return 0.2126 * $lin[0] + 0.7152 * $lin[1] + 0.0722 * $lin[2];
+}
+
+sub contrast_ratio {
+	my ($l1, $l2) = @_;
+	my ($hi, $lo) = $l1 > $l2 ? ($l1, $l2) : ($l2, $l1);
+	return ($hi + 0.05) / ($lo + 0.05);
+}
+
+my $img = decode_png($file);my $width = $img->{width};
 my $height = $img->{height};
 my $bpp = $img->{bpp};
 my @rows = @{ $img->{rows} };
@@ -363,6 +416,162 @@ if ($mode eq 'inkband') {
 		$first_row, $last_row, $first_col, $last_col,
 		$left_ink, $right_ink, $side;
 	exit 0 if $side eq $ink_side;
+	exit 1;
+}
+
+if ($mode eq 'contrast') {
+	# IS THE INK OF THE BAND READABLE AGAINST IT?
+	#
+	# THE WCAG CONTRAST RATIO. Two colours, one relative luminance each:
+	#
+	#     L = 0.2126 R + 0.7152 G + 0.0722 B, where each channel is
+	#         linearised: c/12.92 if c <= 0.03928, else
+	#         ((c + 0.055)/1.055) ^ 2.4
+	#     ratio = (lighter + 0.05) / (darker + 0.05)
+	#
+	# WCAG AA asks for 4.5:1 for ordinary text. The L1 header's title was
+	# DARK GREY on DARK NAVY -- measured at 1.10:1, which is the ratio of
+	# two colours nobody can tell apart -- and the subtitle was thinner
+	# still.
+	#
+	# THE INK IS THE WORST INK, NOT THE BEST. Text is drawn with
+	# antialiasing, so the pixels of a letter are a blend of the ink and
+	# the background, and the strongest pixel of a group is the one closest
+	# to the pure ink colour. But the header can hold SEVERAL pieces of
+	# text -- a title and a subtitle -- and a check that took the best
+	# group would pass a header whose subtitle was invisible. So the
+	# band is split into groups of ink, and the WORST group is the answer.
+	#
+	# THE GROUPS ARE FOUND BY THE INK, not by a rectangle the caller
+	# supplies: the band is found by its own colour, and inside it the
+	# columns that carry ink are grouped, with a gap of up to GAP columns
+	# of background joining two groups into one. A word is one group; the
+	# space between the title and the subtitle is more than that, so they
+	# are two groups.
+	#
+	# A group needs a MINIMUM NUMBER of ink pixels to count as text: a
+	# stray pixel or two is a compression artefact and not a word, and a
+	# check that measured one would be measuring noise.
+	my ($band_r, $band_g, $band_b) = (
+		hex(substr($ink_colour, 0, 2)),
+		hex(substr($ink_colour, 2, 2)),
+		hex(substr($ink_colour, 4, 2)),
+	);
+
+	# The band's rectangle: the rows and the columns that carry its colour.
+	my ($first_row, $last_row) = (-1, -1);
+	my ($first_col, $last_col) = (-1, -1);
+	for my $y (0 .. $#rows) {
+		my $row = $rows[$y];
+		my $row_has = 0;
+		for my $x (0 .. $width - 1) {
+			my $i = $x * $bpp;
+			my ($pr, $pg, $pb) = @{$row}[$i .. $i + 2];
+			next unless abs($pr - $band_r) <= 6 && abs($pg - $band_g) <= 6
+				&& abs($pb - $band_b) <= 6;
+			$row_has = 1;
+			$first_col = $x if $first_col < 0;
+			$last_col = $x;
+		}
+		next unless $row_has;
+		$first_row = $y if $first_row < 0;
+		$last_row = $y;
+	}
+	if ($first_row < 0) {
+		printf("CONTRAST band=%s none (the band colour is not in the picture) worst=0 ratio=0.00\n",
+			$ink_colour);
+		exit 1;
+	}
+
+	# Which columns of the band carry ink? A pixel is ink when it is not
+	# the band's colour: the tolerance is the same one the ink measurement
+	# uses, so the two measurements agree about what is ink.
+	my @col_ink;
+	for my $x ($first_col .. $last_col) {
+		my $has = 0;
+		for my $y ($first_row .. $last_row) {
+			my $row = $rows[$y];
+			my $i = $x * $bpp;
+			my ($pr, $pg, $pb) = @{$row}[$i .. $i + 2];
+			next if abs($pr - $band_r) <= 24 && abs($pg - $band_g) <= 24
+				&& abs($pb - $band_b) <= 24;
+			$has = 1;
+			last;
+		}
+		push @col_ink, $has;
+	}
+
+	# The groups: runs of ink columns, joined across a gap of up to GAP
+	# background columns, because the letters of a word are not touching.
+	my $GAP = 8;
+	my @groups;
+	{
+		my $x = 0;
+		while ($x <= $#col_ink) {
+			if (!$col_ink[$x]) { $x++; next; }
+			my $start = $x;
+			my $last = $x;
+			$x++;
+			while ($x <= $#col_ink) {
+				if ($col_ink[$x]) { $last = $x; $x++; next; }
+				# A gap: keep looking, and join the group if the next ink
+				# column is within GAP of this one.
+				my $y = $x;
+				$y++ while $y <= $#col_ink && !$col_ink[$y];
+				if ($y <= $#col_ink && ($y - $x) <= $GAP) { $x = $y; next; }
+				last;
+			}
+			push @groups, [$start + $first_col, $last + $first_col];
+			$x = $last + 1;
+		}
+	}
+
+	# The relative luminance of the band's colour, and the ratio of a
+	# pixel against it.
+	my $band_lum = relative_luminance($band_r, $band_g, $band_b);
+	my $worst = undef;
+	my $worst_ink = '';
+	my $worst_cols = '';
+	my $groups_measured = 0;
+	for my $group (@groups) {
+		my ($ga, $gb) = @$group;
+		my $pixels = 0;
+		my $best = 0;
+		my $best_ink = '';
+		for my $x ($ga .. $gb) {
+			for my $y ($first_row .. $last_row) {
+				my $row = $rows[$y];
+				my $i = $x * $bpp;
+				my ($pr, $pg, $pb) = @{$row}[$i .. $i + 2];
+				next if abs($pr - $band_r) <= 24 && abs($pg - $band_g) <= 24
+					&& abs($pb - $band_b) <= 24;
+				$pixels++;
+				my $r = contrast_ratio(
+					relative_luminance($pr, $pg, $pb), $band_lum);
+				if ($r > $best) {
+					$best = $r;
+					$best_ink = sprintf("%02x%02x%02x", $pr, $pg, $pb);
+				}
+			}
+		}
+		# A group of a pixel or two is a compression artefact, not a word.
+		next if $pixels < $MIN_INK_PIXELS;
+		$groups_measured++;
+		if (!defined $worst || $best < $worst) {
+			$worst = $best;
+			$worst_ink = $best_ink;
+			$worst_cols = "$ga-$gb";
+		}
+	}
+	if (!defined $worst) {
+		printf("CONTRAST band=%s none (the band carries no text) worst=0 ratio=0.00\n",
+			$ink_colour);
+		exit 1;
+	}
+	printf("CONTRAST band=%s groups=%d worst=%s ink=%s cols=%s ratio=%.2f min=%.2f\n",
+		$ink_colour, $groups_measured, sprintf("%.0f", $worst * 100), $worst_ink,
+		$worst_cols, $worst, $min_ratio);
+	exit 0 if $worst >= $min_ratio;
 	exit 1;
 }
 

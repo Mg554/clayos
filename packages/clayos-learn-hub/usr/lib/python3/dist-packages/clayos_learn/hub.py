@@ -79,9 +79,21 @@ CSS = b"""
        screenshot without knowing where the window is. The picture is the
        witness, and a witness that has to be found by guesswork is not one. */
     background-color: #243b53;
+    /* AND THE TEXT ON IT IS READABLE. The header is dark, so the text on
+       it has to be LIGHT. The theme's own foreground is a dark grey,
+       which on this background measured a contrast ratio of 1.10:1 -- the
+       ratio of two colours nobody can tell apart.
+
+       The colour is set on the header AND on each piece of text in it.
+       It has to be on the text: the theme sets a colour of its own on
+       every label, and a label with a colour of its own does not take
+       the one it would inherit. Setting it in one place and hoping is
+       how the header ended up unreadable in the first place. */
+    color: #f7f9fc;
     padding: 10px 14px;
 }
 .clayos-learn-title {
+    color: #f7f9fc;
     font-size: 20pt;
     font-weight: bold;
 }
@@ -91,6 +103,7 @@ CSS = b"""
     font-weight: bold;
 }
 .clayos-learn-subtitle {
+    color: #e8eef7;
     font-size: 11pt;
 }
 .clayos-learn-group {
