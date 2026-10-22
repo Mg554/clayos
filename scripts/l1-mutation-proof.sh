@@ -229,6 +229,30 @@ EOF
 		echo "removing the hub leaves no file behind"
 		echo "purging the hub leaves no file behind"
 		;;
+	profile-read-outside-transaction)
+		# The profile is READ OUTSIDE the write transaction and all three columns
+		# are written back, so a concurrent set_profile loses one of the two
+		# changes. The unit test in the guest is the check that bites: the two
+		# writers are arranged so that the interleaving always happens.
+		python3 - "$progress" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        with self._transaction(self._connection()) as conn:
+            current = self._profile_from_row(
+                conn.execute(
+                    "SELECT language, group_id, display_name FROM profile WHERE id = 1"
+                ).fetchone()
+            )
+            new_language = current.language if language is None else language"""
+new = """        current = self.profile()  # MUTATION: the read is outside the transaction
+        new_language = current.language if language is None else language"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the profile is read outside the write transaction", file=sys.stderr)
+PYEOF
+		echo "the progress unit tests pass in the guest"
+		;;
 	purge-deletes-progress)
 		# The purge takes the learner's progress with it: a package removal that
 		# deletes a child's stars.

@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -219,6 +220,112 @@ class ProgressStoreTest(unittest.TestCase):
             )
         store = self.store()
         self.assertEqual(store.grand_totals().get("star"), 50)
+
+    def test_two_writers_setting_the_profile_do_not_lose_an_update(self):
+        """Two processes setting DIFFERENT fields of the profile.
+
+        The profile is ONE row with three columns, and ``set_profile``
+        writes all three: the ones it was given, and the ones it was not
+        given, read back from the row. So a process that reads the row
+        outside the write transaction can write back a STALE copy of a
+        column another process has just changed, and that change is lost.
+
+        This is the same shape as the hub's language switch racing
+        ``clayos-progress set-profile --group``: two processes, one
+        writing ``language``, the other writing ``group``.
+
+        THE INTERLEAVING IS ARRANGED, NOT HOPED FOR. The parent takes
+        SQLite's write lock and writes ``group`` in a transaction it does
+        NOT commit yet; the child is then told to go and set
+        ``language``:
+
+          * with the read INSIDE the transaction (the fix), the child's
+            ``BEGIN IMMEDIATE`` waits for the parent's commit, and the
+            child then reads ``group`` under the lock and writes BOTH
+            fields. Nothing is lost.
+          * with the read OUTSIDE the transaction (the defect), the
+            child reads the row first -- and in WAL mode a reader sees
+            the last COMMITTED state, so it sees the OLD group, because
+            the parent's change is not committed yet. The child's write
+            then waits for the lock and writes the stale group back.
+            The parent's change is GONE.
+
+        So the test fails for exactly the right reason and it fails
+        EVERY time, not only when the scheduler is unlucky.
+        """
+        self.store().close()
+        program = (
+            "import os, sys, time\n"
+            "from clayos_learn.progress import ProgressStore\n"
+            "store = ProgressStore(sys.argv[1])\n"
+            "open(sys.argv[2], 'w').write('ready')\n"
+            "while not os.path.exists(sys.argv[3]):\n"
+            "    time.sleep(0.01)\n"
+            "store.set_profile(language='ar')\n"
+            "store.close()\n"
+        )
+        ready = self.root / "child-ready"
+        go = self.root / "child-go"
+        child = subprocess.Popen(
+            [sys.executable, "-c", program, str(self.path), str(ready), str(go)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(child.kill)
+        # Wait for the child to have the store OPEN, so that the parent's
+        # own bookkeeping below cannot be what the child is waiting on.
+        for _ in range(600):
+            if ready.exists():
+                break
+            time.sleep(0.01)
+        self.assertTrue(ready.exists(), "the child never opened the store")
+
+        # The parent holds the write lock and writes the group, uncommitted.
+        blocker = sqlite3.connect(str(self.path), timeout=30, isolation_level=None)
+        self.addCleanup(blocker.close)
+        blocker.execute("BEGIN IMMEDIATE")
+        blocker.execute("UPDATE profile SET group_id = 'little' WHERE id = 1")
+        # Now let the child in. It will read the row (and see the OLD
+        # group, because the parent's write is not committed) and then
+        # wait for the write lock.
+        go.write_text("go")
+        time.sleep(1.0)
+        blocker.execute("COMMIT")
+
+        out, err = child.communicate(timeout=120)
+        self.assertEqual(
+            child.returncode,
+            0,
+            "the child failed: %s" % err.decode("utf-8", "replace"),
+        )
+        profile = self.store().profile()
+        self.assertEqual(
+            profile.language,
+            "ar",
+            "the language the child set was lost",
+        )
+        self.assertEqual(
+            profile.group,
+            "little",
+            "the group the parent set was lost",
+        )
+
+    def test_set_profile_returns_what_it_wrote(self):
+        """The profile that comes back is the one that was stored.
+
+        Not the one that was read before the write: with the read and
+        the write in one transaction, the row that is read back IS the
+        row that was written, and the returned profile says so.
+        """
+        store = self.store()
+        returned = store.set_profile(language="ar", group="little")
+        self.assertEqual(returned.language, "ar")
+        self.assertEqual(returned.group, "little")
+        self.assertIsNone(returned.display_name)
+        again = store.set_profile(display_name="Sara")
+        self.assertEqual(again.language, "ar")
+        self.assertEqual(again.group, "little")
+        self.assertEqual(again.display_name, "Sara")
 
     # -- a database that cannot be used -----------------------------------------
 

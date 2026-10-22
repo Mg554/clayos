@@ -420,9 +420,15 @@ class ProgressStore:
 
     def profile(self) -> Profile:
         """The learner's profile: language, group and display name."""
-        row = self._connection().execute(
-            "SELECT language, group_id, display_name FROM profile WHERE id = 1"
-        ).fetchone()
+        return self._profile_from_row(
+            self._connection().execute(
+                "SELECT language, group_id, display_name FROM profile WHERE id = 1"
+            ).fetchone()
+        )
+
+    @staticmethod
+    def _profile_from_row(row) -> Profile:
+        """The profile that one row of the profile table holds."""
         if row is None:
             return Profile()
         return Profile(
@@ -444,6 +450,27 @@ class ProgressStore:
         refused, because the catalogue and the hub agree on a fixed list
         of each and a typo in one of them would silently create a second
         world.
+
+        THE READ AND THE WRITE ARE ONE TRANSACTION.
+
+        They used to be two: the current profile was read OUTSIDE the
+        transaction, the three columns were then written back inside it.
+        Two processes therefore interleaved like this:
+
+            A: read (language=en, group=NULL)      <- outside the lock
+            B: BEGIN IMMEDIATE; write group=little; COMMIT
+            A: BEGIN IMMEDIATE; write language=ar, group=NULL; COMMIT
+
+        and B's change was gone. The window between A's read and A's
+        write is small, but it is a window, and the hub's language switch
+        and ``clayos-progress set-profile --group`` are exactly two
+        processes that write this row.
+
+        So the row is read INSIDE the same ``BEGIN IMMEDIATE`` that
+        writes it: the write lock is taken first, the row is read under
+        it, and the columns that were not given are written back with the
+        values that were just read. The profile that is returned is the
+        one that was written, not the one that was read before the write.
         """
         if language is not None and language not in LANGUAGES:
             raise InvalidValueError(
@@ -455,11 +482,15 @@ class ProgressStore:
                 "unknown age group %r; the groups are %s"
                 % (group, ", ".join(GROUP_IDS))
             )
-        current = self.profile()
-        new_language = current.language if language is None else language
-        new_group = current.group if group is None else group
-        new_name = current.display_name if display_name is None else display_name
         with self._transaction(self._connection()) as conn:
+            current = self._profile_from_row(
+                conn.execute(
+                    "SELECT language, group_id, display_name FROM profile WHERE id = 1"
+                ).fetchone()
+            )
+            new_language = current.language if language is None else language
+            new_group = current.group if group is None else group
+            new_name = current.display_name if display_name is None else display_name
             conn.execute(
                 "UPDATE profile SET language = ?, group_id = ?, "
                 "display_name = ? WHERE id = 1",
