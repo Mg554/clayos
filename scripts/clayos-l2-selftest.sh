@@ -815,10 +815,15 @@ spec = importlib.util.spec_from_file_location(
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 sessions = module.sessions_of(user)
-readings = [(sid, module.active_since_of(sid)) for sid in sessions]
+readings = [(sid, module.session_clocks(sid)) for sid in sessions]
 print(
-    "sessions=%s active_seconds=%s active_since=%s"
-    % (sessions, module.active_seconds(user), readings)
+    "sessions=%s active_seconds=%s active_seconds_today=%s clocks=%s"
+    % (
+        sessions,
+        module.active_seconds(user),
+        module.active_seconds_today(user),
+        readings,
+    )
 )
 PYCOUNT
 )"
