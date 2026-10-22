@@ -192,7 +192,7 @@ PYEOF
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = """    clear_apps(policy, catalogue_ids())
+old = """    clear_apps(policy, catalogue_ids(list(policy.apps.keys())))
     clear_terminal(policy)"""
 new = """    # MUTATION: the ACLs are not cleared"""
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
@@ -438,4 +438,12 @@ EOF
 	fi
 	rm -rf "$backup" "$mut_image"
 done
+# THE WORK GOES BACK WHEN THE MUTATIONS ARE DONE. The base image is 3.1 GB and
+# the clone is 6 GB; keeping them after the run is 9 GB of harness nobody is
+# reading. The reports, the logs and the console captures are what survive --
+# each one under 400 KB. (Same lesson as the L1 harness' 28 GB of leftovers.)
+rm -f "$image"
+rm -rf "$clone"
+printf 'the base image and the clone are gone; the reports and the logs stay in %s\n' \
+	"$work_root/l2mutation"
 exit $rc

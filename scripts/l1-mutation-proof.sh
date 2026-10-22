@@ -649,4 +649,12 @@ EOF
 	fi
 	rm -rf "$backup" "$mut_image"
 done
+# THE WORK GOES BACK WHEN THE MUTATIONS ARE DONE. The base image is 3.1 GB and
+# the clone is 6 GB, and 28 GB of finished harness was still on the work disk a
+# week later (measured: /mnt/WD/clayos-work/l1mutation). The reports, the logs
+# and the console captures are what survive -- each one under 400 KB.
+rm -f "$image"
+rm -rf "$clone"
+printf 'the base image and the clone are gone; the reports and the logs stay in %s\n' \
+	"$work_root/l1mutation"
 exit $rc
