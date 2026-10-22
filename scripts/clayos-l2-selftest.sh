@@ -680,6 +680,10 @@ except Exception:
 	# with a session nobody asked for.
 	/usr/local/sbin/l2-pamsession "$STRICT" 30 >/dev/null 2>&1 &
 	sleep 3
+	# WHAT LOGIND SEES, before the counting: the counter reads logind's
+	# sessions, and a counter that reads nothing counts nothing.
+	diag "the child's sessions" "$(loginctl show-user "$STRICT" --property=Sessions --value 2>&1 | tr '\n' ' ')"
+	diag "loginctl is here" "$(command -v loginctl || echo 'NOT INSTALLED')"
 	"$screentime_bin" >/tmp/l2-screentime2.log 2>&1
 	sleep 1
 	after_count=$(python3 -c "

@@ -41,6 +41,10 @@ from typing import Dict, List, Optional
 import gi
 
 gi.require_version("Gtk", "4.0")
+# Gdk's version matters too: the Gdk that goes with Gtk 4.0 is not the
+# Gdk that goes with Gtk 3.0, and without this the warning says so and
+# the wrong one may be loaded.
+gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from clayos_family import policy as policy_module  # noqa: E402
@@ -496,7 +500,11 @@ class FamilyApp(Gtk.Application):
             self._kids_box.append(row)
         if self._selected in kids:
             for row in self._kids_box:
-                if row.get_child() and row.get_child().get_children()[0].get_text() == self._selected:
+                # GTK 4 has no get_children: the child's NAME is the first
+                # of its children.
+                box = row.get_child()
+                name_label = box.get_first_child() if box is not None else None
+                if name_label is not None and name_label.get_text() == self._selected:
                     self._kids_box.select_row(row)
                     break
         else:
@@ -510,10 +518,13 @@ class FamilyApp(Gtk.Application):
         child = row.get_child()
         if child is None:
             return
-        children = child.get_children()
-        if not children:
+        # GTK 4 has no get_children: a box's children are walked with
+        # get_first_child and get_next_sibling, and the child's NAME is
+        # the first of them.
+        name_label = child.get_first_child()
+        if name_label is None:
             return
-        self._selected = children[0].get_text()
+        self._selected = name_label.get_text()
         self._fill_settings(self._selected)
 
     def _fill_settings(self, user: Optional[str]) -> None:
