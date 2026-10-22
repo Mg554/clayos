@@ -228,7 +228,14 @@ fi
 # THE ARABIC, AT BUILD TIME. The package build refuses to produce a .deb with an
 # incomplete translation, and the build log says how many messages there are. The number
 # is compared with the number of messages in the .mo that was actually installed.
-build_arabic=$(grep -oE 'the Arabic translation is complete: [0-9]+ translated' "$tmp/build.log" 2>/dev/null | tail -1 | grep -oE '[0-9]+' | head -1)
+# number is the .po of the LEARN catalogue, and that catalogue only. The build log
+# now contains ONE "complete" line per package with an Arabic .po (clayos-family
+# has its own, 39 messages, which is the last line of the log) and the guest's
+# check is about clayos-learn.mo (13) -- a tail over every line compares numbers
+# from two different catalogues. (Measured: reproduce the L1.1 build with the log
+# kept, and grep it.)
+build_arabic=$(awk '/clayos-learn\.mo po\/ar\.po/{seen=1} seen && /the Arabic translation is complete:/ { print; exit }' \
+	"$tmp/build.log" 2>/dev/null | grep -oE '[0-9]+' | head -1)
 if [ -n "$build_arabic" ]; then
 	report "the Arabic translation is complete at build time" 0 "$build_arabic translated, 0 untranslated, 0 fuzzy, or the build would have failed"
 else
