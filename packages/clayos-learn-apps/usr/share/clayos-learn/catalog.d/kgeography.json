@@ -2,6 +2,6 @@
   "desktop_id": "org.kde.kgeography.desktop",
   "groups": ["explorers", "makers"],
   "subject": "geography",
-  "title": {"en": "KGeography", "ar": "كيوجيغرافي"},
+  "title": {"en": "KGeography", "ar": "الجغرافي"},
   "blurb": {"en": "Learn countries, capitals and flags with map quizzes and explore modes", "ar": "تعلم البلدان والعواصم والأعلام بمسابقات الخرائط وأوضاع الاستكشاف"}
 }

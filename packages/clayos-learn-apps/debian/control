@@ -1,10 +1,10 @@
 Source: clayos-learn-apps
 Section: metapackages
 Priority: optional
-Maintainer: CLAYOS Maintainers <maintainers@clayos.org>
+Maintainer: CLAYOS contributors <clayos@clayos.example>
 Build-Depends: debhelper-compat (= 13)
-Standards-Version: 4.6.2
-Homepage: https://clayos.org
+Standards-Version: 4.7.0
+Homepage: https://github.com/Mg554/clayos
 
 Package: clayos-learn-apps
 Architecture: all
@@ -29,4 +29,5 @@ Description: Curated learning apps for CLAYOS, age-grouped with Arabic support
  .
  The Depends are small, offline-capable apps with full or good Arabic
  translation coverage. The Recommends are larger or may use the network
- (Thonny for pip, Marble for map tiles) and can be dropped on small PCs.
+ (Thonny for pip, Marble for map tiles, Kiwix downloads ZIM files) and
+ can be dropped on small PCs.

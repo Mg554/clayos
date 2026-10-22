@@ -1,3 +1,2 @@
 usr/share/clayos-learn/catalog.d/*.json usr/share/clayos-learn/catalog.d/
-usr/lib/clayos-learn-apps/wrappers/* usr/lib/clayos-learn-apps/wrappers/
 usr/lib/clayos-learn-apps/create-test-zim.sh usr/lib/clayos-learn-apps/

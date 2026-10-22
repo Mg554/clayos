@@ -2,6 +2,6 @@
   "desktop_id": "org.kde.kbruch.desktop",
   "groups": ["explorers", "makers"],
   "subject": "math",
-  "title": {"en": "KBruch", "ar": "كيبروش"},
+  "title": {"en": "KBruch", "ar": "الكسور"},
   "blurb": {"en": "Practice fractions and percentages with interactive exercises and timed tests", "ar": "تدرب على الكسور والنسب المئوية بتمارين تفاعلية واختبارات بوقت محدود"}
 }
