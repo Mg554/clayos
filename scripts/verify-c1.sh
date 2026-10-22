@@ -68,7 +68,8 @@ PROFILES="clayos-base clayos-desktop clayos-server clayos-learn"
 #
 # AND OF clayos-family, since L2: clayos-learn DEPENDS on it, for the same reason. It is
 # a program too, with files and dependencies of its own.
-OUR_PACKAGES="$PROFILES clayos-desktop-config clayos-learn-hub clayos-family"
+# AND OF clayos-learn-apps, since L3: clayos-learn DEPENDS on it, for the same reason.
+OUR_PACKAGES="$PROFILES clayos-desktop-config clayos-learn-hub clayos-family clayos-learn-apps"
 # EVERY PACKAGE OF OURS IS LINTED, not only the four profiles. clayos-learn-hub was
 # added to the lint list with L1: a new package that nobody lints is a new package whose
 # lintian errors nobody sees.
