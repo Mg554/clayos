@@ -1,0 +1,8 @@
+#!/bin/sh
+# Tux Paint Arabic/RTL launcher wrapper
+# Tux Paint uses SDL2; set locale for gettext
+
+export LANG=ar_AE.UTF-8
+export LC_ALL=ar_AE.UTF-8
+
+exec tuxpaint "$@"

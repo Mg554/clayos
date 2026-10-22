@@ -1,0 +1,13 @@
+#!/bin/sh
+# GCompris Arabic/RTL launcher wrapper
+# Sets environment for proper Arabic RTL layout in Qt6
+
+export LANG=ar_AE.UTF-8
+export LC_ALL=ar_AE.UTF-8
+export QT_AUTO_SCREEN_SCALE_FACTOR=1
+export QT_QPA_PLATFORMTHEME=qt6ct
+
+# Force RTL for Qt
+export QT_LAYOUT_DIRECTION=RightToLeft
+
+exec gcompris-qt "$@"

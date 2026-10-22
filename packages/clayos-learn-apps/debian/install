@@ -1,1 +1,2 @@
 usr/share/clayos-learn/catalog.d/*.json usr/share/clayos-learn/catalog.d/
+usr/lib/clayos-learn-apps/wrappers/* usr/lib/clayos-learn-apps/wrappers/

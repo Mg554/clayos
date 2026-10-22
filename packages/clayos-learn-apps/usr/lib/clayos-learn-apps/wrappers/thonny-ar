@@ -1,0 +1,8 @@
+#!/bin/sh
+# Thonny Arabic/RTL launcher wrapper (Python/Tkinter)
+# Thonny uses Tkinter which respects system locale
+
+export LANG=ar_AE.UTF-8
+export LC_ALL=ar_AE.UTF-8
+
+exec thonny "$@"
