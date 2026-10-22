@@ -214,17 +214,21 @@ assert text.count(old) == 1, "the mutation's command_set anchor is not in the fi
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
 print("MUTATION: the helper will manage anybody", file=sys.stderr)
 PYEOF
+		# THE TWO ACCOUNTS THAT ARE REFUSED BY THE HELPER'S OWN JUDGEMENT
+		# about who is a child: root (by name) and the parent (because the
+		# caller is the parent and not a child). Both of them EXIST, so
+		# nothing but the helper's own check stands between the mutation
+		# and a helper that manages them.
 		echo "the helper refuses to manage root"
 		echo "the helper refuses to manage clayos"
-		# NOT "nosuchuser": a name that is not a user at all is still
-		# refused when the helper's own check is gone, because setfacl
-		# cannot put a name that does not exist into an ACL (measured:
-		# "the ACL on /bin/true could not be set: setfacl: Option -m:
-		# ... invalid user"), and the exit status says it refused. That
-		# is defence in depth and not the helper's judgement, so the
-		# check the mutation must break is the one about an account that
-		# EXISTS and is not a kid: clayos-notakid.
-		echo "the helper refuses to manage clayos-notakid"
+		# NOT "nosuchuser", and NOT "clayos-notakid": a name that is not
+		# a user at all is still refused when the helper's own check is
+		# gone, because setfacl cannot put a name that does not exist
+		# into an ACL (measured: "the ACL on /bin/true could not be
+		# set: setfacl: Option -m: Invalid argument near character 3"),
+		# and the exit status says it refused. That is defence in depth
+		# and not the helper's judgement, so it is not what this
+		# mutation is asked to break.
 		;;
 	removal-leaves-the-rules)
 		# Removing a child's policy does NOT remove the rules that child

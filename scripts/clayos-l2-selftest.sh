@@ -954,9 +954,18 @@ except Exception:
 	# perfectly well manage. So the fixture user is a real account, with
 	# a real uid, that the helper never made a policy for -- and THAT is
 	# the one the helper must refuse.
+	#
+	# THE ACCOUNT IS MADE THE WAY THE HELPER MAKES ONE (the same
+	# options, the same program, an absolute path so that the PATH of a
+	# system service cannot be the reason), and WHAT HAPPENED IS IN THE
+	# REPORT: a fixture account that did not appear would make this
+	# check vacuous, and a vacuous check looks exactly like a check that
+	# passed.
 	if ! id -u clayos-notakid >/dev/null 2>&1; then
-		useradd -m -s /bin/bash clayos-notakid >/tmp/l2-notakid.log 2>&1 || true
+		/usr/sbin/useradd --create-home --shell /bin/bash \
+			clayos-notakid >/tmp/l2-notakid.log 2>&1 || true
 	fi
+	diag "the fixture user" "id says: $(id clayos-notakid 2>&1 | tr '\n' ' ' | cut -c1-60) | useradd said: $(tr '\n' ' ' </tmp/l2-notakid.log 2>/dev/null | cut -c1-100)"
 	for target in root "$PARENT" nosuchuser clayos-notakid; do
 		out=$(/usr/libexec/clayos-family/helper --family set "$target" internet off 2>&1)
 		rc=$?
