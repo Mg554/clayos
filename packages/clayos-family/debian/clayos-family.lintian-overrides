@@ -1,0 +1,35 @@
+# lintian overrides for clayos-family, with the reason for each. No other tag is
+# suppressed, and this file is the only place a lintian tag is silenced.
+#
+# Format: <package>: <tag>
+
+# Reason: the GUI is a THIN WRAPPER around the same module the command line
+# uses, and it is the SAME PROGRAM with a different name.
+#
+# The desktop entry needs a program of its own, because the desktop entry is
+# what a parent clicks and the command line is what a script calls. The
+# alternative considered and rejected: making the GUI a mode of `clayos-family`
+# (`clayos-family --gui`), which would put a flag in the middle of a command
+# line whose every other form is a separate verb, and which would make the
+# desktop entry's Exec line a flag rather than a program.
+#
+# What replaces this tag as evidence: the man page for `clayos-family` names
+# the same window, the L2 gate opens the GUI and measures its direction from
+# the picture, and the GUI's own unit tests are the module's unit tests.
+clayos-family: no-manual-page
+
+# Reason: the screen time is counted by a systemd TIMER, and the counting is
+# done by a program of this package, so systemd is a real dependency.
+#
+# lintian's tag is about a dependency on an ESSENTIAL package without a
+# version constraint. The constraint is deliberately absent: the counting
+# needs loginctl, and the version of util-linux that has the loginctl
+# subcommand this package uses is the one in the stable release. A version
+# constraint here would make the package uninstallable on a machine whose
+# util-linux is a little older, and the alternative -- not depending on it at
+# all -- would mean calling a program that may not be there.
+#
+# What replaces this tag as evidence: the L2 gate counts a child's screen
+# time in the guest and ends the session at the limit, so a loginctl that
+# does not do what the counting needs fails the gate.
+clayos-family: depends-on-essential-package-without-using-version

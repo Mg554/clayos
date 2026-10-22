@@ -1,0 +1,44 @@
+#!/bin/sh
+# The screen-time timer has to RUN, or the limit is not a limit.
+#
+# A TIMER AND NOT A SERVICE THAT IS ALWAYS ON. A service that is always on is a
+# process on every machine for ever, and it does one thing every minute. A timer
+# does the same work with no process in between, which is what a timer is for.
+#
+# The rules of this project about maintainer scripts, from C2:
+#   * no systemd calls from a maintainer script on the CHROOT: systemctl does not
+#     work in a chroot, and a script that calls it and fails leaves a half-installed
+#     package;
+#   * so the ENABLEMENT is done by the LINKS, which are what `systemctl enable`
+#     writes anyway, and the links are written here with the paths they have on
+#     the installed system.
+set -e
+
+case "$1" in
+configure)
+	# The timer's link into timers.target. This is exactly what
+	# `systemctl enable clayos-family-screentime.timer` writes, and it is
+	# written here because a maintainer script on a chroot cannot ask
+	# systemd to do it.
+	for dir in \
+		/etc/systemd/system/timers.target.wants
+	do
+		if [ -d "$dir" ] || [ ! -d "$(dirname "$dir")" ]; then
+			mkdir -p "$dir" 2>/dev/null || true
+		fi
+	done
+	ln -sf /usr/lib/systemd/system/clayos-family-screentime.timer \
+		/etc/systemd/system/timers.target.wants/clayos-family-screentime.timer
+	# The POLKIT ACTION is in /usr/share, which is read by every polkit
+	# implementation without being told, so there is nothing to enable.
+	#
+	# The POLKIT RULES and the PAM_ACCESS RULES are written by the HELPER,
+	# when a policy changes, and they are rebuilt from the policies that
+	# exist. So there is nothing to write here either: a machine with no
+	# children has no rules, and a machine with children has exactly the
+	# rules their policies say.
+	;;
+esac
+
+#DEBHELPER#
+exit 0

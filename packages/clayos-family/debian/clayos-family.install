@@ -1,0 +1,14 @@
+# The files this package ships, and where they go.
+#
+# The .mo catalogue is NOT here: it is built by debian/rules straight into
+# debian/clayos-family/usr/share/locale/, so nothing can overwrite it.
+usr/bin/clayos-family usr/bin/
+usr/bin/clayos-family-gui usr/bin/
+usr/libexec/clayos-family usr/libexec/
+usr/lib/python3/dist-packages/clayos_family usr/lib/python3/dist-packages/
+usr/lib/systemd/system/clayos-family-screentime.service usr/lib/systemd/system/
+usr/lib/systemd/system/clayos-family-screentime.timer usr/lib/systemd/system/
+usr/share/applications/clayos-family.desktop usr/share/applications/
+usr/share/icons/hicolor/scalable/apps/clayos-family.svg usr/share/icons/hicolor/scalable/apps/
+usr/share/polkit-1/actions/org.clayos.family.manage.policy usr/share/polkit-1/actions/
+usr/share/clayos-family/tests usr/share/clayos-family/

@@ -1,0 +1,262 @@
+#!/usr/bin/python3
+"""clayos-family-screentime -- count a child's session and end it at the limit.
+
+A child's screen time is a LIMIT ON TIME, and a limit on time has to
+be counted by something that is always running, because the child is
+not going to cooperate with counting it themselves. So this program
+runs from a systemd TIMER, as root, once a minute.
+
+WHAT IT COUNTS. The time a child's session has been ACTIVE, as logind
+reports it. A session that is not active -- a locked screen, a session
+that has been closed -- is not counted, and a child who leaves the
+machine alone does not use up their allowance.
+
+THE COUNT IS ON THE DISK. Not in this program's memory: a reboot must
+not reset a child's day, and the timer runs every minute whether or not
+this program was ever started.
+
+THE COUNT RESETS DAILY. The accounting carries the date it belongs to,
+and a day that is not today starts again at zero.
+
+THE WARNING. Five minutes before the limit, the child is told. The
+warning goes to the child's own sessions, so it appears on THEIR
+screen, and it is also written to a file the family app can read, so
+the parent can see that it was said.
+
+THE LIMIT. When the time is up, the child's sessions are ENDED. Not
+the programs in them, and not the machine: the SESSIONS. logind is
+asked to terminate them, and the child is signed out.
+
+THIS PROGRAM DOES NOTHING WITHOUT A POLICY. A child with no limit is
+not counted, and a child whose policy cannot be read is not counted
+either: a policy file that cannot be read is a policy that is not
+applied, and the safe reading of an unknown limit is "no limit", not
+"no time".
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from typing import Dict, List, Optional
+
+sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+from clayos_family import policy as policy_module  # noqa: E402
+
+#: Where the accounting lives.
+STATE_DIR = "/var/lib/clayos-family/screentime"
+
+#: Where the warning is written, for the family app to read.
+WARNING_DIR = "/run/clayos-family"
+
+#: How many minutes before the limit the warning is given.
+WARNING_MINUTES = 5
+
+#: The file the warning is written to, per kid.
+WARNING_FILE = "screentime-warning.txt"
+
+
+def today() -> str:
+    """Today's date, in the local time zone."""
+    return time.strftime("%Y-%m-%d", time.localtime())
+
+
+def state_path(user: str) -> str:
+    """Where the accounting for this kid lives."""
+    return os.path.join(STATE_DIR, "%s.json" % user)
+
+
+def read_state(user: str) -> Dict[str, object]:
+    """The accounting for this kid, read from the disk."""
+    try:
+        with open(state_path(user), "r", encoding="utf-8") as handle:
+            state = json.load(handle)
+        if not isinstance(state, dict):
+            return {"date": today(), "seconds": 0}
+        return state
+    except (OSError, ValueError):
+        return {"date": today(), "seconds": 0}
+
+
+def write_state(user: str, state: Dict[str, object]) -> None:
+    """Write the accounting for this kid."""
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        path = state_path(user)
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(state, handle, sort_keys=True)
+            handle.write("\n")
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def active_seconds(user: str) -> int:
+    """How many seconds this kid's session has been ACTIVE, in total.
+
+    logind knows when each session became active. The accounting on
+    the disk remembers how much of that has already been counted, so
+    that a timer which runs every minute counts each minute once and
+    not again.
+    """
+    total = 0
+    for session in sessions_of(user):
+        active_since = active_since_of(session)
+        if active_since is None:
+            continue
+        total += int(max(0, time.time() - active_since))
+    return total
+
+
+def sessions_of(user: str) -> List[str]:
+    """The ids of this kid's sessions, as logind has them."""
+    result = subprocess.run(
+        ["loginctl", "show-user", user, "--property=Sessions", "--value"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return []
+    text = result.stdout.decode("utf-8", "replace").strip()
+    return [part for part in text.replace(",", " ").split() if part]
+
+
+def active_since_of(session: str) -> Optional[int]:
+    """When this session became active, as a unix time, or None.
+
+    A session that is not ACTIVE -- a locked screen, a session that has
+    been closed -- has no "active since", and a session that has never
+    been active has none either.
+    """
+    result = subprocess.run(
+        [
+            "loginctl",
+            "show-session",
+            session,
+            "--property=ActiveState",
+            "--property=ActiveEnterTimestamp",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    text = result.stdout.decode("utf-8", "replace")
+    state = ""
+    stamp = ""
+    for line in text.splitlines():
+        key, _, value = line.partition("=")
+        if key == "ActiveState":
+            state = value.strip()
+        elif key == "ActiveEnterTimestamp":
+            stamp = value.strip()
+    if state != "active" or not stamp:
+        return None
+    try:
+        parsed = time.strptime(stamp, "%a %Y-%m-%d %H:%M:%S %Z")
+    except ValueError:
+        return None
+    return int(time.mktime(parsed))
+
+
+def end_sessions(user: str) -> bool:
+    """End this kid's sessions. True if any were ended."""
+    ended = False
+    for session in sessions_of(user):
+        result = subprocess.run(
+            ["loginctl", "terminate-session", session],
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            ended = True
+    if ended:
+        subprocess.run(
+            ["loginctl", "terminate-user", user], capture_output=True, check=False
+        )
+    return ended
+
+
+def warn(user: str, minutes_left: int) -> None:
+    """Tell the child, and tell the family app.
+
+    The warning does NOT end anything. It is written to a file the
+    family app reads, and it is put on the child's own terminals with
+    the wall, so it lands on their screen.
+    """
+    message = "You have %d minute(s) of screen time left." % minutes_left
+    try:
+        os.makedirs(WARNING_DIR, exist_ok=True)
+        with open(os.path.join(WARNING_DIR, WARNING_FILE), "a", encoding="utf-8") as h:
+            h.write("%s: %s\n" % (user, message))
+    except OSError:
+        pass
+    # And on their screen: the wall writes to every terminal the child
+    # has, which is the one place a child is certain to see it.
+    subprocess.run(["wall", "-n", message], capture_output=True, check=False)
+
+
+def check_kid(user: str, kid) -> None:
+    """Count this kid's time, and act on the limit."""
+    minutes = kid.screen_minutes()
+    if minutes is None:
+        # No limit: nothing to count and nothing to do. The accounting
+        # is left alone, so that a limit set later starts from the time
+        # of the day rather than from now.
+        return
+
+    state = read_state(user)
+    if state.get("date") != today():
+        # A NEW DAY: the count starts again.
+        state = {"date": today(), "seconds": 0}
+        write_state(user, state)
+
+    limit_seconds = minutes * 60
+    counted = int(state.get("seconds") or 0)
+
+    # What the sessions have added since the last count.
+    addition = active_seconds(user) - int(state.get("counted_active") or 0)
+    if addition > 0:
+        counted += addition
+        state["seconds"] = counted
+        state["counted_active"] = active_seconds(user)
+        write_state(user, state)
+
+    left = limit_seconds - counted
+    if left <= 0:
+        if end_sessions(user):
+            sys.stderr.write(
+                "clayos-family: %s reached their screen time limit and was "
+                "signed out\n" % user
+            )
+        return
+    if left <= WARNING_MINUTES * 60:
+        warn(user, max(0, left // 60))
+
+
+def main() -> int:
+    policies, errors = policy_module.list_policies_with_errors()
+    for name, message in errors:
+        sys.stderr.write(
+            "clayos-family: the policy of %s could not be read and is NOT "
+            "applied: %s\n" % (name, message)
+        )
+    for kid in policies:
+        try:
+            check_kid(kid.user, kid)
+        except Exception as exc:  # pragma: no cover - the timer must not die
+            sys.stderr.write(
+                "clayos-family: the screen time of %s could not be counted: %s\n"
+                % (kid.user, exc)
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

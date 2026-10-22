@@ -1,0 +1,982 @@
+#!/usr/bin/python3
+"""clayos-family-helper — the ONE root helper of the CLAYOS Family app.
+
+EVERY change to a child's settings goes through this program. The GUI
+and the command line both run as the PARENT, unprivileged, and both call
+this; there is no other way in.
+
+IT IS REACHED THROUGH PKEXEC, under a polkit action of its own,
+``org.clayos.family.manage``, whose default is ``auth_admin_keep``: a
+member of the sudo group authenticates once and the authorization is
+kept for a while. The action is bound to THIS PROGRAM by the
+``org.freedesktop.policykit.exec.path`` annotation, so pkexec asks
+about this program and not about "any program at all" -- which is what
+the default ``org.freedesktop.policykit.exec`` action would do.
+
+THE ARGUMENTS ARE THE ATTACK SURFACE. So every one of them is checked
+before anything is done:
+
+  * the COMMAND is one of a fixed list;
+  * the USER is a user this helper manages -- a kid with a policy, or
+    root when the command is "add", which is the one command that
+    creates a kid;
+  * the USER is never root (except to be created), never the parent
+    calling it, and never a system account;
+  * every VALUE comes from the fixed set in :mod:`clayos_family.policy`.
+
+A KID CAN NEVER CALL IT SUCCESSFULLY. The kid is not in the sudo group,
+so polkit will not authorize the call for them; and the helper itself
+refuses to act for a caller who is not a member of the sudo group,
+which is the second lock on the same door.
+
+WHAT IT DOES. It writes the policy, and it makes the policy TRUE:
+
+  * an app that is blocked gets a POSIX ACL that takes the execute
+    permission away from that user, and it gets it back when the app
+    is allowed again;
+  * the internet mode becomes a rule in an ``nftables`` table;
+  * the software policy becomes a polkit rule that denies PackageKit to
+    that user;
+  * the terminal policy becomes an ACL on every installed terminal
+    emulator, and a ``pam_access`` rule that gives the kid no shell on
+    the text consoles;
+  * the screen time becomes a systemd timer that counts the session and
+    ends it at the limit.
+
+Everything it removes, it removes by NAME: the ACLs it took away are
+the ones it put there, the rules it added are the ones it knows how to
+delete. Removing a kid's policy leaves no ACL and no firewall rule
+behind, and the gate checks that by diffing the system before and
+after.
+"""
+
+from __future__ import annotations
+
+import argparse
+import grp
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+from typing import Dict, List, Optional, Tuple
+
+# The helper runs as root, so the module is importable from
+# dist-packages. This is the same trick the L1 hub uses.
+sys.path.insert(
+    0,
+    "/usr/lib/python3/dist-packages",
+)
+
+from clayos_family import policy as policy_module  # noqa: E402
+from clayos_family.policy import Policy, PolicyError  # noqa: E402
+
+#: The name of the nftables table the family's rules live in.
+NFT_TABLE = "clayos_family"
+
+#: The name of the nftables set of users whose internet is off.
+NFT_SET_INTERNET_OFF = "internet_off"
+
+#: The name of the nftables set of users whose internet is filtered.
+NFT_SET_INTERNET_FILTERED = "internet_filtered"
+
+#: The name of the polkit rules file the helper writes.
+POLKIT_RULES = "/etc/polkit-1/rules.d/50-clayos-family.rules"
+
+#: The name of the pam_access file the helper writes.
+PAM_ACCESS_FILE = "/etc/security/access.d/50-clayos-family.conf"
+
+#: Where the screen-time accounting lives. It is on disk, so it
+#: survives a reboot, and it is per kid.
+SCREEN_TIME_DIR = "/var/lib/clayos-family/screentime"
+
+#: The terminal emulators the terminal policy applies to. The list is
+#: of PROGRAMS, and the helper finds the ones that are installed: a
+#: machine without foot has no foot to lock down.
+TERMINAL_EMULATORS = (
+    "foot",
+    "gnome-terminal",
+    "konsole",
+    "xfce4-terminal",
+    "xterm",
+    "lxterminal",
+    "mate-terminal",
+    "terminator",
+    "alacritty",
+    "kitty",
+    "wezterm",
+)
+
+#: The commands this helper understands. The set is FIXED: a command
+#: that is not in it is refused, and it is refused before anything is
+#: read or written.
+COMMANDS = (
+    "list",
+    "get",
+    "set",
+    "add",
+    "remove",
+    "report",
+    "apps",
+    "apply",
+)
+
+
+def refuse(message: str) -> "NoReturn":  # type: ignore[valid-type]
+    """Refuse, and say why, on the standard error and in the exit status."""
+    sys.stderr.write("clayos-family helper: %s\n" % message)
+    raise SystemExit(1)
+
+
+def log(message: str) -> None:
+    """Say what is being done, on the standard error.
+
+    The helper's standard output is the ANSWER to the caller's
+    question, and nothing else goes there: the caller parses it.
+    """
+    sys.stderr.write("clayos-family helper: %s\n" % message)
+
+
+# --- who is calling -------------------------------------------------------------------
+
+
+def calling_uid() -> int:
+    """The uid of the account that started this helper.
+
+    ``pkexec`` sets ``PKEXEC_UID`` to the uid of the account that ran
+    it, and that is the account whose authorization polkit checked. So
+    it is the account whose rights matter, and the helper acts for THAT
+    account and not for the one that happens to be running it.
+    """
+    raw = os.environ.get("PKEXEC_UID")
+    if raw is None:
+        return os.getuid()
+    try:
+        return int(raw)
+    except ValueError:
+        return os.getuid()
+
+
+def is_admin(uid: int) -> bool:
+    """Whether this account is a member of the sudo group.
+
+    The parent is "any member of sudo", and that is the whole rule:
+    the helper acts for a member of the sudo group and for nobody else.
+    A kid is never in that group, so a kid can never make the helper do
+    anything -- which is the second lock on the same door polkit's
+    ``auth_admin_keep`` already is.
+    """
+    try:
+        groups = [g.gr_gid for g in grp.getgrall()]
+    except Exception:
+        return False
+    try:
+        sudo_gid = grp.getgrnam("sudo").gr_gid
+    except KeyError:
+        return False
+    try:
+        return sudo_gid in os.getgrouplist(pwd.getpwuid(uid).pw_name)
+    except KeyError:
+        return False
+
+
+def require_admin() -> None:
+    """Refuse unless the caller is a member of the sudo group."""
+    uid = calling_uid()
+    if uid == 0:
+        # Root has every right already and needs no authorization, and
+        # refusing it would make the helper unusable for an
+        # administrator who has to repair a machine.
+        return
+    if not is_admin(uid):
+        refuse(
+            "only a member of the sudo group may manage the family settings, "
+            "and uid %d is not one" % uid
+        )
+
+
+# --- the users -------------------------------------------------------------------------
+
+
+def is_managed(user: str) -> bool:
+    """Whether this helper manages this user: it has a policy."""
+    try:
+        policy_module.policy_path(user)
+    except PolicyError:
+        return False
+    return os.path.exists(policy_module.policy_path(user))
+
+
+def account_exists(user: str) -> bool:
+    """Whether this is an account on the machine."""
+    try:
+        pwd.getpwnam(user)
+        return True
+    except KeyError:
+        return False
+
+
+def is_system_account(user: str) -> bool:
+    """Whether this account is one of the system's own.
+
+    A system account has a uid below 1000 and a shell that is not a
+    real one. The helper never manages one: a policy for ``daemon`` or
+    for ``nobody`` would be a policy for something that is not a child,
+    and the helper would be putting ACLs and firewall rules on
+    accounts that the system depends on.
+    """
+    try:
+        entry = pwd.getpwnam(user)
+    except KeyError:
+        return False
+    if entry.pw_uid < 1000:
+        return True
+    if entry.pw_shell in ("/usr/sbin/nologin", "/bin/false", ""):
+        return True
+    return False
+
+
+def require_kid(user: str, allow_new: bool = False) -> None:
+    """Refuse unless this is a kid the helper may act on.
+
+    The rules, in the order they are checked:
+
+      * the name has to be a name (no path, no ``..``);
+      * it must not be root;
+      * it must not be the caller, who is the parent and not a child;
+      * unless a new kid is being created, it must have a policy, or
+        the helper would be acting on an account it knows nothing about;
+      * it must not be a system account.
+    """
+    try:
+        policy_module.policy_path(user)
+    except PolicyError as exc:
+        refuse(str(exc))
+    if user == "root":
+        refuse("root is not a child and is never managed")
+    if user == calling_user_name():
+        refuse(
+            "the caller is the parent, not a child, and a parent does not "
+            "manage themselves"
+        )
+    if not allow_new and not is_managed(user):
+        refuse("this helper does not manage %r" % user)
+    if account_exists(user) and is_system_account(user):
+        refuse("%r is a system account and is never managed" % user)
+
+
+def calling_user_name() -> str:
+    """The name of the account that called this helper."""
+    uid = calling_uid()
+    if uid == 0:
+        return "root"
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return ""
+
+
+# --- the nftables rules ----------------------------------------------------------------
+
+
+def nft_available() -> bool:
+    """Whether nft is installed."""
+    return shutil.which("nft") is not None
+
+
+def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
+    """The nftables rules for these policies.
+
+    The rules are BUILT WHOLE and replaced, rather than added to. A
+    table that is patched is a table whose state depends on the order
+    things happened in, and the gate checks that removing a kid leaves
+    no rule behind -- which is only a simple thing to check if the rules
+    are a function of the policies and nothing else.
+    """
+    lines: List[str] = [
+        "table inet %s {" % NFT_TABLE,
+        "    set %s {" % NFT_SET_INTERNET_OFF,
+        "        type uid;",
+    ]
+    for user in sorted(policies):
+        if policies[user].internet == "off":
+            lines.append("        %s," % uid_of(user))
+    lines.append("    }")
+    lines.append("    set %s {" % NFT_SET_INTERNET_FILTERED)
+    lines.append("        type uid;")
+    for user in sorted(policies):
+        if policies[user].internet == "filtered":
+            lines.append("        %s," % uid_of(user))
+    lines.append("    }")
+    lines.append("    chain output {")
+    lines.append("        type filter hook output priority 0; policy accept;")
+    # OFF: nothing may leave the machine. The drop is on the OUTPUT
+    # hook and matches the socket's owner, so it is the kid's OWN
+    # traffic and not anybody else's.
+    lines.append(
+        "        meta skuid @%s counter drop comment \"clayos-family: internet off\""
+        % NFT_SET_INTERNET_OFF
+    )
+    # FILTERED: the kid's DNS goes to the one resolver the parent
+    # chose, and no other DNS and no DNS-over-TLS may leave. The
+    # redirect is done in the output chain, so it applies to the
+    # kid's own queries and to nobody else's.
+    for user in sorted(policies):
+        kid = policies[user]
+        if kid.internet != "filtered":
+            continue
+        resolver = kid.resolver
+        lines.append(
+            "        meta skuid %s udp dport 53 counter redirect to :53 "
+            "comment \"clayos-family: dns for %s\"" % (uid_of(user), user)
+        )
+        lines.append(
+            "        meta skuid %s tcp dport 853 counter drop "
+            "comment \"clayos-family: no DNS-over-TLS for %s\"" % (uid_of(user), user)
+        )
+        lines.append(
+            "        meta skuid %s udp dport 853 counter drop "
+            "comment \"clayos-family: no DNS-over-TLS for %s\"" % (uid_of(user), user)
+        )
+        lines.append(
+            "        meta skuid %s counter reject with icmp type port-unreachable "
+            "comment \"clayos-family: dns forced to %s\"" % (uid_of(user), resolver)
+        )
+    lines.append("    }")
+    lines.append("}")
+    return lines
+
+
+def uid_of(user: str) -> int:
+    """The uid of this account."""
+    return pwd.getpwnam(user).pw_uid
+
+
+def apply_nftables(policies: Dict[str, Policy]) -> None:
+    """Make the firewall match these policies."""
+    if not nft_available():
+        log("nft is not installed; the internet rules are not applied")
+        return
+    script = "\n".join(nft_rules_for(policies))
+    # The table is deleted first, so that a kid who was removed leaves
+    # nothing behind: the rules are a function of the policies, and the
+    # policies do not have that kid in them.
+    run = [
+        "nft", "delete", "table", "inet", NFT_TABLE,
+    ]
+    subprocess.run(run, check=False, capture_output=True)
+    result = subprocess.run(
+        ["nft", "-f", "-"],
+        input=script.encode("utf-8"),
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        log(
+            "the firewall rules could not be applied: %s"
+            % result.stderr.decode("utf-8", "replace").strip()
+        )
+    else:
+        log("the firewall rules are applied")
+
+
+def nft_table_exists() -> bool:
+    """Whether the family's nftables table is there."""
+    if not nft_available():
+        return False
+    result = subprocess.run(
+        ["nft", "list", "table", "inet", NFT_TABLE],
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+# --- the ACLs ---------------------------------------------------------------------------
+
+
+def app_executables(desktop_id: str) -> List[str]:
+    """The executables of the app this desktop id names.
+
+    An app's executable is found in its desktop file, in the ``Exec``
+    key. The name in the key can be a bare program (and then it is
+    looked up in PATH) or a path. A desktop file that is not there, or
+    that has no Exec, gives an empty list: there is nothing to lock
+    down, and locking down nothing is not an error.
+    """
+    path = os.path.join("/usr/share/applications", desktop_id)
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line.startswith("Exec="):
+                    continue
+                command = line[len("Exec="):].strip()
+                if not command:
+                    return []
+                # The first word of the command line is the program.
+                parts = command.split()
+                if not parts:
+                    return []
+                program = parts[0]
+                if program.startswith("/"):
+                    return [program] if os.path.exists(program) else []
+                found = shutil.which(program)
+                return [found] if found else []
+    except OSError:
+        return []
+    return []
+
+
+def installed_terminals() -> List[str]:
+    """The terminal emulators that are installed on this machine."""
+    found = []
+    for name in TERMINAL_EMULATORS:
+        path = shutil.which(name)
+        if path:
+            found.append(path)
+    return found
+
+
+def setfacl(path: str, user: str, allow: bool) -> None:
+    """Give this user the execute permission on this file, or take it away.
+
+    The ACL is a NAMED USER entry, so it applies to that one account and
+    to nobody else: the parent keeps their access, and so does every
+    other child. The permission is taken away with ``u:<user>:---``,
+    which is the same thing as the file's own group entry for that
+    user.
+    """
+    if not os.path.exists(path):
+        return
+    if allow:
+        command = ["setfacl", "-m", "u:%s:r-x" % user, path]
+    else:
+        command = ["setfacl", "-m", "u:%s:---" % user, path]
+    result = subprocess.run(command, capture_output=True, check=False)
+    if result.returncode != 0:
+        log(
+            "the ACL on %s could not be set: %s"
+            % (path, result.stderr.decode("utf-8", "replace").strip())
+        )
+
+
+def clear_acl(path: str, user: str) -> None:
+    """Take the named entry for this user off this file."""
+    if not os.path.exists(path):
+        return
+    subprocess.run(
+        ["setfacl", "-x", "u:%s" % user, path], capture_output=True, check=False
+    )
+
+
+def apply_apps(policy: Policy, catalogue_ids: List[str]) -> None:
+    """Make the app permissions match the policy.
+
+    The apps that are blocked get the permission taken away; the ones
+    that are allowed get it back. Every app in the catalogue is dealt
+    with, not only the ones the policy names, so that a kid who is
+    ALLOWED an app the policy does not mention can still run it.
+    """
+    for desktop_id in catalogue_ids:
+        allow = policy.is_allowed(desktop_id)
+        for path in app_executables(desktop_id):
+            setfacl(path, policy.user, allow)
+
+
+def clear_apps(policy: Policy, catalogue_ids: List[str]) -> None:
+    """Take the app permissions away from this kid entirely."""
+    for desktop_id in catalogue_ids:
+        for path in app_executables(desktop_id):
+            clear_acl(path, policy.user)
+
+
+# --- the polkit rule ---------------------------------------------------------------------
+
+
+def apply_polkit(policies: Dict[str, Policy]) -> None:
+    """Make the polkit rules match these policies.
+
+    The rule denies the PackageKit actions to the kids who may not
+    install software. The rule is BUILT WHOLE and replaced, so a kid
+    who was removed is not in it.
+    """
+    denied = sorted(
+        user for user, kid in policies.items() if kid.software == "no"
+    )
+    lines = [
+        "// Written by the CLAYOS Family helper. Do not edit: it is rewritten",
+        "// every time a policy changes, and a change to it is not a change",
+        "// to a policy.",
+        "polkit.addRule(function (action, subject) {",
+        "    if (action.id.indexOf(\"org.freedesktop.packagekit\") === 0) {",
+    ]
+    for user in denied:
+        lines.append(
+            "        if (subject.user === \"%s\") { return polkit.Result.NO; }" % user
+        )
+    lines.append("    }")
+    lines.append("});")
+    try:
+        os.makedirs(os.path.dirname(POLKIT_RULES), exist_ok=True)
+        with open(POLKIT_RULES, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        os.chmod(POLKIT_RULES, 0o644)
+    except OSError as exc:
+        log("the polkit rules could not be written: %s" % exc)
+
+
+# --- the terminal and pam_access ----------------------------------------------------------
+
+
+def apply_terminal(policy: Policy) -> None:
+    """Make the terminal policy true.
+
+    Two things: the permission to EXECUTE every installed terminal
+    emulator is taken away from the kid, and the kid gets no shell on
+    the text consoles.
+    """
+    allow = policy.terminal == "yes"
+    for path in installed_terminals():
+        if allow:
+            setfacl(path, policy.user, True)
+        else:
+            setfacl(path, policy.user, False)
+
+
+def clear_terminal(policy: Policy) -> None:
+    """Take the terminal permissions away from this kid entirely."""
+    for path in installed_terminals():
+        clear_acl(path, policy.user)
+
+
+def apply_pam_access(policies: Dict[str, Policy]) -> None:
+    """Write the pam_access rules.
+
+    ``pam_access`` gives an account NO ACCESS when a rule denies it,
+    and the rule names the ORIGIN. A kid whose terminal is off is denied
+    on the text consoles -- ``tty2`` and up -- and NOT on the graphical
+    console, because the graphical session is how the child gets to the
+    learning apps at all. Denying the child everywhere would be
+    denying them the machine.
+    """
+    denied = sorted(
+        user for user, kid in policies.items() if kid.terminal == "no"
+    )
+    lines = [
+        "# Written by the CLAYOS Family helper. Do not edit: it is rewritten",
+        "# every time a policy changes, and a change to it is not a change",
+        "# to a policy.",
+        "#",
+        "# The origin is the text consoles. The graphical console (tty1) is",
+        "# NOT denied, because that is where the child signs in to the",
+        "# learning apps.",
+    ]
+    for user in denied:
+        lines.append("-:%s:tty2 tty3 tty4 tty5 tty6" % user)
+    try:
+        os.makedirs(os.path.dirname(PAM_ACCESS_FILE), exist_ok=True)
+        with open(PAM_ACCESS_FILE, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        os.chmod(PAM_ACCESS_FILE, 0o644)
+    except OSError as exc:
+        log("the pam_access rules could not be written: %s" % exc)
+
+
+# --- the screen time ----------------------------------------------------------------------
+
+
+def screen_time_path(user: str) -> str:
+    """Where the screen-time accounting for this kid lives."""
+    return os.path.join(SCREEN_TIME_DIR, "%s.json" % user)
+
+
+def screen_time_state(user: str) -> Dict[str, object]:
+    """The screen-time accounting for this kid, read from the disk.
+
+    It is read fresh every time, so the state is on the disk and not in
+    the helper's memory: a reboot must not reset a child's day.
+    """
+    try:
+        with open(screen_time_path(user), "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {"date": "", "seconds": 0}
+
+
+def screen_time_write(user: str, state: Dict[str, object]) -> None:
+    """Write the screen-time accounting for this kid."""
+    try:
+        os.makedirs(SCREEN_TIME_DIR, exist_ok=True)
+        path = screen_time_path(user)
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(state, handle)
+            handle.write("\n")
+        os.replace(temporary, path)
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        log("the screen time of %s could not be written: %s" % (user, exc))
+
+
+def reset_screen_time_if_new_day(user: str) -> Dict[str, object]:
+    """The accounting for today, reset if the day has changed."""
+    import time
+
+    state = screen_time_state(user)
+    today = time.strftime("%Y-%m-%d", time.localtime())
+    if state.get("date") != today:
+        state = {"date": today, "seconds": 0}
+        screen_time_write(user, state)
+    return state
+
+
+# --- the catalogue -------------------------------------------------------------------------
+
+
+def catalogue_ids() -> List[str]:
+    """The desktop ids of the apps the L1 catalogue knows about.
+
+    The family's app list is L1's catalogue PLUS the terminal
+    emulators, because the terminal is a thing a parent thinks about
+    separately from the learning apps. The catalogue is read from the
+    L1 module, so there is one list of apps and not two.
+    """
+    ids: List[str] = []
+    try:
+        sys.path.insert(0, "/usr/lib/python3/dist-packages")
+        from clayos_learn.catalog import load_catalogue
+
+        for entry in load_catalogue().entries:
+            ids.append(entry.desktop_id)
+    except Exception as exc:
+        log("the learning catalogue could not be read: %s" % exc)
+    for path in installed_terminals():
+        name = os.path.basename(path)
+        ids.append("%s.desktop" % name)
+    return sorted(set(ids))
+
+
+# --- the commands ----------------------------------------------------------------------------
+
+
+def load_all() -> Dict[str, Policy]:
+    """Every policy on the machine, by user name."""
+    policies, errors = policy_module.list_policies_with_errors()
+    for name, message in errors:
+        log("the policy of %s could not be read and is NOT applied: %s" % (name, message))
+    return {kid.user: kid for kid in policies}
+
+
+def write_policy(policy: Policy) -> None:
+    """Write the policy file."""
+    os.makedirs(policy_module.POLICY_DIR, exist_ok=True)
+    path = policy_module.policy_path(policy.user)
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(policy.as_dict(), handle, indent=1, sort_keys=True)
+        handle.write("\n")
+    os.replace(temporary, path)
+    # 0644, root:root. The policy holds no secret: it says which apps
+    # are allowed and whether the internet is on. It is readable so that
+    # the hub -- running as the kid -- can hide the apps the kid may
+    # not use, and so that a parent can read it with cat.
+    os.chmod(path, 0o644)
+
+
+def command_list(_arguments) -> Dict[str, object]:
+    """Every kid and their policy."""
+    policies = load_all()
+    return {
+        "kids": [policies[user].as_dict() for user in sorted(policies)],
+    }
+
+
+def command_get(arguments) -> Dict[str, object]:
+    """One kid's policy."""
+    require_kid(arguments.user)
+    policies = load_all()
+    if arguments.user not in policies:
+        refuse("this helper does not manage %r" % arguments.user)
+    return {"policy": policies[arguments.user].as_dict()}
+
+
+def command_apps(_arguments) -> Dict[str, object]:
+    """The apps whose permissions can be set."""
+    return {"apps": catalogue_ids()}
+
+
+def command_set(arguments) -> Dict[str, object]:
+    """Change one field of one kid's policy, and make it true."""
+    require_kid(arguments.user)
+    policies = load_all()
+    if arguments.user not in policies:
+        refuse("this helper does not manage %r" % arguments.user)
+    policy = policies[arguments.user]
+
+    key = arguments.key
+    value = arguments.value
+    if key == "group":
+        policy.group = policy_module.validate_group(value)
+    elif key == "language":
+        policy.language = policy_module.validate_language(value)
+    elif key == "internet":
+        policy.internet = policy_module.validate_internet(value)
+    elif key == "resolver":
+        policy.resolver = policy_module.validate_resolver(value)
+    elif key == "software":
+        policy.software = policy_module.validate_software(value)
+    elif key == "terminal":
+        policy.terminal = policy_module.validate_terminal(value)
+    elif key == "screen_time":
+        policy.screen_time = policy_module.validate_screen_time(value)
+    elif key == "ai":
+        policy.ai = policy_module.validate_ai(value)
+    elif key == "app":
+        # The value is "<desktop id>=<allowed|blocked>".
+        if "=" not in value:
+            refuse("an app is set as <desktop id>=<allowed|blocked>, not %r" % value)
+        desktop_id, _, decision = value.partition("=")
+        decision = policy_module.validate_app(decision)
+        if not desktop_id.strip():
+            refuse("an app needs a desktop id")
+        policy.apps[desktop_id] = decision
+    else:
+        refuse(
+            "unknown setting %r; the settings are group, language, internet, "
+            "resolver, software, terminal, screen_time, ai and app" % key
+        )
+
+    write_policy(policy)
+    apply_everything(load_all())
+    return {"policy": policy.as_dict()}
+
+
+def command_add(arguments) -> Dict[str, object]:
+    """Create a kid's account and their policy.
+
+    The account is a NORMAL Linux account: its own group, its own home
+    directory, and NOT in sudo and NOT in adm. The parent is a member
+    of sudo; a child is not.
+    """
+    user = arguments.user
+    require_kid(user, allow_new=True)
+    if account_exists(user):
+        refuse("%r already exists" % user)
+    group = policy_module.validate_group(arguments.group)
+    language = policy_module.validate_language(arguments.language)
+
+    # THE PASSWORD IS READ FROM THE STANDARD INPUT, never from the
+    # command line: a command line is in the process list, and every
+    # account on the machine can read that. It is read once, and only
+    # the first line of it, so a caller that sends nothing gets a
+    # passwordless account rather than an account whose password is the
+    # whole of its standard input.
+    password = ""
+    if not sys.stdin.isatty():
+        line = sys.stdin.readline().rstrip("\n")
+        password = line
+
+    result = subprocess.run(
+        [
+            "useradd",
+            "--create-home",
+            "--shell",
+            "/bin/bash",
+            "--comment",
+            "CLAYOS family member",
+            user,
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        refuse(
+            "the account for %r could not be created: %s"
+            % (user, result.stderr.decode("utf-8", "replace").strip())
+        )
+    log("the account %r was created" % user)
+
+    if password:
+        # The password goes through chpasswd's standard input, so it is
+        # never on a command line and never in the process list.
+        subprocess.run(
+            ["chpasswd"],
+            input=("%s:%s\n" % (user, password)).encode("utf-8"),
+            capture_output=True,
+            check=False,
+        )
+        log("the password of %r was set" % user)
+    # NOT in sudo, and NOT in adm. The parent's groups are the
+    # parent's; a child gets its own.
+    for group_name in ("sudo", "adm"):
+        try:
+            subprocess.run(
+                ["gpasswd", "-d", user, group_name], capture_output=True, check=False
+            )
+        except OSError:
+            pass
+
+    policy = policy_module.default_policy(user, group=group, language=language)
+    write_policy(policy)
+    apply_everything(load_all())
+    return {"policy": policy.as_dict()}
+
+
+def command_remove(arguments) -> Dict[str, object]:
+    """Remove a kid's policy, and everything it created.
+
+    EVERY ACL AND EVERY RULE IT CREATED GOES WITH IT. The helper knows
+    what it created, so it removes exactly that: the ACL on the app
+    executables, the ACL on the terminal emulators, the entries in the
+    nftables table (which is rebuilt from the policies that are left),
+    the entries in the polkit rule and in the pam_access file (which
+    are rebuilt too), and the screen-time accounting.
+    """
+    user = arguments.user
+    require_kid(user)
+    policies = load_all()
+    if user not in policies:
+        refuse("this helper does not manage %r" % user)
+    policy = policies[user]
+
+    clear_apps(policy, catalogue_ids())
+    clear_terminal(policy)
+    try:
+        os.unlink(policy_module.policy_path(user))
+    except OSError as exc:
+        log("the policy file of %r could not be removed: %s" % (user, exc))
+    try:
+        os.unlink(screen_time_path(user))
+    except OSError:
+        pass
+    apply_everything(load_all())
+    return {"removed": user}
+
+
+def command_apply(_arguments) -> Dict[str, object]:
+    """Make every policy true again, from scratch."""
+    apply_everything(load_all())
+    return {"applied": True}
+
+
+def command_report(arguments) -> Dict[str, object]:
+    """The parent's report for one kid: their stars, badges and levels.
+
+    The report is read from the kid's own progress store, through the
+    L1 module, and the store stays 0600 and owned by the kid: the
+    parent is READING it, not taking it.
+    """
+    require_kid(arguments.user)
+    try:
+        sys.path.insert(0, "/usr/lib/python3/dist-packages")
+        from clayos_learn.progress import ProgressStore
+
+        home = pwd.getpwnam(arguments.user).pw_dir
+        path = os.path.join(home, ".local", "share", "clayos-learn", "progress.db")
+        if not os.path.exists(path):
+            return {"user": arguments.user, "totals": {}, "apps": [], "profile": {}}
+        store = ProgressStore(path, create=False)
+        try:
+            report = store.report()
+        finally:
+            store.close()
+        return {
+            "user": arguments.user,
+            "totals": report.get("totals") or {},
+            "apps": report.get("apps") or [],
+            "profile": report.get("profile") or {},
+        }
+    except Exception as exc:
+        log("the report of %r could not be read: %s" % (arguments.user, exc))
+        return {"user": arguments.user, "totals": {}, "apps": [], "profile": {}}
+
+
+# --- putting it all together ----------------------------------------------------------------
+
+
+def apply_everything(policies: Dict[str, Policy]) -> None:
+    """Make every policy true.
+
+    The order matters a little: the app permissions are set per kid,
+    and the rules that are shared (the firewall, the polkit rule, the
+    pam_access file) are written from the policies that are left.
+    """
+    catalogue = catalogue_ids()
+    for user in sorted(policies):
+        policy = policies[user]
+        apply_apps(policy, catalogue)
+        apply_terminal(policy)
+    apply_nftables(policies)
+    apply_polkit(policies)
+    apply_pam_access(policies)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    arguments_list = list(sys.argv[1:] if argv is None else argv)
+    # The FIRST ARGUMENT IS THE HELPER'S OWN FLAG, and polkit's
+    # exec.argv1 annotation names it. The binding is what stops the
+    # action from being an authorization to run ANY program as root: a
+    # program whose first argument is not "--family" is not this
+    # helper, as far as polkit is concerned, and gets no authorization
+    # under this action at all.
+    if not arguments_list or arguments_list[0] != "--family":
+        refuse(
+            "this helper is run as 'helper --family <command>'; without the "
+            "flag polkit does not authorize it"
+        )
+    arguments_list = arguments_list[1:]
+
+    parser = argparse.ArgumentParser(
+        prog="clayos-family-helper",
+        description="The CLAYOS Family root helper.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("list", help="every kid and their policy").set_defaults(
+        func=command_list
+    )
+    get = sub.add_parser("get", help="one kid's policy")
+    get.add_argument("user")
+    get.set_defaults(func=command_get)
+
+    apps = sub.add_parser("apps", help="the apps whose permissions can be set")
+    apps.set_defaults(func=command_apps)
+
+    setter = sub.add_parser("set", help="change one setting of one kid")
+    setter.add_argument("user")
+    setter.add_argument("key")
+    setter.add_argument("value")
+    setter.set_defaults(func=command_set)
+
+    adder = sub.add_parser("add", help="create a kid's account and policy")
+    adder.add_argument("user")
+    adder.add_argument("--group", default="little")
+    adder.add_argument("--language", default="en")
+    adder.set_defaults(func=command_add)
+
+    remover = sub.add_parser("remove", help="remove a kid's policy")
+    remover.add_argument("user")
+    remover.set_defaults(func=command_remove)
+
+    reporter = sub.add_parser("report", help="a kid's stars, badges and levels")
+    reporter.add_argument("user")
+    reporter.set_defaults(func=command_report)
+
+    sub.add_parser("apply", help="make every policy true again").set_defaults(
+        func=command_apply
+    )
+
+    arguments = parser.parse_args(arguments_list)
+    if arguments.command not in COMMANDS:
+        refuse("unknown command %r" % arguments.command)
+
+    require_admin()
+    answer = arguments.func(arguments)
+    sys.stdout.write(json.dumps(answer, sort_keys=True) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

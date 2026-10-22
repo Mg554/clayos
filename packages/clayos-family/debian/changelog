@@ -1,0 +1,26 @@
+clayos-family (3.0) trixie; urgency=medium
+
+  * The CLAYOS Family app: a bilingual window, and a command line, for the
+    accounts of your children and the settings that go with them.
+  * A child is a NORMAL Linux account, created by the parent, with its own age
+    group and its own language, and NOT in the sudo group.
+  * One backend, two faces: the GTK 4 window and the `clayos-family` command
+    line go through the same code, so the command line can do everything the
+    window can.
+  * ONE root helper, /usr/libexec/clayos-family/helper, reached through pkexec
+    and a polkit action of its own (org.clayos.family.manage, auth_admin_keep).
+    Every change goes through it, it validates every argument, and a child can
+    never call it successfully.
+  * The six settings, each ENFORCED BY THE SYSTEM and not by hiding an icon:
+    the apps (a POSIX ACL on the executable), the internet (an nftables table
+    by the user's uid), installing software (a polkit rule that denies
+    PackageKit), the terminal (an ACL on every installed terminal emulator, and
+    no shell on the text consoles), the screen time (a root timer that counts
+    the session and ends it at the limit), and the AI (stored now, with the
+    network rule arriving in L6 -- and the window says so).
+  * The parent's report reads the child's own progress store without taking it
+    away from them: the store stays theirs, and it stays private.
+  * The Arabic translation of the app, complete: the build fails if any
+    message is untranslated or fuzzy.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Thu, 22 Oct 2026 00:00:00 +0000

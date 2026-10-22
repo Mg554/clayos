@@ -1,0 +1,15 @@
+#!/usr/bin/python3
+"""clayos-family-gui -- the CLAYOS Family window.
+
+A thin wrapper around :mod:`clayos_family.app`, so that the desktop
+entry and the command line are separate programs with separate names.
+"""
+
+import sys
+
+sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+from clayos_family.app import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

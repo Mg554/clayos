@@ -1,0 +1,22 @@
+[Unit]
+Description=CLAYOS Family screen time check
+Documentation=file:/usr/share/doc/clayos-family/README.Debian
+# After logind, because the counting is logind's answer, and after the
+# policies, because a policy that is not read is a policy that is not
+# applied.
+After=systemd-logind.service
+After=clayos-family.service
+
+[Service]
+Type=oneshot
+# The helper, not this one, is what enforces: this program COUNTS and
+# ends the sessions that are over their limit.
+ExecStart=/usr/libexec/clayos-family/screentime
+# It reads the policies, which are readable by everybody, and writes
+# the accounting, which is not.
+User=root
+Group=root
+PrivateTmp=no
+ProtectHome=no
+ProtectSystem=no
+NoNewPrivileges=no

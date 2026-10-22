@@ -1,0 +1,219 @@
+#!/usr/bin/python3
+"""clayos-family -- the CLAYOS Family app, from the command line.
+
+The SAME BACKEND as the GUI. Every change goes through the root
+helper, through polkit, and the command line is not a way around any
+of that.
+
+    clayos-family list
+    clayos-family get <kid>
+    clayos-family add <kid> [--group GROUP] [--language LANG]
+    clayos-family set <kid> <setting> <value>
+    clayos-family remove <kid>
+    clayos-family report <kid>
+    clayos-family apps
+    clayos-family apply
+
+THE SETTINGS, and what they mean:
+
+    group        little | explorers | makers | grownups
+    language     en | ar
+    internet     on | filtered | off
+    resolver     an IP address, for a FILTERED kid
+    software     no | yes          (may the kid install software?)
+    terminal     no | yes          (may the kid open a terminal?)
+    screen_time  a number of minutes, or "unlimited"
+    ai           off | local | remote
+    app          <desktop id>=allowed | <desktop id>=blocked
+
+EXIT STATUS: 0 on success, 1 when the helper refused or could not be
+reached, 2 when the command line was not understood.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import sys
+from typing import List, Optional
+
+sys.path.insert(0, "/usr/lib/python3/dist-packages")
+
+from clayos_family import policy as policy_module  # noqa: E402
+from clayos_family.backend import Backend, BackendError  # noqa: E402
+
+#: The settings the command line knows about, and what each of them may
+#: be set to. Shown in the help, so that a parent does not have to
+#: guess.
+SETTINGS_HELP = """\
+group        little | explorers | makers | grownups
+language     en | ar
+internet     on | filtered | off
+resolver     an IP address, for a FILTERED kid
+software     no | yes
+terminal     no | yes
+screen_time  minutes a day, or "unlimited"
+ai           off | local | remote
+app          <desktop id>=allowed | <desktop id>=blocked"""
+
+
+def print_policy(policy) -> None:
+    """One kid's policy, as text."""
+    print("kid            %s" % policy.user)
+    print("group          %s" % policy.group)
+    print("language       %s" % policy.language)
+    print("internet       %s" % policy.internet)
+    if policy.internet == "filtered":
+        print("resolver       %s" % policy.resolver)
+    print("software       %s" % policy.software)
+    print("terminal       %s" % policy.terminal)
+    print("screen time    %s" % policy.screen_time)
+    print("ai             %s" % policy.ai)
+    if policy.apps:
+        print("apps")
+        for desktop_id in sorted(policy.apps):
+            print("  %-40s %s" % (desktop_id, policy.apps[desktop_id]))
+    else:
+        print("apps           (none set: every app is allowed)")
+
+
+def print_report(report) -> None:
+    """One kid's stars, badges and levels."""
+    print("kid            %s" % report.get("user", "?"))
+    profile = report.get("profile") or {}
+    if profile:
+        print("profile        language=%s group=%s name=%s"
+              % (profile.get("language"), profile.get("group"),
+                 profile.get("display_name") or "-"))
+    totals = report.get("totals") or {}
+    if not totals:
+        print("progress       nothing yet")
+        return
+    print("progress")
+    for kind in sorted(totals):
+        print("  %-10s %s" % (kind, totals[kind]))
+    apps = report.get("apps") or []
+    if apps:
+        print("by app")
+        for entry in apps:
+            counts = entry.get("totals") or {}
+            print("  %-40s %s"
+                  % (entry.get("app_id"),
+                     ", ".join("%s=%s" % (k, v) for k, v in sorted(counts.items()))))
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="clayos-family",
+        description="The CLAYOS Family app: your children's accounts and settings.",
+        epilog="the settings are:\n" + SETTINGS_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("list", help="every kid and their settings")
+
+    getter = sub.add_parser("get", help="one kid's settings")
+    getter.add_argument("kid")
+
+    adder = sub.add_parser("add", help="create a kid's account and settings")
+    adder.add_argument("kid")
+    adder.add_argument("--group", default="little", choices=policy_module.AGE_GROUPS)
+    adder.add_argument("--language", default="en", choices=policy_module.LANGUAGES)
+    adder.add_argument(
+        "--password",
+        default="",
+        help="the kid's password. Omit it and you are asked, with the "
+        "terminal not echoing what you type.",
+    )
+
+    setter = sub.add_parser("set", help="change one setting of one kid")
+    setter.add_argument("kid")
+    setter.add_argument("setting")
+    setter.add_argument("value")
+
+    remover = sub.add_parser("remove", help="remove a kid's settings")
+    remover.add_argument("kid")
+
+    reporter = sub.add_parser("report", help="a kid's stars, badges and levels")
+    reporter.add_argument("kid")
+
+    sub.add_parser("apps", help="the apps whose permissions you can set")
+    sub.add_parser("apply", help="make every setting true again")
+
+    arguments = parser.parse_args(argv)
+    backend = Backend()
+
+    try:
+        if arguments.command == "list":
+            backend.refresh()
+            if not backend.kids():
+                print("no kids yet: add one with 'clayos-family add <kid>'")
+                return 0
+            for user in backend.kids():
+                print_policy(backend.get(user))
+                print()
+            for name, message in backend.errors:
+                print(
+                    "WARNING: the settings of %s could not be read and are NOT "
+                    "applied: %s" % (name, message),
+                    file=sys.stderr,
+                )
+            return 0
+
+        if arguments.command == "get":
+            print_policy(backend.get(arguments.kid))
+            return 0
+
+        if arguments.command == "add":
+            password = arguments.password
+            if not password:
+                # Asked for with the terminal not echoing it, and never
+                # on a command line.
+                password = getpass.getpass("the password for %s: " % arguments.kid)
+            backend.add(
+                arguments.kid,
+                group=arguments.group,
+                language=arguments.language,
+                password=password,
+            )
+            print("%s was added" % arguments.kid)
+            print_policy(backend.get(arguments.kid))
+            return 0
+
+        if arguments.command == "set":
+            backend.set(arguments.kid, arguments.setting, arguments.value)
+            print_policy(backend.get(arguments.kid))
+            return 0
+
+        if arguments.command == "remove":
+            backend.remove(arguments.kid)
+            print("%s was removed" % arguments.kid)
+            return 0
+
+        if arguments.command == "report":
+            print_report(backend.report(arguments.kid))
+            return 0
+
+        if arguments.command == "apps":
+            for desktop_id in backend.apps():
+                print(desktop_id)
+            return 0
+
+        if arguments.command == "apply":
+            backend.apply()
+            print("every setting was applied")
+            return 0
+    except BackendError as exc:
+        print("clayos-family: %s" % exc, file=sys.stderr)
+        return 1
+    except policy_module.PolicyError as exc:
+        print("clayos-family: %s" % exc, file=sys.stderr)
+        return 1
+
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -47,9 +47,15 @@ License: MIT
 #     stable API (docs/learn/progress-api.md). It is a package of its own because it is
 #     a program: it has files, dependencies, and it can be removed without taking this
 #     profile apart.
+#
+#   * clayos-family — the Family app: the children's accounts and the settings that go
+#     with them, enforced by the system rather than by the launcher. It is a package of
+#     its own for the same reason the hub is: it is a program, it has files and
+#     dependencies, and it can be removed without taking this profile apart.
 Depends: ${misc:Depends},
  clayos-desktop,
- clayos-learn-hub
+ clayos-learn-hub,
+ clayos-family
 Description: learning profile for CLAYOS
  The learning track for CLAYOS: bilingual, Arabic and English, for
  learners of all ages.
@@ -60,16 +66,22 @@ Description: learning profile for CLAYOS
  Arabic or in English, with the whole window laid out right to left in
  Arabic.
  .
+ It also gives you the CLAYOS Family app: the accounts of your
+ children, and the settings that go with them. A blocked app loses the
+ permission to run, for that child alone; the internet is a firewall
+ rule that names the child's own account; the screen time is counted by
+ a timer and the child's session is ended when the time is up. Every
+ one of those is enforced by the system, not by the launcher pretending.
+ .
  The hub has no network access of any kind: it lists the apps that are
  already installed. It also carries the learner's progress store, a
  per-user database of stars, badges and levels that stays on this
  computer and belongs to the learner alone.
  .
  The rest of the track is built in five more milestones and shipped
- inside clayos v0.1: the Family app that creates kid accounts and
- controls what each child may do; curated learning applications for
- each age group; Linux Quest and the Linux lessons; the Islamic suite;
- and the AI tutor with its obligatory local, offline backend.
+ inside clayos v0.1: curated learning applications for each age group;
+ Linux Quest and the Linux lessons; the Islamic suite; and the AI
+ tutor with its obligatory local, offline backend.
  .
  Until those land, this package says so rather than implying otherwise.
  See docs/LEARNING-PLAN.md.

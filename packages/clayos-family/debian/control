@@ -1,0 +1,100 @@
+# clayos-family — the CLAYOS Family app: your children's accounts and settings.
+#
+# WHAT IT IS, exactly:
+#   * the `clayos-family` command and its .desktop entry: a GTK 4 window that lists
+#     the children, adds one, and changes their settings, in Arabic or in English;
+#   * the `clayos-family` command line: the SAME backend, so everything the window
+#     can do the command line can do, and nothing the command line cannot do;
+#   * ONE root helper, /usr/libexec/clayos-family/helper, reached through pkexec
+#     and a polkit action of its own (org.clayos.family.manage, auth_admin_keep).
+#     Every change goes through it, and it is the only privileged program here.
+#
+# WHY A HELPER AND NOT A SERVICE. A daemon on the network is a thing that is always
+# listening and always has to be kept safe. This is a program a parent runs, that
+# does one thing and exits, and that polkit authorizes by name. There is no
+# listening socket anywhere in this package.
+#
+# WHY THE DEPENDENCIES ARE WHAT THEY ARE:
+#   1. python3, python3-gi and gir1.2-gtk-4.0: the app is a GTK 4 program written
+#      in Python, with PyGObject. Debian packages only — no pip, no virtual
+#      environment, no Electron, no web server and no network access of any kind.
+#   2. policykit-1: pkexec and the polkit action. Without it there is no way to run
+#      one named program as root and no way to ask a parent for a password.
+#   3. acl: setfacl, which is how an app is taken away from a child. The alternative
+#      — hiding the icon — is not enforcement: the child could still run the
+#      program from a terminal, and the point of the toggle is that the SYSTEM
+#      refuses, not that the launcher pretends.
+#   4. nftables: the firewall rules that put a child's internet on, off or filtered.
+#   5. libpam-modules: pam_access, which is how a child gets no shell on the text
+#      consoles.
+#   6. login: the "login" package provides the agetty on the text consoles, which
+#      is where pam_access's denial is felt.
+#   7. passwd: useradd, which creates the child's account.
+#   8. systemd: loginctl, which is how the screen time is counted and how a
+#      session is ended at the limit. The screen-time timer is a systemd unit
+#      of this package's own, so systemd is a dependency and not a hope.
+#
+# NOTE ON COMMENTS: a `#` comment inside a multi-line field ends that field (measured
+# in C1). Every comment here sits between fields.
+#
+# See docs/ROADMAP.md and docs/learn/progress-api.md.
+
+Source: clayos-family
+Section: education
+Priority: optional
+Maintainer: CLAYOS contributors <clayos@clayos.example>
+Uploaders: CLAYOS contributors <clayos@clayos.example>
+Build-Depends: debhelper-compat (= 13),
+ gettext
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/Mg554/clayos
+
+Package: clayos-family
+Architecture: all
+License: MIT
+Depends: ${misc:Depends},
+ python3,
+ python3-gi,
+ gir1.2-gtk-4.0,
+ polkitd,
+ pkexec,
+ acl,
+ nftables,
+ libpam-modules,
+ login,
+ passwd,
+ systemd,
+Recommends: clayos-learn-hub
+Description: CLAYOS Family app: children's accounts and per-child settings
+ A bilingual window, and a command line, for the accounts of your
+ children and the settings that go with them.
+ .
+ A child is a NORMAL Linux account: their own home directory, their own
+ group, and NOT in the sudo group. You create them in the app, choose
+ their age group and their language, and then you choose what they may
+ do: which of the learning apps they may open, whether the internet is
+ on, filtered or off, whether they may install software, whether they
+ may open a terminal, how much screen time they get, and what the AI
+ may be used for.
+ .
+ Every one of those choices is ENFORCED BY THE SYSTEM, not by hiding an
+ icon. A blocked app loses the permission to run, for that child and
+ for nobody else. The internet is a firewall rule that names the
+ child's own account. The terminal is an ACL on every installed
+ terminal emulator AND no shell on the text consoles. Installing
+ software is a polkit rule that denies PackageKit to that child. The
+ screen time is counted by a timer and the child's session is ENDED
+ when the time is up.
+ .
+ The window and the command line are two faces of ONE backend, and
+ every change goes through ONE root helper, reached through pkexec
+ under a polkit action of its own. A child is not in the sudo group,
+ so a child cannot authorize the helper, and the helper refuses to
+ act for a caller who is not a parent.
+ .
+ The parent's report reads the child's own progress store — their
+ stars, badges and levels — without taking it away from them: the
+ store stays theirs, and it stays private.
+ .
+ See docs/ROADMAP.md for the milestone this belongs to.

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The CLAYOS Family icon: a house with two figures inside it, which is what
+  the app is about -- a family, and the settings that belong to it.
+
+  The colours are the app's own: the navy of the header (#243b53) and the
+  near-white of the text on it (#f7f9fc). The contrast between them is
+  10.91:1, which is the same measurement the gate makes of the header, so
+  the icon and the window agree.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="4" y="4" width="56" height="56" rx="10" fill="#243b53"/>
+  <!-- the roof -->
+  <path d="M32 12 L54 28 L54 32 L48 32 L48 30 L32 19 L16 30 L16 32 L10 32 L10 28 Z"
+        fill="#f7f9fc"/>
+  <!-- the house -->
+  <rect x="18" y="30" width="28" height="22" rx="2" fill="#f7f9fc"/>
+  <!-- the two figures -->
+  <circle cx="26" cy="38" r="4" fill="#243b53"/>
+  <rect x="21" y="43" width="10" height="9" rx="2" fill="#243b53"/>
+  <circle cx="38" cy="38" r="4" fill="#243b53"/>
+  <rect x="33" y="43" width="10" height="9" rx="2" fill="#243b53"/>
+</svg>

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=CLAYOS Family
+Name[ar]=عائلة كلاي أو إس
+Comment=Your children's accounts and settings
+Comment[ar]=حسابات أطفالك وإعداداتهم
+Exec=clayos-family-gui
+Icon=clayos-family
+Terminal=false
+Categories=Settings;Education;
+Keywords=family;children;kids;parental;children;أطفال;عائلة;

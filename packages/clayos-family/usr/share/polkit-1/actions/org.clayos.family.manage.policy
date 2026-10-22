@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+
+  <vendor>CLAYOS</vendor>
+  <vendor_url>https://github.com/Mg554/clayos</vendor_url>
+
+  <action id="org.clayos.family.manage">
+    <description>Manage the CLAYOS Family settings</description>
+    <description xml:lang="ar">إدارة إعدادات عائلة كلاي أو إس</description>
+    <message>Authentication is required to manage the family's settings</message>
+    <message xml:lang="ar">يلزم التحقق من الهوية لإدارة إعدادات العائلة</message>
+
+    <!--
+      THE DEFAULT IS auth_admin_keep: an ADMINISTRATOR authenticates once
+      and the authorization is KEPT for a while, so a parent who is
+      setting up four children is not asked for their password for
+      every single toggle.
+
+      auth_admin, and NOT auth_self: the helper runs as root and does
+      things a child must not be able to do, so the account that
+      authorizes it has to be one that may do those things. A member of
+      the sudo group is such an account.
+    -->
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+
+    <!--
+      THE BINDING TO ONE PROGRAM. pkexec normally asks about
+      "org.freedesktop.policykit.exec", which is the action for running
+      ANY program as another user -- and that is far too broad a thing
+      to hand out under the name of the family settings.
+
+      These two annotations bind the action to ONE program: pkexec asks
+      polkit about org.freedesktop.policykit.exec, polkit finds the
+      action whose exec.path and exec.argv1 annotations match the
+      program being run, and THAT action's defaults decide. So
+      authorizing this action authorizes the family helper and nothing
+      else.
+
+      The argv1 is the first argument, and it is the helper's own
+      "--family" flag, so that the helper can also be run by root
+      without a password prompt and cannot be run as a program's
+      argument by accident.
+    -->
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/clayos-family/helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--family</annotate>
+  </action>
+
+</policyconfig>

@@ -1,0 +1,144 @@
+.TH CLAYOS\-FAMILY 1 "2026-10-22" "clayos-family 3.0" "User Commands"
+.SH NAME
+clayos\-family \- the CLAYOS Family app: children's accounts and per\-child settings
+.SH SYNOPSIS
+.B clayos\-family
+.I COMMAND
+.RI [ ARGUMENT ...]
+.SH DESCRIPTION
+A bilingual window, and a command line, for the accounts of your children
+and the settings that go with them.
+.PP
+A child is a NORMAL Linux account: their own home directory, their own
+group, and NOT in the sudo group. You create them in the app, choose their
+age group and their language, and then you choose what they may do.
+.PP
+Every one of those choices is ENFORCED BY THE SYSTEM, not by hiding an icon.
+A blocked app loses the permission to run, for that child and for nobody
+else. The internet is a firewall rule that names the child's own account.
+Installing software is a polkit rule that denies PackageKit to that child.
+The terminal is an ACL on every installed terminal emulator AND no shell on
+the text consoles. The screen time is counted by a timer and the child's
+session is ENDED when the time is up.
+.PP
+The window and the command line are two faces of ONE backend, and every
+change goes through ONE root helper,
+.IR /usr/libexec/clayos\-family/helper ,
+reached through
+.BR pkexec (1)
+under a polkit action of its own,
+.IR org.clayos.family.manage .
+A child is not in the sudo group, so a child cannot authorize the helper,
+and the helper refuses to act for a caller who is not a parent.
+.SH COMMANDS
+.TP
+.B list
+Every child and their settings.
+.TP
+.B get \fIKID\fR
+One child's settings.
+.TP
+.B add \fIKID\fR [\fB\-\-group\fR \fIGROUP\fR] [\fB\-\-language\fR \fILANG\fR] [\fB\-\-password\fR \fIPASSWORD\fR]
+Create a child's account and their settings. The password is asked for with
+the terminal not echoing it, unless it is given on the command line. It is
+passed to the helper on its standard input and never on a command line,
+because a command line is in the process list.
+.TP
+.B set \fIKID\fR \fISETTING\fR \fIVALUE\fR
+Change one setting of one child, and make it true.
+.TP
+.B remove \fIKID\fR
+Remove a child's settings, and everything they created: the ACLs, the
+firewall rules, the polkit rule and the pam_access rule.
+.TP
+.B report \fIKID\fR
+The child's stars, badges and levels, read from the child's own progress
+store. The store stays theirs, and it stays private.
+.TP
+.B apps
+The apps whose permissions you can set.
+.TP
+.B apply
+Make every setting true again.
+.SH THE SETTINGS
+.TP
+.B group
+.BR little ", " explorers ", " makers " or " grownups .
+The age group, which is the same id the learning hub uses, so that a child
+is not in one group for the app and in another for the hub.
+.TP
+.B language
+.B en " or " ar .
+.TP
+.B internet
+.BR on ", " filtered " or " off .
+.B filtered
+forces the child's DNS to one resolver and allows no other DNS and no
+DNS\-over\-TLS to leave the machine.
+.TP
+.B resolver
+An IP address, for a
+.B filtered
+child. The default is 9.9.9.9.
+.TP
+.B software
+.B no " or " yes .
+Whether the child may install software.
+.TP
+.B terminal
+.B no " or " yes .
+Whether the child may open a terminal.
+.TP
+.B screen_time
+A number of minutes a day, or
+.BR unlimited .
+The count resets daily and survives a reboot.
+.TP
+.B ai
+.BR off ", " local " or " remote .
+The setting is STORED and exposed by the API. The NETWORK enforcement of
+"local only" arrives in a later release, and the window says so: a setting
+that is stored but not yet enforced must not be shown as if it were a
+guarantee.
+.TP
+.B app
+\fIDESKTOP\fR=\fIallowed\fR or \fIDESKTOP\fR=\fIblocked\fR.
+The apps come from the learning hub's catalogue and from the terminal
+emulators.
+.SH FILES
+.TP
+.I /etc/clayos/family/kids.d/<user>.json
+The policy of one child. It is written ONLY by the helper, and it is
+readable by everybody on purpose: it holds no secret, and the hub reads it
+to hide the apps the child may not use.
+.TP
+.I /var/lib/clayos-family/screentime/<user>.json
+The screen time of one child, for today. It is on the disk, so a reboot
+does not reset the day.
+.TP
+.I /etc/polkit-1/rules.d/50-clayos-family.rules
+The polkit rule that denies PackageKit to the children who may not install
+software. Written by the helper.
+.TP
+.I /etc/security/access.d/50-clayos-family.conf
+The pam_access rules that give a child no shell on the text consoles.
+Written by the helper.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+The helper refused, or could not be reached.
+.TP
+.B 2
+The command line was not understood.
+.SH SEE ALSO
+.BR clayos-learn (1),
+.BR clayos-progress (1),
+.BR pkexec (1),
+.BR nft (8),
+.BR setfacl (1),
+.BR pam_access (8)
+.SH NOTES
+The Arabic strings are for the user to review before the release.

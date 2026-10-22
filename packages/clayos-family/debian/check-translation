@@ -1,0 +1,52 @@
+#!/bin/sh
+# check-translation — the Arabic must be COMPLETE.
+#
+# usage: check-translation <msgfmt-statistics-file>
+#
+# msgfmt --statistics prints, on stderr, a line like
+#
+#     13 translated messages.
+#     12 translated messages, 1 untranslated message.
+#     12 translated messages, 1 untranslated message, 2 fuzzy messages.
+#
+# and this script turns anything but "no untranslated and no fuzzy" into a BUILD
+# FAILURE. That is the whole point of the check: a message with no Arabic is not a
+# warning, it is a hole in the Arabic interface, and a hole in the Arabic interface is
+# visible to every Arabic reader of this machine.
+#
+# The alternative considered and rejected: shipping the Arabic as it is and letting the
+# missing strings show up in English at runtime. A half-translated hub is worse than an
+# untranslated one, because the untranslated one is at least honest about what it does
+# not have.
+set -eu
+
+stats=${1:?usage: check-translation <msgfmt-statistics-file>}
+
+if [ ! -f "$stats" ]; then
+	printf 'check-translation: no statistics file %s\n' "$stats" >&2
+	exit 1
+fi
+
+# The number before the word, so "1 untranslated message" and "2 untranslated messages"
+# are both found. The pattern needs a non-digit in front of the number, because the
+# statistics line starts with the translated count.
+untranslated=$(sed -n 's/.*[^0-9]\([0-9][0-9]*\) untranslated message.*/\1/p' "$stats" | head -1)
+fuzzy=$(sed -n 's/.*[^0-9]\([0-9][0-9]*\) fuzzy message.*/\1/p' "$stats" | head -1)
+translated=$(sed -n 's/^\([0-9][0-9]*\) translated message.*/\1/p' "$stats" | head -1)
+
+[ -n "$translated" ] || translated=0
+[ -n "$untranslated" ] || untranslated=0
+[ -n "$fuzzy" ] || fuzzy=0
+
+if [ "$untranslated" -ne 0 ] || [ "$fuzzy" -ne 0 ]; then
+	printf 'ERROR: the Arabic translation is not complete: %s untranslated, %s fuzzy\n' \
+		"$untranslated" "$fuzzy" >&2
+	printf '       msgfmt said: %s\n' "$(cat "$stats")" >&2
+	printf '       Every message in the family app needs an Arabic translation. A message with\n' >&2
+	printf '       no Arabic shows an English sentence in the middle of an Arabic screen.\n' >&2
+	exit 1
+fi
+
+printf '   the Arabic translation is complete: %s translated, 0 untranslated, 0 fuzzy\n' \
+	"$translated"
+exit 0

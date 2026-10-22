@@ -65,7 +65,10 @@ PROFILES="clayos-base clayos-desktop clayos-server clayos-learn"
 # install of clayos-learn cannot resolve without it, and a package that is not built is a
 # package that cannot be installed. It is not a PROFILE either: it is a program, and the
 # profile pulls it in.
-OUR_PACKAGES="$PROFILES clayos-desktop-config clayos-learn-hub"
+#
+# AND OF clayos-family, since L2: clayos-learn DEPENDS on it, for the same reason. It is
+# a program too, with files and dependencies of its own.
+OUR_PACKAGES="$PROFILES clayos-desktop-config clayos-learn-hub clayos-family"
 # EVERY PACKAGE OF OURS IS LINTED, not only the four profiles. clayos-learn-hub was
 # added to the lint list with L1: a new package that nobody lints is a new package whose
 # lintian errors nobody sees.

@@ -1,0 +1,139 @@
+# Arabic translation of the CLAYOS Family app.
+#
+# English is the source language. This file is the whole of the Arabic
+# user interface, and it must stay COMPLETE: the package build fails if
+# any message here is untranslated or fuzzy, because a half-translated
+# app shows an English sentence in the middle of an Arabic screen.
+#
+# The strings are reviewed by the user before the release; see
+# L2-REPORT.md.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: clayos-family 3.0\n"
+"Report-Msgid-Bugs-To: clayos@clayos.example\n"
+"POT-Creation-Date: 2026-10-22 00:00+0000\n"
+"PO-Revision-Date: 2026-10-22 00:00+0000\n"
+"Last-Translator: CLAYOS contributors <clayos@clayos.example>\n"
+"Language-Team: Arabic\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
+
+msgid "CLAYOS Family"
+msgstr "عائلة كلاي أو إس"
+
+msgid "Your children's accounts and settings"
+msgstr "حسابات أطفالك وإعداداتهم"
+
+msgid "Children"
+msgstr "الأطفال"
+
+msgid "Add a child"
+msgstr "أضف طفلاً"
+
+msgid "No children yet."
+msgstr "لا يوجد أطفال بعد."
+
+msgid "Pick a child to see their settings."
+msgstr "اختر طفلاً لعرض إعداداته."
+
+msgid "Age group"
+msgstr "الفئة العمرية"
+
+msgid "Language"
+msgstr "اللغة"
+
+msgid "English"
+msgstr "الإنجليزية"
+
+msgid "Arabic"
+msgstr "العربية"
+
+msgid "The internet"
+msgstr "الإنترنت"
+
+msgid "on"
+msgstr "مفعّل"
+
+msgid "filtered"
+msgstr "مُرشَّح"
+
+msgid "off"
+msgstr "موقوف"
+
+msgid "Installing software"
+msgstr "تثبيت البرامج"
+
+msgid "The terminal"
+msgstr "سطر الأوامر"
+
+msgid "AI"
+msgstr "الذكاء الاصطناعي"
+
+msgid "local only"
+msgstr "المحلي فقط"
+
+msgid "remote allowed"
+msgstr "يُسمح بالخدمات البعيدة"
+
+msgid "no"
+msgstr "لا"
+
+msgid "yes"
+msgstr "نعم"
+
+msgid "Screen time"
+msgstr "وقت الشاشة"
+
+msgid "30 minutes"
+msgstr "30 دقيقة"
+
+msgid "an hour"
+msgstr "ساعة"
+
+msgid "two hours"
+msgstr "ساعتان"
+
+msgid "four hours"
+msgstr "أربع ساعات"
+
+msgid "unlimited"
+msgstr "بلا حد"
+
+msgid "Show their progress"
+msgstr "اعرض تقدّمهم"
+
+msgid "Add"
+msgstr "أضف"
+
+msgid "Cancel"
+msgstr "إلغاء"
+
+msgid "the child's name"
+msgstr "اسم الطفل"
+
+msgid "the child's password"
+msgstr "كلمة مرور الطفل"
+
+msgid "A child needs a name."
+msgstr "الطفل يحتاج إلى اسم."
+
+msgid "%s was added."
+msgstr "تمت إضافة %s."
+
+msgid "The setting was changed, and the system now enforces it."
+msgstr "تم تغيير الإعداد، ويطبّقه النظام الآن."
+
+msgid "No progress yet."
+msgstr "لا يوجد تقدّم بعد."
+
+msgid "Progress: %s"
+msgstr "التقدّم: %s"
+
+msgid "The AI setting is stored now. The network rule that keeps \"local only\" local arrives in a later release."
+msgstr "يُخزَّن إعداد الذكاء الاصطناعي الآن. أما قاعدة الشبكة التي تُبقي «المحلي فقط» محليًا فتصل في إصدار لاحق."
+msgid "The app could not restart in the chosen language: {error}"
+msgstr "تعذّر على التطبيق أن يعيد التشغيل باللغة المختارة: {error}"
