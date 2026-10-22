@@ -15,7 +15,8 @@ Depends: gcompris-qt, gcompris-qt-data,
          kbruch,
          kgeography, kgeography-data
 Recommends: thonny,
-            marble, marble-data
+            marble, marble-data,
+            kiwix
 Description: Curated learning apps for CLAYOS, age-grouped with Arabic support
  This meta-package pulls in the best existing learning applications from
  Debian trixie, curated for Arabic/English bilingual use and grouped by
