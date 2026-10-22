@@ -908,9 +908,11 @@ except Exception:
 		echo 1 >/sys/class/tty/tty0/active 2>/dev/null || true
 	fi
 	if [ -n "$greeter_sid" ]; then
-		loginctl activate "$greeter_sid" >/dev/null 2>&1 && \
-			diag "the greeter again" "$greeter_sid is the foreground session" || \
+		if loginctl activate "$greeter_sid" >/dev/null 2>&1; then
+			diag "the greeter again" "$greeter_sid is the foreground session"
+		else
 			diag "the greeter again" "the greeter $greeter_sid could NOT be made active: $(loginctl activate "$greeter_sid" 2>&1 | tr '\n' ' ' | cut -c1-60)"
+		fi
 	fi
 	diag "the foreground VT now" "$(cat /sys/class/tty/tty0/active 2>/dev/null || echo UNKNOWN)"
 
