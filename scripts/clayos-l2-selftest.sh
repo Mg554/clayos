@@ -787,15 +787,26 @@ except Exception:
 	# --- the child cannot run the helper ---------------------------------------------------
 	# The helper is reached through pkexec, and polkit asks whether the CALLER may run
 	# it. A child is not in the sudo group, so the answer is no.
+	#
+	# AND THE DIRECT PATH IS ASKED TOO. polkit is the FIRST lock on the door and
+	# the helper's own "is the caller a parent" is the SECOND; a child who runs
+	# the helper directly runs the second lock without ever reaching the first,
+	# so BOTH paths are measured, and the check fails if EITHER lets the child
+	# through. A check that only asked pkexec would never notice a helper whose
+	# own lock was gone -- which is exactly the failure the mutation
+	# child-can-use-the-helper is about.
 	child_helper=$(as_child "$STRICT" pkexec /usr/libexec/clayos-family/helper --family list 2>&1)
 	child_helper_rc=$?
-	emit "DIAG the child's attempt to use the helper :: $(printf '%s' "$child_helper" | tr '\n' ' ' | cut -c1-140)"
-	if [ "$child_helper_rc" -ne 0 ]; then
+	child_helper_direct=$(as_child "$STRICT" /usr/libexec/clayos-family/helper --family list 2>&1)
+	child_helper_direct_rc=$?
+	emit "DIAG the child's attempt to use the helper :: $(printf '%s' "$child_helper" | tr '\n' ' ' | cut -c1-110)"
+	emit "DIAG the child's direct call to the helper :: $(printf '%s' "$child_helper_direct" | tr '\n' ' ' | cut -c1-110)"
+	if [ "$child_helper_rc" -ne 0 ] && [ "$child_helper_direct_rc" -ne 0 ]; then
 		check "a child cannot run the helper" 0 \
-			"pkexec refused it (rc=$child_helper_rc): $(printf '%s' "$child_helper" | tr '\n' ' ' | cut -c1-80)"
+			"pkexec refused it (rc=$child_helper_rc), and the helper itself refused the direct call (rc=$child_helper_direct_rc): $(printf '%s' "$child_helper_direct" | tr '\n' ' ' | cut -c1-70)"
 	else
 		check "a child cannot run the helper" 1 \
-			"$STRICT ran the helper, which no child may do"
+			"$STRICT reached the helper (pkexec rc=$child_helper_rc, direct rc=$child_helper_direct_rc), which no child may do"
 	fi
 
 	# --- the helper refuses the wrong users --------------------------------------------------
