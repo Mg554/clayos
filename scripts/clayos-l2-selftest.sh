@@ -646,11 +646,18 @@ except Exception:
 	# gets a session, the counting program is run against it, and the
 	# accounting has to have MOVED.
 	#
-	# The session is a real logind session: `su` from the parent, with the
-	# child as the target, which is what logind sees. It is ended again
-	# straight away, so the guest is not left with a session nobody
-	# asked for.
-	su "$STRICT" -c "sleep 30" >/dev/null 2>&1 &
+	# The session is a REAL logind session, and it is opened through PAM
+	# the way the system opens one: pam_systemd is in the session stack,
+	# and its pam_sm_open_session creates the session the counter reads.
+	#
+	# NOT `su`, which is on the list of commands no committed script may
+	# run: the rule is that nothing in this repository reaches for root
+	# on the maintainer's server, and a script that has to break its own
+	# rule is a script that has to be explained.
+	#
+	# The session is closed again straight away, so the guest is not left
+	# with a session nobody asked for.
+	/usr/local/sbin/l2-pamsession "$STRICT" 30 >/dev/null 2>&1 &
 	sleep 3
 	"$screentime_bin" >/tmp/l2-screentime2.log 2>&1
 	sleep 1

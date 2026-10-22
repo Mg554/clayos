@@ -32,6 +32,7 @@ command line has.
 from __future__ import annotations
 
 import gettext
+import json
 import os
 import subprocess
 import sys
@@ -55,6 +56,13 @@ LOCALE_DIR = "/usr/share/locale"
 
 #: The languages the app speaks.
 LANGUAGES = ("en", "ar")
+
+#: The names of the text directions, as the gate reads them.
+DIRECTION_NAMES = {
+    Gtk.TextDirection.NONE: "none",
+    Gtk.TextDirection.LTR: "ltr",
+    Gtk.TextDirection.RTL: "rtl",
+}
 
 #: The colours, with the reason they are what they are.
 #:
@@ -157,6 +165,12 @@ class FamilyApp(Gtk.Application):
         )
         self._forced_language = language
         self._language = language or environment_language()
+        # The environment may ask for a language too, and it is what the
+        # RESTART uses: the new process is told which language to open in.
+        if not self._forced_language:
+            self._forced_language = os.environ.get("CLAYOS_FAMILY_LANGUAGE") or None
+            if self._forced_language in LANGUAGES:
+                self._language = self._forced_language
         self._trans = translation(self._language)
         self._backend = Backend()
         self._window: Optional[Gtk.ApplicationWindow] = None
@@ -165,6 +179,7 @@ class FamilyApp(Gtk.Application):
         self._status_label: Optional[Gtk.Label] = None
         self._selected: Optional[str] = None
         self._settings_box: Optional[Gtk.Box] = None
+        self._kids: List[str] = []
 
     def _(self, message: str) -> str:
         """A translated string."""
@@ -201,6 +216,10 @@ class FamilyApp(Gtk.Application):
         window.connect("close-request", self._on_close_request)
         self._reload()
         window.present()
+        # The dump is written on a timer, because the window has to have
+        # been LAID OUT before its measurements mean anything: a dump of a
+        # window with no size says nothing.
+        GLib.timeout_add(200, self._write_dump)
 
     def _build_header(self) -> Gtk.Box:
         """The header: the title."""
@@ -296,18 +315,140 @@ class FamilyApp(Gtk.Application):
             else Gtk.TextDirection.LTR
         )
 
+    # -- the layout dump ------------------------------------------------------------
+
+    def _write_dump(self) -> bool:
+        """Write what the app measured, as JSON, for the gate to read.
+
+        The file is ``<CLAYOS_FAMILY_TEST_DUMP>.<language>.json``: one file
+        per language, so the English run and the Arabic run can both be on
+        the machine at once.
+
+        The dump is PRIVATE, and it is created with that mode AT CREATION
+        and not with a chmod afterwards: it carries the parent's view of
+        the children -- their names, their groups and their settings -- and
+        a file that exists for a moment at 0644 is readable by everybody
+        for that moment.
+
+        The same lesson as L1's dump: the file is written to a temporary
+        name and RENAMED into place, so a reader never reads half a dump.
+        """
+        base = os.environ.get("CLAYOS_FAMILY_TEST_DUMP")
+        if not base:
+            return GLib.SOURCE_REMOVE
+        if self._window is None or self._window.get_width() <= 0:
+            # A WINDOW THAT HAS NOT BEEN LAID OUT YET has no size, and a
+            # dump of it says nothing.
+            return GLib.SOURCE_CONTINUE
+        target = "%s.%s.json" % (base, self._language)
+        temporary = target + ".tmp"
+        try:
+            payload = json.dumps(
+                self._dump_data(), ensure_ascii=False, indent=1, sort_keys=True
+            )
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            handle = os.open(
+                temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+            )
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+                stream.write("\n")
+            os.replace(temporary, target)
+        except OSError:
+            pass
+        return GLib.SOURCE_CONTINUE
+
+    def _position_in_window(self, widget) -> Optional[Dict[str, int]]:
+        """Where a widget is, in the window's own coordinates."""
+        if self._window is None:
+            return None
+        try:
+            result = widget.compute_bounds(self._window)
+        except (TypeError, ValueError):
+            return None
+        try:
+            ok, rect = result
+        except (TypeError, ValueError):
+            return None
+        if not ok or rect is None:
+            return None
+        try:
+            return {
+                "x": int(rect.origin.x),
+                "y": int(rect.origin.y),
+                "width": int(rect.size.width),
+                "height": int(rect.size.height),
+            }
+        except AttributeError:
+            return None
+
+    def _dump_data(self) -> Dict[str, object]:
+        """Everything the gate needs to check the app, and nothing else."""
+        window = self._window
+        direction = Gtk.TextDirection.NONE
+        if window is not None:
+            direction = window.get_direction()
+        layout: Dict[str, object] = {}
+        if window is not None:
+            layout["window"] = {
+                "x": 0,
+                "y": 0,
+                "width": int(window.get_width()),
+                "height": int(window.get_height()),
+            }
+        if self._kids_box is not None:
+            layout["kids"] = self._position_in_window(self._kids_box)
+        if self._settings_box is not None:
+            layout["settings"] = self._position_in_window(self._settings_box)
+        kids = []
+        for user in self._kids:
+            policy = self._backend.policies.get(user)
+            if policy is None:
+                continue
+            kids.append(
+                {
+                    "user": user,
+                    "group": policy.group,
+                    "group_name": policy_module.group_by_id(policy.group).name(
+                        self._language
+                    ),
+                    "internet": policy.internet,
+                    "software": policy.software,
+                    "terminal": policy.terminal,
+                    "screen_time": policy.screen_time,
+                    "ai": policy.ai,
+                }
+            )
+        return {
+            "direction": DIRECTION_NAMES.get(direction, "unknown"),
+            "language": self._language,
+            "window_title": self._window.get_title() if self._window else "",
+            "layout": layout,
+            "kids": kids,
+            "generation": int(os.environ.get("CLAYOS_FAMILY_GENERATION", "0") or 0),
+        }
+
     def _apply_direction(self, widget, direction) -> None:
         """Set the direction on this widget AND on everything under it.
 
         ONE decision, applied in one pass. GTK 4 does not inherit the
         direction from the parent widget, so setting it on the window
         alone leaves the tree laid out left to right.
+
+        THE WALK USES get_next_sibling, NOT get_next_child. A widget's
+        CHILDREN are its children and a widget's SIBLINGS are the
+        widgets next to it, and the walk needs the siblings: a box with
+        three labels has three children, and each of them has to be
+        visited.
         """
         widget.set_direction(direction)
         child = widget.get_first_child()
         while child is not None:
             self._apply_direction(child, direction)
-            child = child.get_next_child()
+            child = child.get_next_sibling()
 
     # -- the children --------------------------------------------------------------
 
@@ -326,6 +467,7 @@ class FamilyApp(Gtk.Application):
             self._set_status(str(exc))
             return
         kids = self._backend.kids()
+        self._kids = list(kids)
         if not kids:
             empty = Gtk.Label(label=self._("No children yet."))
             empty.set_xalign(0.0)
@@ -633,9 +775,21 @@ class FamilyApp(Gtk.Application):
         self._restart(language)
 
     def _restart(self, language: str) -> None:
-        """Start the app again, in the new language."""
+        """Start the app again, in the new language.
+
+        A NEW PROCESS, not a re-exec: a re-exec would hand the new
+        process the Wayland connection of the old one, and the old
+        window would be gone while the new one draws on a connection the
+        compositor has already seen closed.
+        """
         environment = dict(os.environ)
         environment["CLAYOS_FAMILY_LANGUAGE"] = language
+        try:
+            environment["CLAYOS_FAMILY_GENERATION"] = str(
+                int(environment.get("CLAYOS_FAMILY_GENERATION", "0") or 0) + 1
+            )
+        except ValueError:
+            environment["CLAYOS_FAMILY_GENERATION"] = "1"
         try:
             argv = [sys.executable, "-m", "clayos_family.app"] + list(sys.argv[1:])
             subprocess.Popen(argv, env=environment, close_fds=True)

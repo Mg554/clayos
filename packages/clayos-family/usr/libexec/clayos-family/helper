@@ -1024,6 +1024,11 @@ def command_remove(arguments) -> Dict[str, object]:
         refuse("this helper does not manage %r" % user)
     policy = policies[user]
 
+    # EVERY app the child's ACLs were set on, and not only the ones the
+    # policy NAMES: apply_apps sets the permission on every app in the
+    # list, so every app in the list has to have it taken away again.
+    # Clearing only the named ones would leave the permission off on an
+    # app the child is allowed, which is the child's own doing undone.
     clear_apps(policy, catalogue_ids(list(policy.apps.keys())))
     clear_terminal(policy)
     try:

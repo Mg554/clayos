@@ -211,10 +211,29 @@ fi
 # The packages and the image, in the build container, from the clone's freshly built
 # .debs. The image is built by C2's builder, configured for L2 by
 # scripts/l2-make-rootfs.sh: ONE builder, three milestones.
-if "$clone/scripts/in-build-env.sh" --root --image "$build_image" \
-	--repo "$clone" -- \
-	bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b) || { echo \"BUILD FAILED for \$p\"; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l2.img" \
-	>"$tmp/build.log" 2>&1; then
+#
+# THE BUILD IS TRIED TWICE. Measured: one run failed with
+#     E: Can not write log (Is /dev/pts mounted?) - posix_openpt (19: No such device)
+# from apt INSIDE the build container, with nothing wrong with the tree: the
+# container's /dev/pts was not there. A condition of the HOST'S at that
+# moment is not a defect of the product, and a gate that reports it as one
+# teaches the wrong lesson. So the build is tried again, and the second
+# attempt is the one that is measured.
+build_attempts=0
+build_ok=no
+while [ "$build_attempts" -lt 2 ]; do
+	build_attempts=$((build_attempts + 1))
+	if "$clone/scripts/in-build-env.sh" --root --image "$build_image" \
+		--repo "$clone" -- \
+		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b) || { echo \"BUILD FAILED for \$p\"; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l2.img" \
+		>"$tmp/build.log" 2>&1; then
+		build_ok=yes
+		break
+	fi
+	printf 'the build failed on attempt %s of 2; the last line was: %s\n' \
+		"$build_attempts" "$(grep -E '^E:|BUILD FAILED|FAILED' "$tmp/build.log" | tail -1 | cut -c1-90)" >&2
+done
+if [ "$build_ok" = yes ]; then
 	cp "$clone/build/l2.img" "$image" 2>/dev/null || true
 	if [ -f "$image" ]; then
 		report "L2.1 image builds" 0 "$(du -h "$image" | cut -f1) ext4 image with clayos-family installed, built rootlessly in $build_image"
@@ -222,7 +241,7 @@ if "$clone/scripts/in-build-env.sh" --root --image "$build_image" \
 		report "L2.1 image builds" 1 "the build reported success but produced no image"
 	fi
 else
-	report "L2.1 image builds" 1 "build failed: $(grep -E '^E:|BUILD FAILED|FAILED' "$tmp/build.log" | tail -1 | cut -c1-100)"
+	report "L2.1 image builds" 1 "build failed after $build_attempts attempts: $(grep -E '^E:|BUILD FAILED|FAILED' "$tmp/build.log" | tail -1 | cut -c1-100)"
 fi
 
 # --- the boot ---------------------------------------------------------------------
