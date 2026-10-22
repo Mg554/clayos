@@ -420,7 +420,7 @@ if [ ! -f "$image" ] || [ ! -d "$tree" ]; then
 	dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
 	build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
 	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
-		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || exit 1; done && mkdir -p /clayos/build && /clayos/scripts/l1-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l1.img" \
+		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || exit 1; done && mkdir -p /clayos/build && /clayos/scripts/l1-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l1.img" \
 		>"$work_root/l1mutation/build.log" 2>&1; then
 		printf 'the build failed; the mutations cannot run\n'
 		tail -5 "$work_root/l1mutation/build.log"

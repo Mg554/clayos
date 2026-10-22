@@ -23,7 +23,7 @@ export LC_ALL=C
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
-export CLAYOS_ROOTFS_PACKAGES="clayos-base clayos-desktop clayos-desktop-config clayos-learn clayos-learn-hub"
+export CLAYOS_ROOTFS_PACKAGES="clayos-base clayos-desktop clayos-desktop-config clayos-learn clayos-learn-hub clayos-family"
 export CLAYOS_ROOTFS_SELFTEST="clayos-l1-selftest"
 export CLAYOS_ROOTFS_FIXTURES="jq gettext"
 export CLAYOS_ROOTFS_EXTRA_SCRIPTS="l1-dump-check.py"
