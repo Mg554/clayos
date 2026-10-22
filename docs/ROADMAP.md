@@ -32,7 +32,7 @@ build agent, and neither may be designed around for convenience.
 | C1 | meta-packages `clayos-base`, `clayos-desktop`, `clayos-server`, `clayos-learn` | `scripts/verify-c1.sh` | **done — 31/31 at `7b8db83`, accepted by the supervisor 2026-10-18** |
 | C2 | desktop profile (sway, waybar, foot, greetd, PipeWire, NetworkManager; Wi-Fi tested in QEMU with `mac80211_hwsim` + `hostapd`) | `scripts/verify-c2.sh` | **done — 58/58 at `1a97c5d`, accepted by the supervisor 2026-10-21** |
 | L1 | Learn hub: bilingual launcher by age group, Arabic fonts, RTL, per-user progress store | `scripts/verify-l1.sh` | **done — 64/64 at `eafeb06`, accepted by the supervisor 2026-10-21** |
-| L2 | Family app (GUI, then TUI): kid accounts, per-child toggles | `TBD` — planned `scripts/verify-l2.sh` | not started |
+| L2 | Family app (GUI, then TUI): kid accounts, per-child toggles | `scripts/verify-l2.sh` | **in progress** |
 | L3 | Best existing apps, age-grouped, Arabic/RTL gaps fixed | `TBD` — planned `scripts/verify-l3.sh` | not started |
 | L4 | Linux Quest (story) + Linux lessons (course) | `TBD` — planned `scripts/verify-l4.sh` | not started |
 | L5 | Islamic suite: Quran, prayer times, Hijri, kids' games | `TBD` — planned `scripts/verify-l5.sh` | not started |
@@ -102,6 +102,35 @@ scripts/verify-c1.sh
 | C1.4 | each profile installs into a fresh `debian:trixie` container with every dependency resolved from the real archive | an unresolvable dependency, a dependency policy that has to be worked around, or a size that grows without being noticed |
 | C1.5 | `apt-get autoremove --purge` restores the container's dpkg state exactly | a meta-package that took a package with it, or left one behind |
 | C1.6 | docker safety, unchanged from C0 | the user's own containers being touched |
+
+## L2 — The Family app, in detail
+
+What it delivers: the package `clayos-family`, pulled in by `clayos-learn`. A kid is a
+NORMAL Linux account the parent creates in the app, with an age group and a language. The
+parent's choices live in `/etc/clayos/family/kids.d/<user>.json`, and EVERY change goes
+through ONE root helper, reached through `pkexec` and a polkit action. The GUI and the CLI
+are two faces of ONE backend, so the command line can do everything the window can.
+
+The point of the milestone is that a toggle is ENFORCED BY THE SYSTEM, not by hiding an
+icon. So each toggle has a mechanism that does not need the hub, the GUI or the CLI to be
+running.
+
+| toggle | values | what enforces it |
+|---|---|---|
+| each app | allowed / blocked | a POSIX ACL on the app's executable for that user, and the hub hides it |
+| the internet | on / filtered / off | an `nftables` table, by the user's uid |
+| installing software | no / yes | a polkit rule that denies PackageKit to that user |
+| the terminal | no / yes | an ACL on every installed terminal emulator, and no shell on the text consoles |
+| screen time | minutes per day, or unlimited | a root systemd timer that counts the session and ends it at the limit |
+| the AI | off / local only / remote allowed | stored and exposed by the API now; the NETWORK enforcement arrives in L6, and the UI says so |
+
+```sh
+scripts/verify-l2.sh
+```
+
+The gate boots the image and measures the enforcement from INSIDE it: a parent and two kids,
+one strict and one permissive, and for EVERY toggle the forbidden action as the strict kid
+is blocked, the same action as the permissive kid works, and the parent is unaffected.
 
 ## Ground rules for every milestone
 
