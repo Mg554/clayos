@@ -216,7 +216,15 @@ print("MUTATION: the helper will manage anybody", file=sys.stderr)
 PYEOF
 		echo "the helper refuses to manage root"
 		echo "the helper refuses to manage clayos"
-		echo "the helper refuses to manage nosuchuser"
+		# NOT "nosuchuser": a name that is not a user at all is still
+		# refused when the helper's own check is gone, because setfacl
+		# cannot put a name that does not exist into an ACL (measured:
+		# "the ACL on /bin/true could not be set: setfacl: Option -m:
+		# ... invalid user"), and the exit status says it refused. That
+		# is defence in depth and not the helper's judgement, so the
+		# check the mutation must break is the one about an account that
+		# EXISTS and is not a kid: clayos-notakid.
+		echo "the helper refuses to manage clayos-notakid"
 		;;
 	removal-leaves-the-rules)
 		# Removing a child's policy does NOT remove the rules that child

@@ -894,7 +894,22 @@ except Exception:
 	# --- the helper refuses the wrong users --------------------------------------------------
 	# Run as root, so the REFUSAL is the helper's own and not polkit's: the helper has
 	# to refuse root, the parent and an unknown user, whatever polkit said.
-	for target in root "$PARENT" nosuchuser; do
+	#
+	# AND A REAL ACCOUNT THAT IS NOT A KID. "nosuchuser" is a name that
+	# is not a user at all, and a helper that has lost its own check is
+	# still stopped by the machine: setfacl cannot put a name that does
+	# not exist into an ACL (measured, mutation helper-manages-anyone:
+	# "the ACL on /bin/true could not be set: setfacl: Option -m: ...
+	# invalid user"), and the helper's exit status says it refused.
+	# That is defence in depth, and it is NOT what the check is for: the
+	# check is about the helper's own judgement about an ACCOUNT it could
+	# perfectly well manage. So the fixture user is a real account, with
+	# a real uid, that the helper never made a policy for -- and THAT is
+	# the one the helper must refuse.
+	if ! id -u clayos-notakid >/dev/null 2>&1; then
+		useradd -m -s /bin/bash clayos-notakid >/tmp/l2-notakid.log 2>&1 || true
+	fi
+	for target in root "$PARENT" nosuchuser clayos-notakid; do
 		out=$(/usr/libexec/clayos-family/helper --family set "$target" internet off 2>&1)
 		rc=$?
 		if [ "$rc" -ne 0 ]; then
