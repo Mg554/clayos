@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -71,19 +72,36 @@ def state_path(user: str) -> str:
 
 
 def read_state(user: str) -> Dict[str, object]:
-    """The accounting for this kid, read from the disk."""
+    """The accounting for this kid, read from the disk.
+
+    A MISSING FILE IS AN EMPTY ACCOUNTING, AND NOT ONE FOR TODAY.
+
+    The date matters: the state carries the day it belongs to, and a day
+    that is not today starts again at zero. So a missing file must NOT
+    claim to be today's -- it claims to be no day at all, and the caller
+    writes the file with today's date. Returning today's date here was
+    the bug that made the counting program write NOTHING, EVER: the
+    "a new day" branch compared the state's date with today, found them
+    equal, and did not write the file that the counting depends on.
+    """
     try:
         with open(state_path(user), "r", encoding="utf-8") as handle:
             state = json.load(handle)
         if not isinstance(state, dict):
-            return {"date": today(), "seconds": 0}
+            return {"date": "", "seconds": 0, "counted_active": 0}
         return state
     except (OSError, ValueError):
-        return {"date": today(), "seconds": 0}
+        return {"date": "", "seconds": 0, "counted_active": 0}
 
 
 def write_state(user: str, state: Dict[str, object]) -> None:
-    """Write the accounting for this kid."""
+    """Write the accounting for this kid.
+
+    A failure to write is REPORTED and not swallowed. The accounting is
+    the whole of the screen time: a program that cannot write it is a
+    program that does not count, and a silent failure there is a child's
+    limit that is never reached.
+    """
     try:
         os.makedirs(STATE_DIR, exist_ok=True)
         path = state_path(user)
@@ -93,8 +111,11 @@ def write_state(user: str, state: Dict[str, object]) -> None:
             handle.write("\n")
         os.replace(temporary, path)
         os.chmod(path, 0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        sys.stderr.write(
+            "clayos-family: the screen time of %s could not be written: %s\n"
+            % (user, exc)
+        )
 
 
 def active_seconds(user: str) -> int:
@@ -115,7 +136,15 @@ def active_seconds(user: str) -> int:
 
 
 def sessions_of(user: str) -> List[str]:
-    """The ids of this kid's sessions, as logind has them."""
+    """The ids of this kid's sessions, as logind has them.
+
+    ``loginctl`` is not installed everywhere, and a counting program
+    that dies because a tool is missing counts nothing and keeps no
+    record. So a missing tool is an empty list of sessions, which is
+    "no time used", and the accounting is still written.
+    """
+    if shutil.which("loginctl") is None:
+        return []
     result = subprocess.run(
         ["loginctl", "show-user", user, "--property=Sessions", "--value"],
         capture_output=True,
@@ -213,8 +242,13 @@ def check_kid(user: str, kid) -> None:
 
     state = read_state(user)
     if state.get("date") != today():
-        # A NEW DAY: the count starts again.
-        state = {"date": today(), "seconds": 0}
+        # A NEW DAY: the count starts again. And the file is written
+        # RIGHT NOW, before anything is counted, so that the accounting
+        # exists even if the counting itself cannot be done: a kid with a
+        # limit and no accounting file is a kid whose day would start
+        # from nothing, and the day is what the limit is measured
+        # against.
+        state = {"date": today(), "seconds": 0, "counted_active": 0}
         write_state(user, state)
 
     limit_seconds = minutes * 60

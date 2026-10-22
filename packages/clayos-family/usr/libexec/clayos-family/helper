@@ -87,6 +87,19 @@ POLKIT_RULES = "/etc/polkit-1/rules.d/50-clayos-family.rules"
 #: The name of the pam_access file the helper writes.
 PAM_ACCESS_FILE = "/etc/security/access.d/50-clayos-family.conf"
 
+#: The PAM stack of the TEXT CONSOLES, and the file the helper adds its
+#: block to.
+PAM_LOGIN_FILE = "/etc/pam.d/login"
+
+#: The block the helper adds to the login stack. It is marked so that the
+#: helper can find it again and replace it, and so that a reader of the
+#: file can see where it came from.
+PAM_ACCESS_MARKER = "# CLAYOS Family: the children who may not have a shell on the text consoles."
+PAM_ACCESS_BLOCK = (
+    "%s\n"
+    "account    required       pam_access.so\n" % PAM_ACCESS_MARKER
+)
+
 #: Where the screen-time accounting lives. It is on disk, so it
 #: survives a reboot, and it is per kid.
 SCREEN_TIME_DIR = "/var/lib/clayos-family/screentime"
@@ -168,17 +181,20 @@ def is_admin(uid: int) -> bool:
     ``auth_admin_keep`` already is.
     """
     try:
-        groups = [g.gr_gid for g in grp.getgrall()]
-    except Exception:
-        return False
-    try:
         sudo_gid = grp.getgrnam("sudo").gr_gid
     except KeyError:
         return False
     try:
-        return sudo_gid in os.getgrouplist(pwd.getpwuid(uid).pw_name)
+        entry = pwd.getpwuid(uid)
     except KeyError:
         return False
+    # os.getgrouplist takes the user's NAME and their PRIMARY gid, and
+    # returns every group they are in.
+    try:
+        groups = os.getgrouplist(entry.pw_name, entry.pw_gid)
+    except (OSError, TypeError):
+        return False
+    return sudo_gid in groups
 
 
 def require_admin() -> None:
@@ -293,21 +309,50 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
     things happened in, and the gate checks that removing a kid leaves
     no rule behind -- which is only a simple thing to check if the rules
     are a function of the policies and nothing else.
+
+    THE SYNTAX, MEASURED. A set's members go in an ``elements = { ... }``
+    list:
+
+        set internet_off {
+            type uid
+            elements = { 1000 }
+        }
+
+    and NOT as bare lines after the type. The bare form is a SYNTAX
+    ERROR -- "syntax error, unexpected number" -- and the whole
+    ruleset is refused by nft if ONE of its lines is wrong, and a
+    ruleset that is refused leaves NO table at all, so the syntax here
+    is worth a measurement rather than a guess.
     """
+    off = [
+        uid_of(user)
+        for user in sorted(policies)
+        if policies[user].internet == "off"
+    ]
+    filtered = [
+        (user, uid_of(user))
+        for user in sorted(policies)
+        if policies[user].internet == "filtered"
+    ]
     lines: List[str] = [
         "table inet %s {" % NFT_TABLE,
         "    set %s {" % NFT_SET_INTERNET_OFF,
-        "        type uid;",
+        "        type uid",
     ]
-    for user in sorted(policies):
-        if policies[user].internet == "off":
-            lines.append("        %s," % uid_of(user))
+    # AN EMPTY SET HAS NO elements LINE AT ALL. "elements = { }" is a
+    # syntax error -- "unexpected '}'" -- and one bad line means nft
+    # refuses the WHOLE ruleset, which means no table at all, which
+    # means the child's internet is not filtered. So an empty set is
+    # written with no members line.
+    if off:
+        lines.append("        elements = { %s }" % " ".join(str(uid) for uid in off))
     lines.append("    }")
     lines.append("    set %s {" % NFT_SET_INTERNET_FILTERED)
-    lines.append("        type uid;")
-    for user in sorted(policies):
-        if policies[user].internet == "filtered":
-            lines.append("        %s," % uid_of(user))
+    lines.append("        type uid")
+    if filtered:
+        lines.append(
+            "        elements = { %s }" % " ".join(str(uid) for _u, uid in filtered)
+        )
     lines.append("    }")
     lines.append("    chain output {")
     lines.append("        type filter hook output priority 0; policy accept;")
@@ -322,26 +367,18 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
     # chose, and no other DNS and no DNS-over-TLS may leave. The
     # redirect is done in the output chain, so it applies to the
     # kid's own queries and to nobody else's.
-    for user in sorted(policies):
-        kid = policies[user]
-        if kid.internet != "filtered":
-            continue
-        resolver = kid.resolver
+    for user, uid in filtered:
         lines.append(
-            "        meta skuid %s udp dport 53 counter redirect to :53 "
-            "comment \"clayos-family: dns for %s\"" % (uid_of(user), user)
+            "        meta skuid %d udp dport 53 counter redirect to :53 "
+            "comment \"clayos-family: dns for %s\"" % (uid, user)
         )
         lines.append(
-            "        meta skuid %s tcp dport 853 counter drop "
-            "comment \"clayos-family: no DNS-over-TLS for %s\"" % (uid_of(user), user)
+            "        meta skuid %d tcp dport 853 counter drop "
+            "comment \"clayos-family: no DNS-over-TLS for %s\"" % (uid, user)
         )
         lines.append(
-            "        meta skuid %s udp dport 853 counter drop "
-            "comment \"clayos-family: no DNS-over-TLS for %s\"" % (uid_of(user), user)
-        )
-        lines.append(
-            "        meta skuid %s counter reject with icmp type port-unreachable "
-            "comment \"clayos-family: dns forced to %s\"" % (uid_of(user), resolver)
+            "        meta skuid %d udp dport 853 counter drop "
+            "comment \"clayos-family: no DNS-over-TLS for %s\"" % (uid, user)
         )
     lines.append("    }")
     lines.append("}")
@@ -498,24 +535,51 @@ def clear_apps(policy: Policy, catalogue_ids: List[str]) -> None:
 def apply_polkit(policies: Dict[str, Policy]) -> None:
     """Make the polkit rules match these policies.
 
-    The rule denies the PackageKit actions to the kids who may not
-    install software. The rule is BUILT WHOLE and replaced, so a kid
-    who was removed is not in it.
+    THE RULE DECIDES BOTH WAYS, and it has to.
+
+    PackageKit's OWN default for an install is ``auth_admin``: an
+    administrator may install. A child is not an administrator, so
+    PackageKit's default refuses the child whether or not the parent
+    wanted them to install anything. The permissive child would then be
+    refused for a reason that has nothing to do with the parent's
+    choice, and the permissive child's own setting would be measured as
+    a failure.
+
+    So the rule says what the parent CHOSE, for each child:
+
+      * ``software=no``  -> ``polkit.Result.NO``, which is polkit's "not
+        authorized": the install is refused, and there is no password
+        prompt to get past, because a child has no administrator
+        password to offer;
+      * ``software=yes`` -> ``polkit.Result.YES``: the parent's choice
+        is that this child may install, and the parent's choice is what
+        decides.
+
+    The rule is BUILT WHOLE and replaced, so a child who was removed is
+    not in it.
     """
-    denied = sorted(
-        user for user, kid in policies.items() if kid.software == "no"
-    )
     lines = [
         "// Written by the CLAYOS Family helper. Do not edit: it is rewritten",
         "// every time a policy changes, and a change to it is not a change",
         "// to a policy.",
+        "//",
+        "// polkit.Result.NO is polkit's \"not authorized\": the action is",
+        "// refused. polkit.Result.YES is \"authorized\": the action is",
+        "// allowed. Both are needed, because PackageKit's own default for",
+        "// an install is auth_admin, and a child is not an administrator.",
         "polkit.addRule(function (action, subject) {",
         "    if (action.id.indexOf(\"org.freedesktop.packagekit\") === 0) {",
     ]
-    for user in denied:
-        lines.append(
-            "        if (subject.user === \"%s\") { return polkit.Result.NO; }" % user
-        )
+    for user in sorted(policies):
+        kid = policies[user]
+        if kid.software == "no":
+            lines.append(
+                "        if (subject.user === \"%s\") { return polkit.Result.NO; }" % user
+            )
+        else:
+            lines.append(
+                "        if (subject.user === \"%s\") { return polkit.Result.YES; }" % user
+            )
     lines.append("    }")
     lines.append("});")
     try:
@@ -552,14 +616,44 @@ def clear_terminal(policy: Policy) -> None:
 
 
 def apply_pam_access(policies: Dict[str, Policy]) -> None:
-    """Write the pam_access rules.
+    """Write the pam_access rules, and enable the module where it is needed.
 
     ``pam_access`` gives an account NO ACCESS when a rule denies it,
-    and the rule names the ORIGIN. A kid whose terminal is off is denied
-    on the text consoles -- ``tty2`` and up -- and NOT on the graphical
-    console, because the graphical session is how the child gets to the
-    learning apps at all. Denying the child everywhere would be
-    denying them the machine.
+    and the rule names the ORIGIN. For a LOCAL login the origin is the
+    TTY: the access table is scanned for the first entry that matches
+    the (user, tty) pair, and the permission decides whether the login
+    is accepted or refused.
+
+    So a kid whose terminal is off is denied on the text consoles --
+    ``tty2`` and up -- and NOT on the graphical console, because the
+    graphical session is how the child gets to the learning apps at all.
+    Denying the child everywhere would be denying them the machine.
+
+    THREE RULES OF pam_access, MEASURED, because they are not obvious
+    and getting one of them wrong denies the wrong people:
+
+      * NO RULES MEANS ALLOW. The module refuses a session only when a
+        rule MATCHES.
+      * FIRST MATCH WINS. The rules are scanned in order, so the DENY
+        for a child comes BEFORE any allow, or the allow wins and the
+        deny is never reached.
+      * THE ORIGIN IS THE TTY, AND ONLY A REAL TTY MATCHES. A rule
+        naming ``tty2`` does not match a session with no tty at all,
+        because the origin is then empty. So naming the text consoles
+        denies exactly the text consoles.
+
+    WHERE THE MODULE IS ENABLED MATTERS. ``pam_access`` is in no PAM
+    stack by default -- ``/etc/pam.d/login`` has the line commented
+    out. It is enabled HERE, in the login stack, which is the text
+    console's stack and nothing else's: putting it in
+    ``common-account`` would put it in every service's stack, including
+    ``su`` and ``sshd``, and ``common-account`` is a copy that
+    ``pam-auth-update`` manages, so an edit to it is an edit a package
+    upgrade can undo.
+
+    ``greetd``'s stack is ``@include login``, so the graphical login
+    goes through the same file -- and is not affected, because the rule
+    names the text consoles and the graphical session is on tty1.
     """
     denied = sorted(
         user for user, kid in policies.items() if kid.terminal == "no"
@@ -569,12 +663,17 @@ def apply_pam_access(policies: Dict[str, Policy]) -> None:
         "# every time a policy changes, and a change to it is not a change",
         "# to a policy.",
         "#",
-        "# The origin is the text consoles. The graphical console (tty1) is",
-        "# NOT denied, because that is where the child signs in to the",
-        "# learning apps.",
+        "# THE ORDER MATTERS: pam_access takes the FIRST rule that matches,",
+        "# so every DENY comes before the allow, or the allow would win and",
+        "# the deny would never be reached.",
+        "#",
+        "# The origin is the TTY, and only a session that HAS one of these",
+        "# consoles is refused. The graphical console (tty1) is not here:",
+        "# that is where the child signs in to the learning apps.",
     ]
     for user in denied:
         lines.append("-:%s:tty2 tty3 tty4 tty5 tty6" % user)
+    lines.append("+:ALL:ALL")
     try:
         os.makedirs(os.path.dirname(PAM_ACCESS_FILE), exist_ok=True)
         with open(PAM_ACCESS_FILE, "w", encoding="utf-8") as handle:
@@ -582,6 +681,81 @@ def apply_pam_access(policies: Dict[str, Policy]) -> None:
         os.chmod(PAM_ACCESS_FILE, 0o644)
     except OSError as exc:
         log("the pam_access rules could not be written: %s" % exc)
+    enable_pam_access()
+
+
+def enable_pam_access() -> None:
+    """Put ``pam_access`` in the login stack, once.
+
+    The file is a CONFFILE of the ``login`` package, so it is not
+    replaced: the helper adds its own marked block and leaves everything
+    else alone. On the next run the block is found and replaced, so the
+    helper does not add a second one.
+
+    THE BLOCK GOES WHERE THE COMMENTED-OUT LINE IS. The ``login``
+    package ships the line
+
+        # account  required       pam_access.so
+
+    commented out, with a comment above it saying the file replaces
+    /etc/login.access. That is the line the module was MEANT to go in,
+    so the helper puts its block there and the file reads the way its
+    own author intended.
+
+    A COMMENT IS NOT A CALL, and here that matters twice over: the
+    commented line must not be mistaken for the module being ENABLED
+    (which would make the helper decide that somebody else had done the
+    job and leave the module off), and the helper's own block must be
+    found again on the next run so that it is replaced and not
+    duplicated.
+
+    So the two questions are asked separately: is the module ACTIVE
+    (a line that is not a comment), and is our block there?
+    """
+    try:
+        with open(PAM_LOGIN_FILE, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as exc:
+        log("the PAM stack could not be read: %s" % exc)
+        return
+    active = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "pam_access.so" in stripped:
+            active = True
+            break
+    if active and PAM_ACCESS_MARKER not in text:
+        # Somebody else has enabled it already, in their own words.
+        # Leave their file alone.
+        return
+    # The old block, if any, goes; the new one goes in its place.
+    lines = text.splitlines(True)
+    out = []
+    skipping = False
+    for line in lines:
+        if PAM_ACCESS_MARKER in line:
+            skipping = True
+            continue
+        if skipping:
+            if "pam_access.so" in line:
+                skipping = False
+            continue
+        out.append(line)
+    text = "".join(out)
+    # The commented-out line the login package ships is the one the module
+    # was meant to go in.
+    marker = "# account  required       pam_access.so"
+    if marker in text:
+        text = text.replace(marker, PAM_ACCESS_BLOCK, 1)
+    else:
+        text = text.rstrip("\n") + "\n" + PAM_ACCESS_BLOCK
+    try:
+        with open(PAM_LOGIN_FILE, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError as exc:
+        log("the PAM stack could not be written: %s" % exc)
 
 
 # --- the screen time ----------------------------------------------------------------------
@@ -635,13 +809,20 @@ def reset_screen_time_if_new_day(user: str) -> Dict[str, object]:
 # --- the catalogue -------------------------------------------------------------------------
 
 
-def catalogue_ids() -> List[str]:
-    """The desktop ids of the apps the L1 catalogue knows about.
+def catalogue_ids(extra: Optional[List[str]] = None) -> List[str]:
+    """The desktop ids of the apps whose permissions can be set.
 
-    The family's app list is L1's catalogue PLUS the terminal
-    emulators, because the terminal is a thing a parent thinks about
-    separately from the learning apps. The catalogue is read from the
-    L1 module, so there is one list of apps and not two.
+    The family's app list is L1's catalogue PLUS the terminal emulators,
+    because the terminal is a thing a parent thinks about separately from
+    the learning apps. The catalogue is read from the L1 module, so there
+    is one list of apps and not two.
+
+    THE EXTRAS. A parent may name an app that is in neither list -- an
+    app they installed themselves, or one that a package added after the
+    catalogue was written. Those names come from the POLICY, and they
+    are in the list too: a setting that names an app and then does not
+    apply to that app is a setting that does not work, and the parent
+    would have no way of telling that from the app being broken.
     """
     ids: List[str] = []
     try:
@@ -655,6 +836,8 @@ def catalogue_ids() -> List[str]:
     for path in installed_terminals():
         name = os.path.basename(path)
         ids.append("%s.desktop" % name)
+    for name in extra or []:
+        ids.append(name)
     return sorted(set(ids))
 
 
@@ -841,7 +1024,7 @@ def command_remove(arguments) -> Dict[str, object]:
         refuse("this helper does not manage %r" % user)
     policy = policies[user]
 
-    clear_apps(policy, catalogue_ids())
+    clear_apps(policy, catalogue_ids(list(policy.apps.keys())))
     clear_terminal(policy)
     try:
         os.unlink(policy_module.policy_path(user))
@@ -902,8 +1085,15 @@ def apply_everything(policies: Dict[str, Policy]) -> None:
     The order matters a little: the app permissions are set per kid,
     and the rules that are shared (the firewall, the polkit rule, the
     pam_access file) are written from the policies that are left.
+
+    THE APPS EVERY POLICY NAMES are in the list, so that a setting
+    which names an app is applied to that app even when the app is in
+    neither the learning catalogue nor the terminal list.
     """
-    catalogue = catalogue_ids()
+    named: List[str] = []
+    for policy in policies.values():
+        named.extend(policy.apps.keys())
+    catalogue = catalogue_ids(named)
     for user in sorted(policies):
         policy = policies[user]
         apply_apps(policy, catalogue)
@@ -973,7 +1163,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         refuse("unknown command %r" % arguments.command)
 
     require_admin()
-    answer = arguments.func(arguments)
+    try:
+        answer = arguments.func(arguments)
+    except PolicyError as exc:
+        # A value that is not in the fixed set is REFUSED, and the refusal
+        # is a MESSAGE and not a traceback: the caller is a program, and a
+        # stack trace in its error output is noise it has to parse around.
+        refuse(str(exc))
     sys.stdout.write(json.dumps(answer, sort_keys=True) + "\n")
     return 0
 

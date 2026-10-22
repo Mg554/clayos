@@ -103,6 +103,42 @@ def print_report(report) -> None:
                      ", ".join("%s=%s" % (k, v) for k, v in sorted(counts.items()))))
 
 
+def read_password(kid: str, from_stdin: bool = False) -> str:
+    """The kid's password, from wherever it can be had.
+
+    FOUR PLACES, in this order:
+
+      * the ``--password`` option;
+      * the STANDARD INPUT, when ``--password-stdin`` says so, or when
+        the standard input is not a terminal. A script that creates a
+        child pipes the password in, and a terminal that cannot be read
+        is not a terminal: getpass would open /dev/tty, find nothing
+        there, and either hang or warn and return nothing. Measured in
+        the L2 gate: the child was never created, and every check that
+        depended on it failed for that reason and no other.
+      * the TERMINAL, asked for with the echo off, when there is one.
+
+    WHY ``--password-stdin`` EXISTS. The check "is the standard input a
+    terminal?" is not enough on its own: under a pseudo-terminal -- and
+    the gate runs the parent's commands under one, because pkexec's
+    textual agent needs a terminal to ask for the password on -- the
+    standard input IS a terminal, and the pipe is not seen at all. So a
+    caller that KNOWS it is piping the password in says so.
+
+    The password is never on a command line, in any of the four: a
+    command line is in the process list, and every account on the
+    machine can read that.
+    """
+    if from_stdin or not sys.stdin.isatty():
+        line = sys.stdin.readline()
+        if not line:
+            raise BackendError(
+                "no password was given: pass one with --password, or pipe it in"
+            )
+        return line.rstrip("\n").rstrip("\r")
+    return getpass.getpass("the password for %s: " % kid)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="clayos-family",
@@ -126,6 +162,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         default="",
         help="the kid's password. Omit it and you are asked, with the "
         "terminal not echoing what you type.",
+    )
+    adder.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="read the kid's password from the standard input. Use this when "
+        "the standard input is a pipe, and the password must not be on a "
+        "command line.",
     )
 
     setter = sub.add_parser("set", help="change one setting of one kid")
@@ -169,9 +212,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if arguments.command == "add":
             password = arguments.password
             if not password:
-                # Asked for with the terminal not echoing it, and never
-                # on a command line.
-                password = getpass.getpass("the password for %s: " % arguments.kid)
+                password = read_password(arguments.kid, arguments.password_stdin)
             backend.add(
                 arguments.kid,
                 group=arguments.group,
