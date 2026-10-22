@@ -168,6 +168,73 @@ class CatalogueTest(unittest.TestCase):
             validate_entry(an_entry(groups=["teenagers"]))
         self.assertIn("unknown group", str(caught.exception))
 
+    # -- the desktop id is a FILE NAME --------------------------------------------
+
+    def test_a_desktop_id_that_is_a_path_is_refused(self):
+        """An id with a directory part in it is not a file name.
+
+        The id is joined to the applications directory and opened, so an
+        id like ``../../etc/passwd.desktop`` names a file OUTSIDE that
+        directory.
+        """
+        for bad in (
+            "../../etc/passwd.desktop",
+            "../evil.desktop",
+            "subdir/app.desktop",
+            "/etc/app.desktop",
+            "dir\\app.desktop",
+        ):
+            with self.assertRaises(ValueError) as caught:
+                validate_entry(an_entry(desktop_id=bad))
+            self.assertIn("plain file name", str(caught.exception))
+
+    def test_a_desktop_id_that_is_a_dot_is_refused(self):
+        """``.`` and ``..`` are not file names, and a hidden one is not either."""
+        for bad in (".", "..", ".hidden.desktop"):
+            with self.assertRaises(ValueError) as caught:
+                validate_entry(an_entry(desktop_id=bad))
+            self.assertIn("plain file name", str(caught.exception))
+
+    def test_a_desktop_id_with_a_nul_byte_is_refused(self):
+        """A NUL byte truncates the name in the C library.
+
+        ``x.desktop\\0.json`` is one file to the kernel and another to
+        anything that reads the string, so it is refused.
+        """
+        with self.assertRaises(ValueError) as caught:
+            validate_entry(an_entry(desktop_id="evil.desktop\x00.json"))
+        self.assertIn("plain file name", str(caught.exception))
+
+    def test_a_desktop_id_with_spaces_around_it_is_refused(self):
+        """A name with whitespace around it is a name with a typo in it."""
+        with self.assertRaises(ValueError) as caught:
+            validate_entry(an_entry(desktop_id=" app.desktop "))
+        self.assertIn("plain file name", str(caught.exception))
+
+    def test_a_normal_desktop_id_is_accepted(self):
+        """The rule does not break the names that are actually used."""
+        for good in (
+            "org.example.App.desktop",
+            "gcompris.desktop",
+            "org.kde.gCompris.desktop",
+            "clayos-l1-test-app.desktop",
+        ):
+            entry = validate_entry(an_entry(desktop_id=good))
+            self.assertEqual(entry.desktop_id, good)
+
+    def test_an_entry_with_a_path_desktop_id_is_reported_and_skipped(self):
+        """The catalogue SKIPS such an entry, and says so."""
+        self.install_desktop("org.example.App.desktop")
+        self.write_entry("10-app.json", an_entry())
+        self.write_entry(
+            "20-traversal.json", an_entry(desktop_id="../../etc/passwd.desktop")
+        )
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(len(catalogue.entries), 1)
+        self.assertEqual(len(catalogue.errors), 1)
+        self.assertEqual(catalogue.errors[0][0], "20-traversal.json")
+        self.assertIn("plain file name", catalogue.errors[0][1])
+
     # -- the schema check -------------------------------------------------------
 
     def test_the_schema_check_reports_the_problems(self):

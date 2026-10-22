@@ -54,6 +54,11 @@ TEST_GROUP=little
 MISSING_DESKTOP=clayos-l1-absent.desktop
 MISSING_CATALOGUE=60-l1-not-installed.json
 MALFORMED_CATALOGUE=70-l1-malformed.json
+# A file whose desktop_id is a PATH rather than a file name. The id is
+# joined to the applications directory and opened, so "../../..." would
+# name a file outside that directory. The hub must report this entry and
+# skip it, exactly as it reports and skips any other bad file.
+TRAVERSAL_CATALOGUE=90-l1-traversal.json
 # A file that is VALID JSON but nested more deeply than Python can parse:
 # json.loads raises RecursionError on it, which is a RuntimeError and NOT a
 # ValueError, so it used to escape the catalogue reader entirely and stop
@@ -269,6 +274,21 @@ depth = 2000
 with open(sys.argv[1], "w", encoding="utf-8") as handle:
     handle.write("[" * depth + "]" * depth)
 PYEOF
+	# The traversal entry: a desktop_id that is a PATH. The hub must report
+	# it and skip it -- the id is used as a file name, and this one would
+	# name a file outside the applications directory.
+	cat >"/usr/share/clayos-learn/catalog.d/$TRAVERSAL_CATALOGUE" <<'ENTRY'
+{
+  "desktop_id": "../../../etc/passwd.desktop",
+  "groups": ["makers"],
+  "subject": "l1-test",
+  "title": {"en": "An entry that tries to walk out of the directory", "ar": "مدخل يحاول الخروج من المجلد"},
+  "blurb": {
+    "en": "The hub must report this entry and skip it",
+    "ar": "على المركز أن يبلّغ عن هذا المدخل ويتخطاه"
+  }
+}
+ENTRY
 }
 
 # --- start the hub in the session -----------------------------------------------------
@@ -301,7 +321,8 @@ run_dump_checks() { # language, phase
 		--dump "$DUMP_BASE.$language.json" --phase "$phase" \
 		--test-app "$TEST_DESKTOP" --test-group "$TEST_GROUP" \
 		--missing-app "$MISSING_DESKTOP" --malformed-file "$MALFORMED_CATALOGUE" \
-		--nested-file "$NESTED_CATALOGUE" 2>&1)
+		--nested-file "$NESTED_CATALOGUE" \
+		--traversal-file "$TRAVERSAL_CATALOGUE" 2>&1)
 	local rc=$?
 	printf '%s\n' "$out" | while IFS= read -r line; do
 		case "$line" in

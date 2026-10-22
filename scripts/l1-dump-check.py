@@ -122,6 +122,7 @@ def main(argv=None):
     parser.add_argument("--missing-app", default="")
     parser.add_argument("--malformed-file", default="")
     parser.add_argument("--nested-file", default="")
+    parser.add_argument("--traversal-file", default="")
     arguments = parser.parse_args(argv)
 
     phase = PHASES[arguments.phase]
@@ -293,6 +294,16 @@ def main(argv=None):
         check(
             "a deeply nested catalogue file is reported and skipped",
             nested in error_files,
+            "the catalogue reports %s" % (", ".join(error_files) or "nothing"),
+        )
+        # An entry whose desktop_id is a PATH rather than a file name. The
+        # id is joined to the applications directory and opened, so this
+        # one names a file outside that directory. It must be reported and
+        # skipped, like any other bad file.
+        traversal = arguments.traversal_file
+        check(
+            "a catalogue entry with a path in its desktop id is skipped",
+            traversal in error_files,
             "the catalogue reports %s" % (", ".join(error_files) or "nothing"),
         )
         check(

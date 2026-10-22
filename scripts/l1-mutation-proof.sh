@@ -273,6 +273,28 @@ PYEOF
 		echo "a deeply nested catalogue file is reported and skipped"
 		echo "the hub still opens with a malformed catalogue file"
 		;;
+	desktop-id-may-be-a-path)
+		# The desktop_id is not checked to be a plain basename, so an entry
+		# can name a PATH -- and the id is joined to the applications
+		# directory and opened, so the entry can point outside it.
+		python3 - "$catalog" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """    _require(
+        _is_plain_basename(desktop_id),
+        "the desktop_id %r%s is not a plain file name; it must be one "
+        "component, with no directory part, no '..' and no leading dot"
+        % (desktop_id, where),
+    )
+"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+# MUTATION: the basename rule is gone.
+open(path, "w", encoding="utf-8").write(text.replace(old, "", 1))
+print("MUTATION: a desktop id may be a path", file=sys.stderr)
+PYEOF
+		echo "a catalogue entry with a path in its desktop id is skipped"
+		;;
 	purge-deletes-progress)
 		# The purge takes the learner's progress with it: a package removal that
 		# deletes a child's stars.

@@ -297,6 +297,7 @@ the catalogue entry appears under its group only
 an entry for an uninstalled app is hidden
 a malformed catalogue file is reported and skipped
 a deeply nested catalogue file is reported and skipped
+a catalogue entry with a path in its desktop id is skipped
 the hub still opens with a malformed catalogue file
 the English screenshot was taken
 the hub restarts itself in the chosen language

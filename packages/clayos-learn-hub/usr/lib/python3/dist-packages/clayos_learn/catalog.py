@@ -130,6 +130,41 @@ def _require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def _is_plain_basename(name: str) -> bool:
+    """Whether a name is a plain file name: one component, nothing else.
+
+    A ``desktop_id`` is used as a FILE NAME. L3 will launch an app by it,
+    so the id is joined to the applications directory and opened. A name
+    that is not a plain basename is a way out of that directory:
+
+      * ``/etc/passwd`` and ``a/b.desktop`` name a path, not a name in
+        the directory;
+      * ``..`` and ``../x.desktop`` walk UP out of the directory;
+      * a NUL byte truncates the name in the C library, so
+        ``x.desktop\\0.json`` is one file to the kernel and another to
+        anything that reads the string;
+      * a leading dot names a HIDDEN file, which is not what a catalogue
+        entry is: the hub looks for the id in /usr/share/applications and
+        the name it finds must be the name the entry named.
+
+    So the id has to be a single path component and nothing else. The
+    rule is about the NAME, and it is checked here, in the one place
+    that knows what a catalogue entry is -- not in the launcher that
+    happens to use it later.
+    """
+    if not name or name != name.strip():
+        return False
+    if "\x00" in name:
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    if name in (".", ".."):
+        return False
+    if name.startswith("."):
+        return False
+    return True
+
+
 def validate_entry(data: object, source: str = "") -> CatalogueEntry:
     """Check one catalogue file's contents against the schema.
 
@@ -145,6 +180,21 @@ def validate_entry(data: object, source: str = "") -> CatalogueEntry:
     _require(
         isinstance(desktop_id, str) and desktop_id.strip() != "",
         "the entry%s has no desktop_id" % where,
+    )
+    # The id is a FILE NAME, so it has to be a plain basename: one
+    # component, with no path, no way up out of the directory and no
+    # NUL byte in it. L3 launches an app by this id, so a name that
+    # pointed somewhere else would be a name that pointed somewhere
+    # else. See _is_plain_basename.
+    #
+    # The SHAPE of the name is checked BEFORE the suffix, so that a name
+    # like ".." or one with a NUL byte in it is refused for what it is,
+    # and not for the accident that it also does not end in ".desktop".
+    _require(
+        _is_plain_basename(desktop_id),
+        "the desktop_id %r%s is not a plain file name; it must be one "
+        "component, with no directory part, no '..' and no leading dot"
+        % (desktop_id, where),
     )
     _require(
         desktop_id.endswith(".desktop"),
