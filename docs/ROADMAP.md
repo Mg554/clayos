@@ -32,7 +32,7 @@ build agent, and neither may be designed around for convenience.
 | C1 | meta-packages `clayos-base`, `clayos-desktop`, `clayos-server`, `clayos-learn` | `scripts/verify-c1.sh` | **done — 31/31 at `7b8db83`, accepted by the supervisor 2026-10-18** |
 | C2 | desktop profile (sway, waybar, foot, greetd, PipeWire, NetworkManager; Wi-Fi tested in QEMU with `mac80211_hwsim` + `hostapd`) | `scripts/verify-c2.sh` | **done — 58/58 at `1a97c5d`, accepted by the supervisor 2026-10-21** |
 | L1 | Learn hub: bilingual launcher by age group, Arabic fonts, RTL, per-user progress store | `scripts/verify-l1.sh` | **done — 64/64 at `eafeb06`, accepted by the supervisor 2026-10-21** |
-| L2 | Family app (GUI, then TUI): kid accounts, per-child toggles | `scripts/verify-l2.sh` | **in progress** |
+| L2 | Family app (GUI+CLI, TUI still open): kid accounts, per-child toggles | `scripts/verify-l2.sh` | **done** — 61 checks, 61 passed / 0 failed at HEAD `6d85a9d`, and all 22 mutations bite; supervisor runs pending |
 | L3 | Best existing apps, age-grouped, Arabic/RTL gaps fixed | `TBD` — planned `scripts/verify-l3.sh` | not started |
 | L4 | Linux Quest (story) + Linux lessons (course) | `TBD` — planned `scripts/verify-l4.sh` | not started |
 | L5 | Islamic suite: Quran, prayer times, Hijri, kids' games | `TBD` — planned `scripts/verify-l5.sh` | not started |
@@ -130,7 +130,10 @@ scripts/verify-l2.sh
 
 The gate boots the image and measures the enforcement from INSIDE it: a parent and two kids,
 one strict and one permissive, and for EVERY toggle the forbidden action as the strict kid
-is blocked, the same action as the permissive kid works, and the parent is unaffected.
+is blocked, the same action as the permissive kid works, and the parent is unaffected. It
+then proves each check can fail: 22 mutations, one boot pair each, every one of them breaks
+its named check (`scripts/l2-mutation-proof.sh`). Full record in `docs/family/` and the
+L2 report.
 
 The model and the API are written down in [docs/family/family-api.md](family/family-api.md), and that
 file is the contract: L3..L6 call the modules it names and nothing else.
