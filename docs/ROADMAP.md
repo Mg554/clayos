@@ -32,7 +32,7 @@ build agent, and neither may be designed around for convenience.
 | C1 | meta-packages `clayos-base`, `clayos-desktop`, `clayos-server`, `clayos-learn` | `scripts/verify-c1.sh` | **done — 31/31 at `7b8db83`, accepted by the supervisor 2026-10-18** |
 | C2 | desktop profile (sway, waybar, foot, greetd, PipeWire, NetworkManager; Wi-Fi tested in QEMU with `mac80211_hwsim` + `hostapd`) | `scripts/verify-c2.sh` | **done — 58/58 at `1a97c5d`, accepted by the supervisor 2026-10-21** |
 | L1 | Learn hub: bilingual launcher by age group, Arabic fonts, RTL, per-user progress store | `scripts/verify-l1.sh` | **done — 64/64 at `eafeb06`, accepted by the supervisor 2026-10-21** |
-| L2 | Family app (GUI+CLI, TUI still open): kid accounts, per-child toggles | `scripts/verify-l2.sh` | **done** — 61 checks, 61 passed / 0 failed at HEAD `6d85a9d`, and all 22 mutations bite; supervisor runs pending |
+| L2 | Family app (GUI+CLI, TUI still open): kid accounts, per-child toggles | `scripts/verify-l2.sh` | **done** — all five gates green at HEAD `bdbec4f` (L2: 61 checks, 61/0), 22/22 mutations bite; supervisor runs pending |
 | L3 | Best existing apps, age-grouped, Arabic/RTL gaps fixed | `TBD` — planned `scripts/verify-l3.sh` | not started |
 | L4 | Linux Quest (story) + Linux lessons (course) | `TBD` — planned `scripts/verify-l4.sh` | not started |
 | L5 | Islamic suite: Quran, prayer times, Hijri, kids' games | `TBD` — planned `scripts/verify-l5.sh` | not started |
