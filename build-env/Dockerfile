@@ -71,6 +71,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #                                           Arabic is not complete (no untranslated
 #                                           message and no fuzzy one), and that
 #                                           check needs msgfmt to be here.
+# --- the L2 gate helpers --------------------------------------------------------
+#   libpam0g-dev                            the headers of the PAM library, so that
+#                                            scripts/l2-pamcheck.c and
+#                                            scripts/l2-pamsession.c can be COMPILED
+#                                            here, in the build container, rather
+#                                            than in the guest image -- where a
+#                                            compiler would be a build environment on
+#                                            every user's machine, to measure one
+#                                            thing.
 # --- supporting, each with a reason ----------------------------------------------
 #   ca-certificates                          https for apt
 #   git                                      dpkg-source 3.0 needs it for every package
@@ -104,12 +113,13 @@ RUN set -eux; \
         gnupg \
         shellcheck \
         gettext \
+        libpam0g-dev \
         ca-certificates \
         git \
         xz-utils \
     ; \
     rm -rf /var/lib/apt/lists/*; \
-    for tool in gcc dpkg-buildpackage debuild lintian mmdebstrap lb aptly shellcheck fakeroot git msgfmt; do \
+    for tool in gcc dpkg-buildpackage debuild lintian mmdebstrap lb aptly shellcheck fakeroot git msgfmt cc; do \
         command -v "$tool" >/dev/null || { echo "MISSING TOOL: $tool" >&2; exit 1; }; \
     done
 
