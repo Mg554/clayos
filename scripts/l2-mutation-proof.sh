@@ -324,6 +324,182 @@ PYEOF
 		echo "the family app is laid out right to left in Arabic"
 		echo "the children are on the right in Arabic"
 		;;
+	purge-deletes-the-children)
+		# The purge deletes the children's ACCOUNTS with the rules, so a
+		# package removal is a decision about the children after all: an
+		# account that existed before the app exists no longer.
+		python3 - "$postrm" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """	rm -f /etc/polkit-1/rules.d/50-clayos-family.rules
+	rm -f /etc/security/access.d/50-clayos-family.conf
+	if [ -f /etc/pam.d/login ]; then"""
+new = """	rm -f /etc/polkit-1/rules.d/50-clayos-family.rules
+	rm -f /etc/security/access.d/50-clayos-family.conf
+	# MUTATION: the purge takes the children's accounts with it
+	userdel -r clayos-strict 2>/dev/null || true
+	userdel -r clayos-permissive 2>/dev/null || true
+	if [ -f /etc/pam.d/login ]; then"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the purge deletes the children's accounts", file=sys.stderr)
+PYEOF
+		echo "the children survive the purge of the app"
+		;;
+	the-cli-cannot-create-the-children)
+		# The command line stops knowing the word `add`, so a child cannot
+		# be created the way a parent creates one: through the app's own
+		# command line, with a password on the standard input.
+		local cli="$tree_dir/usr/bin/clayos-family"
+		python3 - "$cli" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """    adder = sub.add_parser("add", help="create a kid's account and settings")"""
+new = """    # MUTATION: the add command is gone from the command line
+    adder = sub.add_parser(
+        "add--gone", help="create a kid's account and settings"
+    )"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the command line cannot create a child", file=sys.stderr)
+PYEOF
+		echo "the children were created through the command line"
+		;;
+	no-terminal-acl)
+		# The terminal's PERMISSION is never taken away, so the strict
+		# child can open a terminal emulator all the same.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        if allow:
+            setfacl(path, policy.user, True)
+        else:
+            setfacl(path, policy.user, False)"""
+new = """        if allow:
+            setfacl(path, policy.user, True)
+        else:
+            pass  # MUTATION: the terminal's permission is never taken away"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: a terminal's permission is never taken away", file=sys.stderr)
+PYEOF
+		echo "the strict child cannot open the terminal"
+		;;
+	install-always-yes)
+		# The polkit rule says YES to EVERY child, so the strict child may
+		# install software all the same.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        if kid.software == "no":"""
+new = """        if False:  # MUTATION: every child may install"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: every child may install software", file=sys.stderr)
+PYEOF
+		echo "the polkit rule denies installing software to the strict child"
+		echo "the strict child may not install software"
+		;;
+	install-always-no)
+		# The polkit rule says NO to EVERY child, so even the permissive
+		# child may not install, for a reason that is not the parent's.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        if kid.software == "no":"""
+new = """        if True:  # MUTATION: no child may install"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: no child may install software", file=sys.stderr)
+PYEOF
+		echo "the polkit rule denies installing software to the strict child"
+		echo "the permissive child may install software"
+		;;
+	internet-off-for-everybody)
+		# The firewall puts EVERY child on the internet-off list, so the
+		# permissive child's traffic is stopped too, for a reason that is
+		# not the parent's choice.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """    off = [
+        uid_of(user)
+        for user in sorted(policies)
+        if policies[user].internet == "off"
+    ]"""
+new = """    off = [
+        uid_of(user)
+        for user in sorted(policies)
+        if True  # MUTATION: the off list takes everybody in
+    ]"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: every child is on the internet-off list", file=sys.stderr)
+PYEOF
+		echo "the permissive child can reach the test host"
+		;;
+	ai-never-set)
+		# An AI setting is never STORED, so what the parent set is not
+		# what the parent reads back.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """    elif key == "ai":
+        policy.ai = policy_module.validate_ai(value)"""
+new = """    elif key == "ai":
+        pass  # MUTATION: an AI setting is never stored"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: an AI setting is never stored", file=sys.stderr)
+PYEOF
+		echo "the AI setting round-trips"
+		;;
+	kid-in-sudo)
+		# The HELPER puts the child INTO the administrator groups, the way
+		# a reckless creator would: a child who is in sudo is a child who
+		# is an administrator.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """                ["gpasswd", "-d", user, group_name], capture_output=True, check=False"""
+new = """                ["gpasswd", "-a", user, group_name], capture_output=True, check=False"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: a child is added to the administrator groups", file=sys.stderr)
+PYEOF
+		echo "a child is not in the sudo or adm group"
+		echo "the other child is not in the sudo or adm group"
+		;;
+	dump-is-world-readable)
+		# The layout dump is WRITTEN 0644, so the parent's view of the
+		# children is readable by every account on the machine for as
+		# long as it exists.
+		python3 - "$app" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """            handle = os.open(
+                temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+            )"""
+new = """            handle = os.open(
+                temporary,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                0o666,  # MUTATION: the dump is created readable by everybody
+            )"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the layout dump is created world-readable", file=sys.stderr)
+PYEOF
+		echo "the family app's layout dump is private"
+		;;
 	*)
 		printf 'unknown mutation: %s\n' "$name" >&2
 		return 1
@@ -380,9 +556,54 @@ boot_and_collect() { # out-file, seconds, image-file
 # the mutation runs do not need a working login for the checks under test.
 printf 'mutation-run-password\n' >"$work_root/l2mutation/pass"
 
+# THE CHECK THE HOST RUNS ITSELF. The gate's unit tests are HOST checks -- the
+# policy model's fixed sets and the counter's arithmetic -- and no boot can
+# measure them. For a mutation that only the tests can see, the tests are run
+# against the MUTATED tree in the build container, and the check "fails" when
+# the tests fail.
+host_check_failed() { # check-name
+	case "$1" in
+	"the family app's unit tests pass")
+		# The mutated files are in the STAGED TREE; the tests are in the clone,
+		# which is the bind mount, so the mutated tree and the tests meet in
+		# the container. The screen-time loader looks for its program in the
+		# PACKAGE TREE (there is no /usr/libexec in a container), so the
+		# mutated tree is copied OVER the package tree first, and the
+		# originals are put back after. The result's LAST word decides.
+		local out pkg
+		pkg="$clone/packages/clayos-family"
+		cp -a "$pkg/usr/libexec/clayos-family/screentime" \
+			"$tree/usr/libexec/clayos-family/backup-screentime"
+		cp -a "$pkg/usr/lib/python3/dist-packages/clayos_family/policy.py" \
+			"$tree/usr/lib/python3/dist-packages/clayos_family/backup-policy.py"
+		cp -a "$tree/usr/libexec/clayos-family/." "$pkg/usr/libexec/clayos-family/"
+		cp -a "$tree/usr/lib/python3/dist-packages/clayos_family/." \
+			"$pkg/usr/lib/python3/dist-packages/clayos_family/"
+		out=$("$clone/scripts/in-build-env.sh" --root --image "$build_image" \
+			--repo "$clone" -- bash -c \
+			"cd /clayos/packages/clayos-family && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/clayos/packages/clayos-family/usr/lib/python3/dist-packages python3 -m unittest discover -s usr/share/clayos-family/tests -t usr/share/clayos-family/tests" \
+			2>&1 | tail -1)
+		printf '  the host says: %s\n' "$out"
+		mv "$tree/usr/libexec/clayos-family/backup-screentime" \
+			"$pkg/usr/libexec/clayos-family/screentime"
+		mv "$tree/usr/lib/python3/dist-packages/clayos_family/backup-policy.py" \
+			"$pkg/usr/lib/python3/dist-packages/clayos_family/policy.py"
+		case "$out" in
+		FAILED*|ERROR*) return 0 ;;
+		*) return 1 ;;
+		esac
+		;;
+	*) return 1 ;;
+	esac
+}
+
 rc=0
 for m in "$@"; do
 	printf '\n=== mutation: %s ===\n' "$m"
+	case "$m" in
+	unknown-value-allowed|screen-time-counted-twice) host_only=1 ;;
+	*) host_only=0 ;;
+	esac
 
 	# THE TREE IS NOT COPIED. It cannot be: a staged tree has /dev/null and
 	# /dev/random in it, and only root can create those, and this script is not root.
@@ -397,6 +618,7 @@ for m in "$@"; do
 		usr/libexec/clayos-family/screentime \
 		usr/lib/python3/dist-packages/clayos_family/policy.py \
 		usr/lib/python3/dist-packages/clayos_family/app.py \
+		usr/bin/clayos-family \
 		var/lib/dpkg/info/clayos-family.postrm; do
 		if [ -f "$tree/$f" ]; then
 			mkdir -p "$backup/$(dirname "$f")"
@@ -412,51 +634,86 @@ for m in "$@"; do
 	}
 	printf 'expected to break: %s\n' "$(printf '%s' "$expected" | tr '\n' ',')"
 
-	# THE IMAGE IS BUILT IN THE BUILD CONTAINER, because mkfs.ext4 is not on the
-	# host: the host has no e2fsprogs, and the tool is the project's toolchain.
-	mut_image="$clone/build/mutated.img"
-	rm -f "$mut_image"
-	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
-		mkfs.ext4 -q -F -L clayos -d /clayos/build/rootfs /clayos/build/mutated.img \
-		"${CLAYOS_IMAGE_MB:-4096}M" >"$work_root/l2mutation/mkfs.log" 2>&1; then
-		printf 'mutation %s: the image could not be built from the mutated tree\n' "$m"
-		tail -3 "$work_root/l2mutation/mkfs.log"
-		rc=1
-		continue
-	fi
-
-	report="$work_root/l2mutation/report-$m.txt"
-	: >"$report"
-	boot_and_collect "$report" 1800 "$mut_image"
-
-	ok=0
-	broken=""
-	while IFS= read -r c; do
-		[ -n "$c" ] || continue
-		# A CHECK THAT IS NO LONGER PASSING IS BROKEN. That includes a check the
-		# guest never reported at all: a mutation that stops the whole thing from
-		# working takes the checks with it, and that is a break, not a mystery.
-		if grep -qF "CHECK PASS $c ::" "$report"; then
-			printf 'mutation %s: %s was expected to FAIL and it did NOT\n' "$m" "$c"
-			ok=-1
-		elif grep -qF "CHECK FAIL $c ::" "$report"; then
-			broken="$broken $c"
-			ok=$((ok + 1))
-		else
-			broken="$broken $c (the guest never reported it)"
-			ok=$((ok + 1))
-		fi
-	done <<EOF
+	# A HOST-ONLY MUTATION needs no boot: what it changes is measurable by
+	# the gate's own host-side checks, and a boot would measure nothing.
+	if [ "$host_only" -eq 1 ]; then
+		ok=0
+		broken=""
+		while IFS= read -r c; do
+			[ -n "$c" ] || continue
+			if host_check_failed "$c"; then
+				broken="$broken $c (on the host)"
+				ok=$((ok + 1))
+			else
+				printf 'mutation %s: %s was expected to FAIL on the host and it did NOT\n' "$m" "$c"
+				ok=-1
+			fi
+		done <<EOF
 $expected
 EOF
-	if [ "$ok" -gt 0 ]; then
-		printf 'mutation %s: the expected check(s) failed as they should:%s\n' "$m" "$broken"
+		if [ "$ok" -gt 0 ]; then
+			printf 'mutation %s: the expected check(s) failed as they should:%s\n' "$m" "$broken"
+		else
+			printf 'mutation %s: THE MUTATION DID NOT BREAK THE CHECK\n' "$m"
+			rc=1
+		fi
 	else
-		printf 'mutation %s: THE MUTATION DID NOT BREAK THE CHECK\n' "$m"
-		rc=1
+		# THE IMAGE IS BUILT IN THE BUILD CONTAINER, because mkfs.ext4 is not on the
+		# host: the host has no e2fsprogs, and the tool is the project's toolchain.
+		mut_image="$clone/build/mutated.img"
+		rm -f "$mut_image"
+		if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
+			mkfs.ext4 -q -F -L clayos -d /clayos/build/rootfs /clayos/build/mutated.img \
+			"${CLAYOS_IMAGE_MB:-4096}M" >"$work_root/l2mutation/mkfs.log" 2>&1; then
+			printf 'mutation %s: the image could not be built from the mutated tree\n' "$m"
+			tail -3 "$work_root/l2mutation/mkfs.log"
+			rc=1
+			continue
+		fi
+
+		report="$work_root/l2mutation/report-$m.txt"
+		report2="$work_root/l2mutation/report-$m-2.txt"
+		: >"$report"
+		: >"$report2"
+		# TWO BOOTS, ON THE SAME DISK: the second one is the second PHASE of
+		# the self-test, and the checks that live there -- the rebooted count
+		# and everything about the purge -- cannot be measured by one boot. A
+		# mutation that is only run once would prove nothing about them.
+		boot_and_collect "$report" 1800 "$mut_image"
+		boot_and_collect "$report2" 1800 "$mut_image"
+
+		ok=0
+		broken=""
+		while IFS= read -r c; do
+			[ -n "$c" ] || continue
+			# A CHECK THAT IS NO LONGER PASSING IS BROKEN. That includes a check the
+			# guest never reported at all: a mutation that stops the whole thing
+			# from working takes the checks with it, and that is a break, not a
+			# mystery. A check is broken if it failed in EITHER boot: the check
+			# may be a first-boot check or a second-boot check.
+			if grep -qF "CHECK PASS $c ::" "$report" || grep -qF "CHECK PASS $c ::" "$report2"; then
+				printf 'mutation %s: %s was expected to FAIL and it did NOT\n' "$m" "$c"
+				ok=-1
+			elif grep -qF "CHECK FAIL $c ::" "$report" || grep -qF "CHECK FAIL $c ::" "$report2"; then
+				broken="$broken $c"
+				ok=$((ok + 1))
+			else
+				broken="$broken $c (the guest never reported it)"
+				ok=$((ok + 1))
+			fi
+		done <<EOF
+$expected
+EOF
+		if [ "$ok" -gt 0 ]; then
+			printf 'mutation %s: the expected check(s) failed as they should:%s\n' "$m" "$broken"
+		else
+			printf 'mutation %s: THE MUTATION DID NOT BREAK THE CHECK\n' "$m"
+			rc=1
+		fi
+		printf '  other checks that failed in this run: %s\n' \
+			"$(cat "$report" "$report2" | grep -E '^CHECK FAIL ' | sed -E 's/^CHECK FAIL (.*) ::.*/\1/' | sort -u | grep -v -x -F -f <(printf '%s\n' "$expected") | tr '\n' ',')"
+		rm -f "$mut_image"
 	fi
-	printf '  other checks that failed in this run: %s\n' \
-		"$(grep -E '^CHECK FAIL ' "$report" | sed -E 's/^CHECK FAIL (.*) ::.*/\1/' | grep -v -x -F -f <(printf '%s\n' "$expected") | tr '\n' ',')"
 	# THE TREE IS PUT BACK, so that the next mutation starts from the product and
 	# not from the last mutation.
 	if [ -f "$backup/manifest" ]; then
@@ -469,7 +726,10 @@ EOF
 			fi
 		done <"$backup/manifest"
 	fi
-	rm -rf "$backup" "$mut_image"
+	if [ -n "$mut_image" ]; then
+		rm -f "$mut_image"
+	fi
+	rm -rf "$backup"
 done
 # THE WORK GOES BACK WHEN THE MUTATIONS ARE DONE. The base image is 3.1 GB and
 # the clone is 6 GB; keeping them after the run is 9 GB of harness nobody is
