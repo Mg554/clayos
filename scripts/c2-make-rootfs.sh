@@ -90,19 +90,53 @@ mmdebstrap \
 	"deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware" \
 	"deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware"
 
+# THE CHROOT'S /dev/pts, AND apt's USE OF A PSEUDO-TERMINAL.
+#
+# mmdebstrap's chroot mode does NOT mount a devpts, so the chroot's
+# /dev/pts is an EMPTY DIRECTORY: there is no ptmx in it and no
+# pseudo-terminal can be opened inside it. Measured, inside such a
+# chroot:
+#
+#     OSError: out of pty devices
+#
+# apt opens a pseudo-terminal for its LOG, and so it fails:
+#
+#     E: Can not write log (Is /dev/pts mounted?) - posix_openpt (19: No such device)
+#
+# and the whole build fails, during "Preconfiguring packages", with a
+# message that says nothing about the tree. It is not a defect of the
+# tree: the same packages install the moment apt is told not to use a
+# pseudo-terminal.
+#
+# So apt is told: Dpkg::Use-Pty=false. dpkg then runs the maintainer
+# scripts with their standard input and output on pipes, which is what
+# they get in a build anyway.
+#
+# WHY NOT MOUNT A devpts INSTEAD: the container does not carry
+# CAP_SYS_ADMIN, so `mount` fails there -- which is the whole reason
+# this project has no privileged half (see the note at the top of this
+# file). A ptmx CHARACTER DEVICE in the chroot's /dev/pts is not
+# enough either: measured, a chroot with a ptmx and no devpts still
+# cannot open a pseudo-terminal, because the kernel allocates the
+# pseudo-terminals in the devpts INSTANCE and there is none.
 chroot_run() {
 	chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 		PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@"
 }
 
+# apt, in the chroot, without the pseudo-terminal it cannot have.
+chroot_apt() {
+	chroot_run apt-get -o Dpkg::Use-Pty=false "$@"
+}
+
 printf '== c2-make-rootfs: kernel, bootloader, CLAYOS packages\n'
 cp /etc/resolv.conf "$work/etc/resolv.conf"
-chroot_run apt-get update -qq
+chroot_apt update -qq
 # grub2-common, not grub-common, is what ships /usr/sbin/grub-install in trixie. Measured by
 # downloading each candidate and listing its contents: grub-common, grub-pc-bin and grub-pc
 # all lack it, and grub2-common has it at usr/sbin/grub-install. Installing only the first two
 # produced a tree that could run grub-mkconfig and not grub-install.
-chroot_run apt-get install -y --no-install-recommends \
+chroot_apt install -y --no-install-recommends \
 	linux-image-amd64 \
 	grub2-common \
 	grub-pc-bin \
@@ -141,7 +175,7 @@ done
 # The word splitting is wanted here: $debs is a LIST of ./file.deb arguments for apt.
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	sh -c "cd /tmp/clayos-pkgs && apt-get install -y $debs"
+	sh -c "cd /tmp/clayos-pkgs && apt-get -o Dpkg::Use-Pty=false install -y $debs"
 
 # TEST FIXTURES for the gate's self-test. None of these is a clayos-* package dependency:
 # they are in the IMAGE because the self-test runs inside the guest and needs them.
@@ -157,7 +191,7 @@ chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 # The word splitting is wanted here: this is a LIST of package names for apt.
 chroot "$work" /usr/bin/env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
 	PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-	apt-get install -y --no-install-recommends $rootfs_fixtures
+	apt-get -o Dpkg::Use-Pty=false install -y --no-install-recommends $rootfs_fixtures
 
 # THE RECOMMENDS ARE NOT OPTIONAL. clayos-desktop RECOMMENDS wpasupplicant, and
 # NetworkManager's Wi-Fi support is a D-Bus plugin that talks to wpa_supplicant: without it
