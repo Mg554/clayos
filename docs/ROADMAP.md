@@ -132,6 +132,9 @@ The gate boots the image and measures the enforcement from INSIDE it: a parent a
 one strict and one permissive, and for EVERY toggle the forbidden action as the strict kid
 is blocked, the same action as the permissive kid works, and the parent is unaffected.
 
+The model and the API are written down in [docs/family/family-api.md](family/family-api.md), and that
+file is the contract: L3..L6 call the modules it names and nothing else.
+
 ## Ground rules for every milestone
 
 - Free model only.
