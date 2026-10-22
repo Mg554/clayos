@@ -725,30 +725,67 @@ except Exception:
 	# tty7 is a free VT, and it is not one of the consoles the family's
 	# access table forbids (tty2 tty3 tty4 tty5 tty6), so the account's
 	# own access rule allows the session the way a real login on a free
-	# console is allowed.
+	# console is allowed. WHO HOLDS THE GRAPHICAL SEAT NOW is recorded
+	# first, so that the session below can be made active the way a user
+	# makes a session active, and the seat can be GIVEN BACK afterwards:
+	# the greeter must still be there for the login that follows.
+	read -r -a strict_sessions_before <<<"$(
+		loginctl list-sessions --no-legend 2>/dev/null | awk '$NF=="tty1" {print $1}'
+	)"
+	greeter_sid=${strict_sessions_before[0]:-}
+	diag "the greeter session" "${greeter_sid:-NONE}"
 	/usr/local/sbin/l2-pamsession "$STRICT" 30 tty7 >/dev/null 2>&1 &
 	sleep 3
 	# WHAT LOGIND SEES, before the counting: the counter reads logind's
 	# sessions, and a counter that reads nothing counts nothing.
 	diag "the child's sessions" "$(loginctl show-user "$STRICT" --property=Sessions --value 2>&1 | tr '\n' ' ')"
 	diag "loginctl is here" "$(command -v loginctl || echo 'NOT INSTALLED')"
-	# AND WHAT logind CALLS EACH ONE. The property that matters is
-	# ActiveState: a session that is not 'active' -- 'online', 'opening',
-	# 'closing' -- has no ActiveEnterTimestamp, and the counting program
-	# counts nothing for it by design: a locked screen and a session that
-	# has been closed are not screen time.
+	# AND WHAT logind CALLS EACH ONE, NAMED so that the report says which
+	# property decided: Service and Leader say whose session it is. The
+	# session the counting cares about is the one with a SEAT: systemd's
+	# own manager registers a seat-less session of the user, active
+	# always, no screen attached.
+	#
+	# AND THE SESSION IS THEN MADE ACTIVE. logind calls a session active
+	# when it is the FOREGROUND session of its seat: the greeter holds
+	# tty1, so the tty7 session waits at 'online' until somebody asks
+	# logind to make it the foreground one, which is what a user does by
+	# switching consoles. The asks are ACTIVATE: the same request, and
+	# afterwards the seat's foreground VT is 7. If nothing was made
+	# active, the counting that follows counts nothing, and the diag
+	# names the state that decided.
 	read -r -a strict_sessions <<<"$(loginctl show-user "$STRICT" --property=Sessions --value 2>/dev/null || true)"
+	activated=0
 	for sid in "${strict_sessions[@]}"; do
 		diag "session $sid" "$(loginctl show-session "$sid" \
 			--property=Name --property=State --property=ActiveState --property=Active \
 			--property=Type --property=Class --property=Seat --property=VTNr \
-			--property=TTY --property=ActiveEnterTimestamp --value 2>/dev/null | tr '\n' ' ')"
+			--property=TTY --property=Service --property=Leader --value 2>&1 |
+			tr '\n' ' ')"
+		this_seat=$(loginctl show-session "$sid" --property=Seat --value 2>/dev/null)
+		if [ "$this_seat" = "seat0" ]; then
+			if loginctl activate "$sid" >/dev/null 2>&1; then
+				activated=1
+				diag "activate $sid" "logind was asked to make it the foreground session"
+			else
+				diag "activate $sid" "the request FAILED: $(loginctl activate "$sid" 2>&1 | tr '\n' ' ' | cut -c1-80)"
+			fi
+		fi
+	done
+	sleep 2
+	for sid in "${strict_sessions[@]}"; do
+		diag "session $sid after activate" "$(loginctl show-session "$sid" \
+			--property=ActiveState --property=Active --property=Seat --property=VTNr \
+			--property=Timestamp --value 2>&1 | tr '\n' ' ')"
 	done
 	# AND WHAT THE COUNTING PROGRAM'S OWN ARITHMETIC MAKES OF IT -- the
 	# product's module, imported and asked BEFORE the program is run, so
 	# that a session which is not counted is named by the thing that
 	# refuses to count it, not by a number that stayed where it was.
-	diag "what the counter reads" "$(python3 - "$STRICT" <<'PYCOUNT'
+	# THE STDERR IS IN THE DIAG TOO: a counter module that raised in
+	# run 8 left the diag empty and the reason on the console nobody
+	# saved.
+	diag "what the counter reads" "($activated) $(python3 - "$STRICT" <<'PYCOUNT'
 import importlib.util
 import sys
 
@@ -783,6 +820,17 @@ except Exception:
 		check "the screen time is counted from the child's session" 1 \
 			"the accounting stayed at ${counted:-0} seconds: $(tr '\n' ' ' </tmp/l2-screentime2.log | cut -c1-60)"
 	fi
+	# THE SEAT GOES BACK TO THE GREETER: the session above is closed by
+	# the pamsession program itself, and the greeter has to be the
+	# foreground session again for the login the next section does. The
+	# wait is for that closing, which happens after the pamsession's
+	# own sleep:
+	wait || true
+	if [ -n "$greeter_sid" ]; then
+		loginctl activate "$greeter_sid" >/dev/null 2>&1 && \
+			diag "the greeter again" "$greeter_sid is the foreground session" || \
+			diag "the greeter again" "the greeter $greeter_sid could NOT be made active: $(loginctl activate "$greeter_sid" 2>&1 | tr '\n' ' ' | cut -c1-60)"
+	fi
 
 	# --- the child cannot run the helper ---------------------------------------------------
 	# The helper is reached through pkexec, and polkit asks whether the CALLER may run
@@ -806,7 +854,7 @@ except Exception:
 			"pkexec refused it (rc=$child_helper_rc), and the helper itself refused the direct call (rc=$child_helper_direct_rc): $(printf '%s' "$child_helper_direct" | tr '\n' ' ' | cut -c1-70)"
 	else
 		check "a child cannot run the helper" 1 \
-			"$STRICT reached the helper (pkexec rc=$child_helper_rc, direct rc=$child_helper_direct_rc), which no child may do"
+			"$STRICT reached the helper: pkexec rc=$child_helper_rc and direct rc=$child_helper_direct_rc, which no child may do"
 	fi
 
 	# --- the helper refuses the wrong users --------------------------------------------------
@@ -945,60 +993,63 @@ $2
 	# after. A rule that is left behind is a rule that still applies to an account
 	# nobody is managing.
 	#
-	# AT THE END OF PHASE 1, BECAUSE IT IS DESTRUCTIVE ON PURPOSE. The helper takes
-	# a kid's whole account of things away -- their ACLs, their rules, their policy
-	# file, and their screen-time accounting file with them -- so everything the
-	# second boot measures has to be measured BEFORE the removal runs. Before, this
-	# block ran right after the counting checks and deleted the strict child's
-	# accounting file out from under the very reboot check that reads it; the gate
-	# then found "no accounting file at /var/lib/..." and reported that the count
-	# had not survived the reboot, when it was the harness that had ended it
-	# (measured, gate run 7).
+	# REMOVED KID: THE PERMISSIVE ONE. The helper takes everything a kid ever
+	# created away -- their ACLs, their rules, their policy file, and their
+	# screen-time accounting file -- so a kid whose accounting the SECOND boot
+	# reads must NOT be the kid removed here: the second boot's first check
+	# reads /var/lib/clayos-family/screentime/clayos-strict.json, and the removal
+	# would delete exactly that (measured twice, gate runs 7 and 8: the count
+	# was honestly reported as not having survived a reboot it did survive).
+	# The child whose policy is removed is the permissive one: their rules, ACLs
+	# and a polkit line of their own, and an accounting file the counting never
+	# writes, because a child with no limit is not counted at all.
 	#
-	before_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$STRICT" || true)
-	strict_uid=$(id -u "$STRICT" 2>/dev/null || echo "")
-	before_nft=$(nft list table inet clayos_family 2>/dev/null | grep -c "$strict_uid" || true)
-	before_polkit=$(grep -c "subject.user === \"$STRICT\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
-	as_parent "clayos-family remove $STRICT" >/tmp/l2-remove.log 2>&1
-	after_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$STRICT" || true)
-	after_nft=$(nft list table inet clayos_family 2>/dev/null | grep -c "$strict_uid" || true)
-	after_polkit=$(grep -c "subject.user === \"$STRICT\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
+	# AT THE END OF PHASE 1, because it is destructive on purpose: everything
+	# else the second boot measures is measured before it runs.
+	permissive_uid=$(id -u "$PERMISSIVE" 2>/dev/null || echo "")
+	before_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$PERMISSIVE" || true)
+	before_nft=$(nft list table inet clayos_family 2>/dev/null | grep -c "$permissive_uid" || true)
+	before_polkit=$(grep -c "subject.user === \"$PERMISSIVE\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
+	as_parent "clayos-family remove $PERMISSIVE" >/tmp/l2-remove.log 2>&1
+	after_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$PERMISSIVE" || true)
+	after_nft=$(nft list table inet clayos_family 2>/dev/null | grep -c "$permissive_uid" || true)
+	after_polkit=$(grep -c "subject.user === \"$PERMISSIVE\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
 	diag "the ACLs and the rules" "before: $before_acls ACL entries, $before_nft firewall entries, $before_polkit polkit rules; after: $after_acls, $after_nft and $after_polkit"
 
 	if [ "$after_acls" -eq 0 ] && [ "$after_nft" -eq 0 ] && [ "$after_polkit" -eq 0 ]; then
 		check "removing a kid's policy leaves no ACL and no rule" 0 \
-			"every ACL, every firewall entry and every polkit rule that named $STRICT is gone"
+			"every ACL, every firewall entry and every polkit rule that named $PERMISSIVE is gone"
 	else
 		check "removing a kid's policy leaves no ACL and no rule" 1 \
-			"after the removal there are still $after_acls ACL entries, $after_nft firewall entries and $after_polkit polkit rules that name $STRICT"
+			"after the removal there are still $after_acls ACL entries, $after_nft firewall entries and $after_polkit polkit rules that name $PERMISSIVE"
 	fi
 
-	# The PERMISSIVE child is untouched by the removal of the other one: a rule that
-	# took everybody with it would be a rule that stops the whole family.
-	permissive_polkit=$(grep -c "subject.user === \"$PERMISSIVE\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
-	permissive_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$PERMISSIVE" || true)
-	if [ "$permissive_polkit" -ge 1 ] && [ "$permissive_acls" -ge 1 ]; then
+	# The OTHER child is untouched by the removal: a rule that took everybody
+	# with it would be a rule that stops the whole family.
+	strict_polkit=$(grep -c "subject.user === \"$STRICT\"" /etc/polkit-1/rules.d/50-clayos-family.rules 2>/dev/null || true)
+	strict_acls=$(getfacl -R /bin/true /usr/bin 2>/dev/null | grep -c "^user:$STRICT" || true)
+	if [ "$strict_polkit" -ge 1 ] && [ "$strict_acls" -ge 1 ]; then
 		check "removing one child leaves the other child's rules alone" 0 \
-			"$PERMISSIVE still has $permissive_polkit polkit rule(s) and $permissive_acls ACL entries of their own"
+			"$STRICT still has $strict_polkit polkit rule(s) and $strict_acls ACL entries of their own"
 	else
 		check "removing one child leaves the other child's rules alone" 1 \
-			"$PERMISSIVE has $permissive_polkit polkit rules and $permissive_acls ACL entries left"
+			"$STRICT has $strict_polkit polkit rules and $strict_acls ACL entries left"
 	fi
 
 	if [ "$after_acls" -eq 0 ] && [ "$after_nft" -eq 0 ]; then
 		check "removing a kid's policy leaves no ACL and no firewall rule" 0 \
-			"every ACL and every firewall rule that named $STRICT is gone"
+			"every ACL and every firewall rule that named $PERMISSIVE is gone"
 	else
 		check "removing a kid's policy leaves no ACL and no firewall rule" 1 \
-			"$after_acls ACL entries and $after_nft firewall entries still name $STRICT"
+			"$after_acls ACL entries and $after_nft firewall entries still name $PERMISSIVE"
 	fi
 
-	if [ ! -f "/etc/clayos/family/kids.d/$STRICT.json" ]; then
+	if [ ! -f "/etc/clayos/family/kids.d/$PERMISSIVE.json" ]; then
 		check "removing a kid's policy removes the policy file" 0 \
-			"/etc/clayos/family/kids.d/$STRICT.json is gone"
+			"/etc/clayos/family/kids.d/$PERMISSIVE.json is gone"
 	else
 		check "removing a kid's policy removes the policy file" 1 \
-			"the policy file of $STRICT is still there"
+			"the policy file of $PERMISSIVE is still there"
 	fi
 
 

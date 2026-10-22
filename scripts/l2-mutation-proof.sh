@@ -169,15 +169,48 @@ PYEOF
 		;;
 	helper-manages-anyone)
 		# The helper stops checking that the user is a child it manages, so it
-		# will manage root, and the parent, and anybody.
+		# will manage root, and the parent, and anybody. EVERY refusal that
+		# keeps a non-child out has to go, not only one of them: root is
+		# refused by NAME, the parent by IS-THE-CALLER, a stranger by
+		# HAS-NO-POLICY, and command_set would still refuse the stranger at
+		# its own policies lookup. A mutation that gutted only one refusal
+		# would leave the others guarding the door and would prove nothing.
 		python3 - "$helper" <<'PYEOF'
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = """    if not allow_new and not is_managed(user):
-        refuse("this helper does not manage %r" % user)"""
+old = """    try:
+        policy_module.policy_path(user)
+    except PolicyError as exc:
+        refuse(str(exc))
+    if user == "root":
+        refuse("root is not a child and is never managed")
+    if user == calling_user_name():
+        refuse(
+            "the caller is the parent, not a child, and a parent does not "
+            "manage themselves"
+        )
+    if not allow_new and not is_managed(user):
+        refuse("this helper does not manage %r" % user)
+    if account_exists(user) and is_system_account(user):
+        refuse("%r is a system account and is never managed" % user)"""
 new = """    # MUTATION: the check that the user is a managed child is gone"""
-assert text.count(old) == 1, "the mutation's anchor is not in the file"
+assert text.count(old) == 1, "the mutation's require_kid anchor is not in the file"
+text = text.replace(old, new, 1)
+old = """    policies = load_all()
+    if arguments.user not in policies:
+        refuse("this helper does not manage %r" % arguments.user)
+    policy = policies[arguments.user]
+
+    key = arguments.key"""
+new = """    policies = load_all()
+    # MUTATION: anybody gets a policy, even a name the helper never made one for
+    policy = policies.get(arguments.user) or policy_module.default_policy(
+        arguments.user
+    )
+
+    key = arguments.key"""
+assert text.count(old) == 1, "the mutation's command_set anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
 print("MUTATION: the helper will manage anybody", file=sys.stderr)
 PYEOF

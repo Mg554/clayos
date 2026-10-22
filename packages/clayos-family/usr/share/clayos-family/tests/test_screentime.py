@@ -148,5 +148,47 @@ class ScreenTimeCountingTest(unittest.TestCase):
         self.assertEqual(self.written[0]["date"], "2026-10-22")
 
 
+class ActiveSinceIsWhatLogindSays(unittest.TestCase):
+    """The line the counter reads for a REAL session, made fake.
+
+    GUARDS GATE RUN 8: logind publishes a session's ``Timestamp`` (when
+    it was opened), ``ActiveState`` and ``Seat`` -- and NO
+    ``ActiveEnterTimestamp`` (the string is not in systemd-logind 257
+    at all, and not in 252 either). So the counter counts an active,
+    SEATED session from the opening, and nothing for a session logind
+    calls online, or that has no seat.
+    """
+
+    def setUp(self):
+        self.module = _load_screentime()
+        self.module.time = types.SimpleNamespace(
+            strptime=lambda stamp, fmt: (2026, 10, 22, 12, 0, 0, 2, 295, 0),
+            mktime=lambda t: 1000000,
+        )
+
+    def say(self, text):
+        self.module.subprocess = types.SimpleNamespace(
+            run=lambda *args, **kwargs: types.SimpleNamespace(
+                returncode=0, stdout=text.encode("utf-8")
+            )
+        )
+
+    def test_an_active_seated_session_counts_from_its_opening(self):
+        self.say("ActiveState=active\nSeat=seat0\nTimestamp=Wed 2026-10-22 12:00:00 UTC\n")
+        self.assertEqual(self.module.active_since_of("3"), 1000000)
+
+    def test_an_online_session_is_not_counted(self):
+        self.say("ActiveState=online\nSeat=seat0\nTimestamp=Wed 2026-10-22 12:00:00 UTC\n")
+        self.assertIsNone(self.module.active_since_of("3"))
+
+    def test_a_session_without_a_seat_is_not_counted(self):
+        # systemd's own manager registers a session of the user with no
+        # seat, no VT and no screen, and logind calls it active always.
+        # Counting it would use up a child's whole day on the manager's
+        # behalf.
+        self.say("ActiveState=active\nSeat=\nTimestamp=Wed 2026-10-22 12:00:00 UTC\n")
+        self.assertIsNone(self.module.active_since_of("4"))
+
+
 if __name__ == "__main__":
     unittest.main()

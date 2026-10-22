@@ -157,11 +157,32 @@ def sessions_of(user: str) -> List[str]:
 
 
 def active_since_of(session: str) -> Optional[int]:
-    """When this session became active, as a unix time, or None.
+    """When this kid's real session began, as a unix time, or None.
 
-    A session that is not ACTIVE -- a locked screen, a session that has
-    been closed -- has no "active since", and a session that has never
-    been active has none either.
+    WHAT LOGIND PUBLISHES, MEASURED (systemd 252 and 257.13): a session
+    carries a ``Timestamp`` -- when it was opened -- and ``ActiveState``
+    and ``Seat``. It carries NO ``ActiveEnterTimestamp``: the string is
+    not in the daemon at all, so a counter asking for it is asking for
+    something no logind ever said, and would count nothing for ever.
+    (Measured, gate run 8: two sessions of the child, both without the
+    property, count zero.)
+
+    So the counting reads what there is:
+
+      * the session must BE active now -- ``ActiveState == "active"``.
+        An online session is behind another one on the seat, and a
+        session logind calls not-active is not at the screen;
+      * the session must have a SEAT. Not everything logind lists as a
+        session is a child at a screen: systemd's own manager registers
+        a session of one of the users that has no seat, no VT and no
+        screen, and logind calls it active always. A seat-less session
+        counts nothing, or the child would use up their whole day on
+        the manager's behalf;
+      * and the time it counts starts at the session's OPENING. A
+        session cannot be opened and left behind the foreground one at
+        the same time on a console a child is on, so for a session that
+        is active the opening is the earliest the child can be on it: the
+        count is a lower bound, and never more than the truth.
     """
     result = subprocess.run(
         [
@@ -169,7 +190,8 @@ def active_since_of(session: str) -> Optional[int]:
             "show-session",
             session,
             "--property=ActiveState",
-            "--property=ActiveEnterTimestamp",
+            "--property=Seat",
+            "--property=Timestamp",
         ],
         capture_output=True,
         check=False,
@@ -178,14 +200,17 @@ def active_since_of(session: str) -> Optional[int]:
         return None
     text = result.stdout.decode("utf-8", "replace")
     state = ""
+    seat = ""
     stamp = ""
     for line in text.splitlines():
         key, _, value = line.partition("=")
         if key == "ActiveState":
             state = value.strip()
-        elif key == "ActiveEnterTimestamp":
+        elif key == "Seat":
+            seat = value.strip()
+        elif key == "Timestamp":
             stamp = value.strip()
-    if state != "active" or not stamp:
+    if state != "active" or not seat or not stamp:
         return None
     try:
         parsed = time.strptime(stamp, "%a %Y-%m-%d %H:%M:%S %Z")
