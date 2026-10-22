@@ -307,6 +307,7 @@ the parent is unaffected by the blocked app
 the strict child cannot reach the test host
 the permissive child can reach the test host
 the parent is unaffected by the internet rules
+two children with the internet off are both stopped
 the polkit rule denies installing software to the strict child
 the strict child may not install software
 the permissive child may install software
@@ -352,6 +353,25 @@ $list
 EOF
 }
 
+# EVERY CHECK THE GUEST REPORTED MUST BE IN THE LIST. A name the guest
+# reports and the gate does not know is a check that does not exist for
+# the gate: it is never counted, never failed, and a mutation that broke
+# it would prove nothing. (Measured: the check "two children with the
+# internet off are both stopped" was measured in the guest for a whole
+# gate run and the gate never counted it.)
+check_list_covers_the_guest() { # report-file, check-list, label
+	local rf=$1 list=$2 label=$3 uncovered
+	uncovered=$(comm -23 \
+		<(grep -E '^CHECK (PASS|FAIL) ' "$rf" 2>/dev/null |
+			sed -E 's/^CHECK (PASS|FAIL) (.*) ::.*/\2/' | sort -u) \
+		<(printf '%s\n' "$list" | grep -v '^$' | sort -u) | tr '\n' ',')
+	if [ -z "$uncovered" ]; then
+		report "$label" 0 "every check the guest reported is counted by the gate"
+	else
+		report "$label" 1 "the guest reported checks the gate does not count: ${uncovered%,}"
+	fi
+}
+
 rule "L2.2 .. L2.5 (first boot)"
 report_file="$tmp/selftest-phase1.txt"
 : >"$report_file"
@@ -376,6 +396,8 @@ if [ -s "$report_file" ]; then
 		report "every guest check is named once (first boot)" 0 "no name is reported twice"
 	fi
 	read_checks "$report_file" "$phase1_checks"
+	check_list_covers_the_guest "$report_file" "$phase1_checks" \
+		"every check the guest reported is counted (first boot)"
 else
 	read_checks "$report_file" "$phase1_checks"
 fi
@@ -404,6 +426,8 @@ if [ -s "$report_file2" ]; then
 		report "every guest check is named once (second boot)" 0 "no name is reported twice"
 	fi
 	read_checks "$report_file2" "$phase2_checks"
+	check_list_covers_the_guest "$report_file2" "$phase2_checks" \
+		"every check the guest reported is counted (second boot)"
 else
 	read_checks "$report_file2" "$phase2_checks"
 fi
