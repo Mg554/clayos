@@ -322,6 +322,7 @@ phase2_checks="a sway session is up for the test after the reboot
 the progress survived the reboot
 the chosen language is still Arabic
 the hub opens in Arabic after the reboot
+the hub's window is in the session after the reboot
 the hub's direction is rtl after the reboot
 the hub's group list is on the right after the reboot
 the hub's window title is the AR string after the reboot

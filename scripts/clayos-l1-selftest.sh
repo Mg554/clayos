@@ -329,7 +329,6 @@ run_dump_checks() { # language, phase
 		"CHECK PASS "* | "CHECK FAIL "*) emit "$line" ;;
 		esac
 	done
-	printf '%s\n' "$out" | grep -c '^CHECK FAIL ' >/dev/null 2>&1 || true
 	return $rc
 }
 
@@ -595,8 +594,15 @@ else
 	app_id=$(printf '%s' "$hub_line" | sed -n 's/.*app_id=\([^ ]*\).*/\1/p')
 	rect=$(printf '%s' "$hub_line" | sed -n 's/.*rect=\([0-9,]*\).*/\1/p')
 	diag "the hub's window (after the reboot)" "$hub_line"
+	# The check is emitted in BOTH branches. It used to be emitted only on
+	# failure, and its name was not in the gate's list of required checks, so
+	# the success case reported nothing at all: the check was not measured,
+	# and the gate did not know it existed. A check that is only reported
+	# when it fails is a check that can never be shown to pass.
 	if [ -n "$app_id" ]; then
 		emit "WINDOW-RECT reboot $rect"
+		check "the hub's window is in the session after the reboot" 0 \
+			"sway's window tree shows a window with the app id $app_id at $rect"
 	else
 		check "the hub's window is in the session after the reboot" 1 \
 			"sway's window tree shows no window whose app id is clayos-learn"

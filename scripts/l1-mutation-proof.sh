@@ -70,6 +70,7 @@ apply_mutation() { # name, tree-dir
 	local hub="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/hub.py"
 	local catalog="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/catalog.py"
 	local progress="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/progress.py"
+	local selftest="$tree_dir/usr/local/sbin/clayos-l1-selftest"
 	local postrm="$tree_dir/var/lib/dpkg/info/clayos-learn-hub.postrm"
 	case "$name" in
 	force-ltr-in-arabic)
@@ -295,6 +296,34 @@ print("MUTATION: a desktop id may be a path", file=sys.stderr)
 PYEOF
 		echo "a catalogue entry with a path in its desktop id is skipped"
 		;;
+	reboot-window-check-not-reported)
+		# The self-test does not REPORT the check "the hub's window is in the
+		# session after the reboot" at all. It used to report it only when it
+		# FAILED, and the gate did not require the name, so a missing check
+		# was indistinguishable from a passing one.
+		#
+		# The gate's own reader reports a check the guest never mentioned as
+		# a FAILURE ("the guest never reported this check"), so removing the
+		# report must break the named check.
+		python3 - "$selftest" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """	if [ -n "$app_id" ]; then
+		emit "WINDOW-RECT reboot $rect"
+		check "the hub's window is in the session after the reboot" 0 \\
+			"sway's window tree shows a window with the app id $app_id at $rect"
+	else"""
+new = """	if [ -n "$app_id" ]; then
+		emit "WINDOW-RECT reboot $rect"
+		# MUTATION: the check is not reported at all.
+	else"""
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the reboot window check is never reported", file=sys.stderr)
+PYEOF
+		echo "the hub's window is in the session after the reboot"
+		;;
 	purge-deletes-progress)
 		# The purge takes the learner's progress with it: a package removal that
 		# deletes a child's stars.
@@ -462,6 +491,7 @@ for m in "$@"; do
 		usr/lib/python3/dist-packages/clayos_learn/hub.py \
 		usr/lib/python3/dist-packages/clayos_learn/catalog.py \
 		usr/lib/python3/dist-packages/clayos_learn/progress.py \
+		usr/local/sbin/clayos-l1-selftest \
 		var/lib/dpkg/info/clayos-learn-hub.postrm; do
 		if [ -f "$tree/$f" ]; then
 			mkdir -p "$backup/$(dirname "$f")"
