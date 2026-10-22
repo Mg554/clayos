@@ -41,6 +41,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import catalog as catalogue_module  # noqa: E402
 from . import i18n  # noqa: E402
+from .dump import write_dump_file  # noqa: E402
 from .progress import (  # noqa: E402
     GROUP_IDS,
     LANGUAGES,
@@ -590,15 +591,7 @@ class LearnHub(Gtk.Application):
             return GLib.SOURCE_CONTINUE
         target = "%s.%s.json" % (base, self._language)
         try:
-            payload = json.dumps(
-                self._dump_data(), ensure_ascii=False, indent=1, sort_keys=True
-            )
-            # WRITTEN AND RENAMED, so that a reader never reads half a dump: the
-            # file appears complete or not at all.
-            with open(target + ".tmp", "w", encoding="utf-8") as handle:
-                handle.write(payload)
-                handle.write("\n")
-            os.replace(target + ".tmp", target)
+            write_dump_file(target, self._dump_data())
         except OSError:
             pass
         return GLib.SOURCE_CONTINUE

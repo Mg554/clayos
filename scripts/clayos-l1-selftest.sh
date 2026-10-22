@@ -267,12 +267,45 @@ ENTRY
 ENTRY
 	# The deeply nested file: VALID JSON, and unreadable by json.loads.
 	# The brackets match, so it is not a syntax error; it is simply deeper
-	# than the interpreter's recursion limit.
+	# than the interpreter's stack allows.
+	#
+	# THE DEPTH IS FOUND, NOT WRITTEN DOWN. json.loads recurses in C, and
+	# how deep it gets before it gives up depends on the Python version:
+	# measured, 2000 levels are refused on Python 3.11 and PARSED on
+	# Python 3.13 (the guest's). A fixed depth would be a fixture that
+	# quietly stopped testing anything.
+	#
+	# And the margin of a thousand levels is there because the limit is
+	# counted from the CURRENT stack depth: the file is read by the hub,
+	# from a different place in the stack than this search runs from, so a
+	# depth found by a search is only accurate to within a few frames.
 	python3 - "/usr/share/clayos-learn/catalog.d/$NESTED_CATALOGUE" <<'PYEOF'
+import json
 import sys
-depth = 2000
+
+
+def parses(depth):
+    document = "[" * depth + "]" * depth
+    try:
+        json.loads(document)
+        return True
+    except (RecursionError, ValueError):
+        return False
+
+
+low, high = 2, 4
+while parses(high):
+    low, high = high, high * 2
+    if high > 1000000:
+        sys.exit("ERROR: json.loads has no recursion limit any more")
+while low + 1 < high:
+    middle = (low + high) // 2
+    if parses(middle):
+        low = middle
+    else:
+        high = middle
 with open(sys.argv[1], "w", encoding="utf-8") as handle:
-    handle.write("[" * depth + "]" * depth)
+    handle.write("[" * (high + 1000) + "]" * (high + 1000))
 PYEOF
 	# The traversal entry: a desktop_id that is a PATH. The hub must report
 	# it and skip it -- the id is used as a file name, and this one would
@@ -370,6 +403,19 @@ if [ "$phase" = 1 ]; then
 		check "the hub writes its layout dump" 0 "the hub reported its layout to $DUMP_BASE.en.json"
 	else
 		check "the hub writes its layout dump" 1 "the hub wrote no layout dump to $DUMP_BASE.en.json"
+	fi
+
+	# THE DUMP IS PRIVATE. It carries the learner's profile -- their
+	# language, their age group and their display name -- and the progress
+	# store it describes is 0600 in a 0700 directory. A dump that is 0644
+	# tells every other account on the machine what it says.
+	dump_mode=$(stat -c '%a' "$DUMP_BASE.en.json" 2>/dev/null || echo "")
+	if [ "$dump_mode" = "600" ]; then
+		check "the hub's layout dump is private to its user" 0 \
+			"$DUMP_BASE.en.json is mode $dump_mode, like the progress store"
+	else
+		check "the hub's layout dump is private to its user" 1 \
+			"$DUMP_BASE.en.json is mode ${dump_mode:-missing}, and it carries the learner's profile"
 	fi
 
 	# The window, as sway sees it.

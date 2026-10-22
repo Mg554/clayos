@@ -324,6 +324,21 @@ print("MUTATION: the reboot window check is never reported", file=sys.stderr)
 PYEOF
 		echo "the hub's window is in the session after the reboot"
 		;;
+	dump-is-world-readable)
+		# The hub's layout dump is created 0644, and it carries the LEARNER's
+		# profile -- their language, their age group and their display name.
+		python3 - "$tree_dir/usr/lib/python3/dist-packages/clayos_learn/dump.py" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = "    handle = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, DUMP_MODE)"
+new = "    handle = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)  # MUTATION"
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the layout dump is created 0644", file=sys.stderr)
+PYEOF
+		echo "the hub's layout dump is private to its user"
+		;;
 	purge-deletes-progress)
 		# The purge takes the learner's progress with it: a package removal that
 		# deletes a child's stars.
@@ -491,6 +506,7 @@ for m in "$@"; do
 		usr/lib/python3/dist-packages/clayos_learn/hub.py \
 		usr/lib/python3/dist-packages/clayos_learn/catalog.py \
 		usr/lib/python3/dist-packages/clayos_learn/progress.py \
+		usr/lib/python3/dist-packages/clayos_learn/dump.py \
 		usr/local/sbin/clayos-l1-selftest \
 		var/lib/dpkg/info/clayos-learn-hub.postrm; do
 		if [ -f "$tree/$f" ]; then

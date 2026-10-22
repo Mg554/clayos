@@ -288,6 +288,7 @@ boot_and_collect() { # out-file, seconds, image-file
 # here. PHASE 1 is the first boot; PHASE 2 is the second boot of the same disk.
 phase1_checks="a sway session is up for the test
 the hub writes its layout dump
+the hub's layout dump is private to its user
 the hub's window is in the session
 the hub's direction is ltr in English
 the hub's group list is on the left in English

@@ -13,6 +13,7 @@ LEARNER sees:
 """
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +24,62 @@ from clayos_learn.catalog import (
     load_catalogue,
     validate_entry,
 )
+
+
+def a_depth_json_cannot_parse() -> int:
+    """How deep a JSON document has to be before json.loads gives up.
+
+    The depth at which the C scanner runs out of stack is NOT the same on
+    every Python: the scanner recurses in C, and how far it gets before
+    Py_EnterRecursiveCall refuses depends on the version. Measured on the
+    two versions this project builds and runs on:
+
+        Python 3.11 (the build host)   2000 levels   -> RecursionError
+        Python 3.13 (the guest)       2000 levels   -> parses fine
+        Python 3.13 (the guest)       9999 levels   -> RecursionError
+
+    So the depth is FOUND rather than written down: a fixed number would
+    be a test that stops testing anything the day the interpreter's
+    limit moves, and it would be a test that fails for the wrong reason
+    on one of the two interpreters.
+
+    THE MARGIN. The limit is counted from the CURRENT stack depth, so the
+    depth that is refused depends on how deep the caller's stack already
+    is -- and the file is read by load_catalogue, from a different place
+    in the stack than this search runs from. A depth found by a search is
+    therefore only accurate to within a few frames, and a file exactly
+    at the found depth can parse in one caller and not in another.
+
+    So the returned depth is the found one PLUS A MARGIN of a thousand
+    levels, which is far more than any plausible difference between two
+    call sites, and which no interpreter with a recursion limit of the
+    size these have would refuse to refuse.
+    """
+    def parses(depth):
+        document = "[" * depth + "]" * depth
+        try:
+            json.loads(document)
+            return True
+        except RecursionError:
+            return False
+        except ValueError:
+            return False
+
+    low, high = 2, 4
+    while parses(high):
+        low, high = high, high * 2
+        if high > 1000000:
+            raise AssertionError(
+                "json.loads parsed a document nested %d levels deep, so it "
+                "does not have a recursion limit any more" % high
+            )
+    while low + 1 < high:
+        middle = (low + high) // 2
+        if parses(middle):
+            low = middle
+        else:
+            high = middle
+    return high + 1000
 
 
 def an_entry(desktop_id="org.example.App.desktop", groups=None, subject="maths"):
@@ -87,11 +144,12 @@ class CatalogueTest(unittest.TestCase):
         """A deeply nested but VALID file is a malformed file.
 
         ``json.loads`` parses JSON recursively, so a file nested more
-        deeply than Python's recursion limit raises ``RecursionError`` --
-        which is a ``RuntimeError`` and NOT a ``ValueError``. The
-        catalogue's rule is that a file which cannot be read is REPORTED
-        and SKIPPED, so this file has to end up in ``errors`` like any
-        other bad file, and the good entry next to it has to survive.
+        deeply than the interpreter's stack allows raises
+        ``RecursionError`` -- which is a ``RuntimeError`` and NOT a
+        ``ValueError``. The catalogue's rule is that a file which cannot
+        be read is REPORTED and SKIPPED, so this file has to end up in
+        ``errors`` like any other bad file, and the good entry next to it
+        has to survive.
 
         It used to escape: the exception was not a ``ValueError``, so it
         was not caught, and it left ``load_catalogue`` -- and with it
@@ -100,7 +158,7 @@ class CatalogueTest(unittest.TestCase):
         self.install_desktop("org.example.App.desktop")
         self.write_entry("10-app.json", an_entry())
         # VALID JSON: the brackets match. It is only DEEP.
-        depth = 2000
+        depth = a_depth_json_cannot_parse()
         (self.catalog / "20-nested.json").write_text(
             "[" * depth + "]" * depth, encoding="utf-8"
         )
@@ -119,7 +177,7 @@ class CatalogueTest(unittest.TestCase):
         The schema check reads every file and names every problem, so it
         must not stop at the first one either.
         """
-        depth = 2000
+        depth = a_depth_json_cannot_parse()
         (self.catalog / "20-nested.json").write_text(
             "[" * depth + "]" * depth, encoding="utf-8"
         )
