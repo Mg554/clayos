@@ -35,7 +35,18 @@ esac
 case "$1" in
 remove | purge)
 	if [ -x /usr/libexec/clayos-family/helper ]; then
-		/usr/libexec/clayos-family/helper --family release-all \
+		# PYTHONDONTWRITEBYTECODE: the helper imports clayos_family.policy
+		# from /usr/lib/python3/dist-packages, and here that import is
+		# TRANSIENT -- it happens while dpkg is uninstalling the very
+		# module that is being imported. The __pycache__ python would
+		# write for it belongs to no package manifest, and dpkg removes
+		# the module files around it, so the two .pyc files would be the
+		# only thing the purge left on the machine (measured: "2 file(s)
+		# appeared and belong to no package: .../clayos_family/__pycache__"
+		# in the C1.5 residue). One import that runs once while the
+		# package is going away does not need a cached bytecode, and no
+		# other file that dpkg does not know about is written here.
+		PYTHONDONTWRITEBYTECODE=1 /usr/libexec/clayos-family/helper --family release-all \
 			>/dev/null 2>&1 || true
 	fi
 	;;
