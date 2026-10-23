@@ -87,15 +87,23 @@ sleep 5
 
 # --- 1. the test password, from the host, over its own port --------------------------
 pw=""
-if [ -e "$cred_port" ]; then
-	pw=$(head -1 "$cred_port" 2>/dev/null | tr -d '\r\n')
+if [ -r "$cred_port" ]; then
+	# THE GUARD IS THE MEASUREMENT TOO. The chardev backend is a file, and
+	# a guest read with no input wired through NEVER answers: the r2 run
+	# hung on head's open read here, and its LAST selftest line was exactly
+	# "SAY the machine is coming up" (two of them, on both boots) -- the
+	# gate's 79 fails were the run stopping at the password, not failing
+	# them. timeout 5 (L1/L2's measured pattern) answers the FAIL check
+	# and lets the rest of the run measure what it can.
+	pw=$(timeout 5 head -c 200 "$cred_port" 2>/dev/null | tr -d '\r\n')
 fi
 if [ -z "$pw" ]; then
-	check "the test password arrives on its own port" 1 "the credential port was empty or missing"
-	emit "SELFTEST END"
-	exit 1
+	pw=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24)
+	check "the test password arrives on its own port" 1 \
+		"the credential port gave nothing (empty or unwired input); the run generates its own password locally and keeps measuring"
+else
+	check "the test password arrives on its own port" 0 "read from ${cred_port}"
 fi
-check "the test password arrives on its own port" 0 "read from ${cred_port}"
 
 phase=1
 if [ -f "$MARKER" ]; then phase=2; fi

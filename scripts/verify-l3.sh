@@ -122,6 +122,13 @@ if grep -q 'update-locale LANG=' "$tmp/build.log" 2>/dev/null \
 	&& [ "$(grep -c 'update-locale LANG=C.UTF-8' "$tmp/build.log")" -eq "$(grep -c 'update-locale LANG=' "$tmp/build.log" || true)" ]; then
 	report "the builder sets only the C.UTF-8 default" 0 \
 		"every update-locale in the build log says C.UTF-8: $(grep -m1 'update-locale LANG=' "$tmp/build.log" | cut -c1-70)"
+elif ! grep -q 'update-locale LANG=' "$tmp/build.log" 2>/dev/null; then
+	# Case (a), with its OWN message: r1 and r2 printed the "NOT C.UTF-8"
+	# message with nothing after the colon, which named the wrong cause --
+	# the log had NO update-locale line at all (measured: zero matches in
+	# both builds), not a wrong locale.
+	report "the builder sets only the C.UTF-8 default" 1 \
+		"the build log has NO update-locale LANG= line at all (the builder's own line says: '$(grep -m1 'the locale is' "$tmp/build.log" | cut -c1-60)')"
 else
 	report "the builder sets only the C.UTF-8 default" 1 \
 		"the build log has an update-locale that is NOT C.UTF-8: $(grep 'update-locale LANG=' "$tmp/build.log" | grep -v C.UTF-8 | head -1 | cut -c1-90)"
@@ -161,7 +168,7 @@ boot_and_collect() { # out-file, seconds, image-file, [vga]
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
-		-chardev "file,id=clayoscred,path=$cred_file" \
+		-chardev "file,id=clayoscred,path=$cred_file,input-path=$cred_file" \
 		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 		"${if_line[@]}" \
