@@ -23,7 +23,15 @@ export LC_ALL=C
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
-export CLAYOS_ROOTFS_PACKAGES="clayos-base clayos-desktop clayos-desktop-config clayos-learn clayos-learn-hub clayos-family"
+#   CLAYOS_ROOTFS_PACKAGES      the learning profile, the hub and the app catalogue are
+#                               installed too: clayos-learn, clayos-learn-apps and
+#                               clayos-learn-hub. The catalogue is a package of its OWN
+#                               and clayos-learn Depends on it -- measured: "clayos-learn
+#                               : Depends: clayos-learn-apps but it is not installable"
+#                               failed L1.1 while the build skipped the package the
+#                               dependency names; the closure takes what it Depends on,
+#                               not a hand-picked shorter list.
+export CLAYOS_ROOTFS_PACKAGES="clayos-base clayos-desktop clayos-desktop-config clayos-learn clayos-learn-apps clayos-learn-hub clayos-family"
 export CLAYOS_ROOTFS_SELFTEST="clayos-l1-selftest"
 export CLAYOS_ROOTFS_FIXTURES="jq gettext"
 export CLAYOS_ROOTFS_EXTRA_SCRIPTS="l1-dump-check.py"
