@@ -17,6 +17,10 @@
 #                                coverage measure) and curl... curl is NOT wanted here:
 #                                the network check runs the request as the CHILD with
 #                                python3, which is in the image anyway. gettext stays.
+#                                gir1.2-atspi-2.0 is the Python binding the Arabic-UI
+#                                check reads the accessibility tree with; the bus itself
+#                                (at-spi2-core) is already part of the product. r5:
+#                                "Namespace Atspi not available".
 # usage: l3-make-rootfs.sh <clone-dir> <staging-dir> <image>
 set -euo pipefail
 export LC_ALL=C
@@ -26,6 +30,6 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 our_packages="clayos-base clayos-desktop clayos-desktop-config clayos-learn clayos-learn-hub clayos-family clayos-learn-apps"
 export CLAYOS_ROOTFS_PACKAGES="$our_packages"
 export CLAYOS_ROOTFS_SELFTEST="clayos-l3-selftest"
-export CLAYOS_ROOTFS_FIXTURES="jq gettext"
+export CLAYOS_ROOTFS_FIXTURES="jq gettext gir1.2-atspi-2.0"
 
 exec "$here/c2-make-rootfs.sh" "$@"

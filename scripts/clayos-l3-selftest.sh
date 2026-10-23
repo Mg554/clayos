@@ -206,8 +206,12 @@ fi
 as_user() { # command... — L1's own helper, verbatim
 	setpriv --reuid="$USER_UID" --regid="$USER_UID" --init-groups \
 		env HOME="/home/$USER_NAME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
-		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" "$@"
+		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+		WAYLAND_DISPLAY="${wl_display##*/}" DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus "$@"
 }
+# WAYLAND_DISPLAY: grim is a Wayland client; r5 "grim failed or wrote nothing" for
+# every window sway had just reported. The session bus: AT-SPI lives on the USER's
+# bus, which a root process without this address never sees.
 
 window_rect_of() { # app-pid -> "x=.. y=.. w=.. h=..", from sway's OWN tree
 	local want=$1
@@ -252,7 +256,9 @@ app_binary() { # desktop_id -> the binary its OWN Exec line names (field codes d
 # ASYNCHRONOUSLY, so the pidfile was read before it existed ("the exec line
 # started nothing"), and the escaped \$\$ reached the file as a literal "$$".
 # A launcher FILE needs no escaping, and the pidfile is WAITED for.
-start_in_session() { # pidfile, env-assignments..., binary
+start_in_session() { # pidfile, env-assignments..., binary — ONE assignment per argument:
+	# r5 passed "A=1 LANGUAGE=ar" as one, %q kept it whole, and the app got
+	# A="1 LANGUAGE=ar" and no LANGUAGE at all.
 	local pidfile=$1 launcher=/tmp/l3-launch.sh waited=0
 	shift
 	rm -f "$pidfile"
@@ -353,15 +359,23 @@ PYEOF
 		missing=""
 		for app in "${APPS[@]}"; do
 			this_id=${app%%|*}
-			jq -e --arg id "$this_id" '.entries[] | select(.desktop_id? == $id)' "$DUMP_BASE.en.json" >/dev/null 2>&1 || missing="$missing ${this_id}"
+			# The dump's real shape (hub.py): .shown_by_group[<group>] is what the hub
+			# SHOWS, .catalogue.entries[].groups is where the entry says it belongs.
+			# r4/r5 read a top-level .entries that does not exist, so every id was
+			# "missing" and after the purge "0 entries" passed on an empty read.
+			# An id passes only when the groups that show it are exactly its own.
+			jq -e --arg id "$this_id" '
+				([.catalogue.entries[] | select(.desktop_id == $id) | .groups[]] | sort) as $want
+				| ([.shown_by_group | to_entries[] | select(.value | index($id)) | .key] | sort) as $got
+				| ($want | length) > 0 and $want == $got' "$DUMP_BASE.en.json" >/dev/null 2>&1 || missing="$missing ${this_id}"
 		done
-		seen_count=$(jq -r '.entries | length' "$DUMP_BASE.en.json" 2>/dev/null)
+		seen_count=$(jq -r '[.shown_by_group[]] | add | unique | length' "$DUMP_BASE.en.json" 2>/dev/null)
 		if [ -z "$missing" ]; then
 			check "the hub shows every L3 entry under its group" 0 \
-				"the hub's own dump shows $seen_count entries, and all 8 L3 desktop ids are among them"
+				"the hub's own dump shows $seen_count distinct entries, and each of the 8 L3 ids is shown in exactly its own groups"
 		else
 			check "the hub shows every L3 entry under its group" 1 \
-				"the hub's dump ($seen_count entries) is missing:$missing"
+				"the hub's dump ($seen_count distinct entries shown) does not show these in exactly their own groups:$missing"
 		fi
 	else
 		check "the hub shows every L3 entry under its group" 1 \
@@ -603,7 +617,7 @@ except OSError:
 		pid_ar=""
 		rect_ar=""
 		if [ "$lang_line" = "ar" ]; then
-			pid_ar="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 LANGUAGE=ar" "$bin_path")"
+			pid_ar="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "LANGUAGE=ar" "$bin_path")"
 			if [ -n "$pid_ar" ]; then
 				rect_ar=$(wait_for_window "$pid_ar" 25)
 			fi
@@ -659,7 +673,7 @@ except OSError:
 				check "$desktop_id the Arabic proof that its toolkit can give" 0 \
 					"REPORTED: ${bin}'s toolkit ($toolkit) has no accessibility tree, so this check's Arabic proof is enumerated, not silent: LANGUAGE=ar in the app's own /proc/$pid_ar/environ (measured above), the app's own window in sway's tree, and the host's pixel count of the app's Arabic shot"
 			else
-				a11y_out=$(python3 - <<PYEOF 2>&1
+				a11y_out=$(as_user python3 - <<PYEOF 2>&1
 pid = $pid_ar
 import gi
 gi.require_version("Atspi", "2.0")
@@ -742,19 +756,30 @@ else
 	# --- PHASE 2: the purge, on the second boot of the SAME disk -------------------------
 	say "phase 2: purging clayos-learn-apps inside the guest"
 
-	before_files=$(find /usr/share/clayos-learn/catalog.d -type f 2>/dev/null | wc -l)
+	# The package's OWN files, from dpkg's own list, taken BEFORE the purge. r5
+	# counted every file in catalog.d and found "1 of 9" left: the README.md that
+	# clayos-learn (L1) owns there. A shared directory is not this package's.
+	owned_list=/tmp/l3-owned-files.txt
+	dpkg -L clayos-learn-apps 2>/dev/null | while IFS= read -r f; do
+		[ -f "$f" ] && printf '%s\n' "$f"
+	done >"$owned_list"
+	before_files=$(grep -c . "$owned_list" || true)
 	info_before=$(find /var/lib/dpkg/info -maxdepth 1 -name 'clayos-learn-apps.*' 2>/dev/null | wc -l)
 	dpkg --purge --force-depends clayos-learn-apps >"$PURGE_LOG" 2>&1
 	purge_rc=$?
-	after_files=$(find /usr/share/clayos-learn/catalog.d -type f 2>/dev/null | wc -l)
+	after_files=0
+	while IFS= read -r f; do
+		[ -e "$f" ] && after_files=$((after_files + 1))
+	done <"$owned_list"
 	info_after=$(find /var/lib/dpkg/info -maxdepth 1 -name 'clayos-learn-apps.*' 2>/dev/null | wc -l)
 
-	if [ "$purge_rc" -eq 0 ] && [ "$after_files" -eq 0 ] && [ "$info_after" -eq 0 ]; then
+	# before_files > 0: a purge of a package that owned nothing measured nothing.
+	if [ "$purge_rc" -eq 0 ] && [ "$before_files" -gt 0 ] && [ "$after_files" -eq 0 ] && [ "$info_after" -eq 0 ]; then
 		check "purging clayos-learn-apps leaves nothing behind" 0 \
-			"dpkg purge returned 0. the catalogue dir had $before_files file(s), now $after_files; the dpkg info dir had $info_before control file(s), now $info_after"
+			"dpkg purge returned 0. the package owned $before_files file(s) (dpkg -L, before), $after_files left; the dpkg info dir had $info_before control file(s), now $info_after"
 	else
 		check "purging clayos-learn-apps leaves nothing behind" 1 \
-			"purge rc $purge_rc — catalogue files $after_files of $before_files, dpkg info files $info_after of $info_before: $(tail -c 120 "$PURGE_LOG" | tr '\n' ' ')"
+			"purge rc $purge_rc — owned files left $after_files of $before_files, dpkg info files $info_after of $info_before: $(tail -c 120 "$PURGE_LOG" | tr '\n' ' ')"
 	fi
 
 	# The hub must STILL open with the catalogue gone (L1's contract, extended).
@@ -772,13 +797,22 @@ else
 		hub_waited=$((hub_waited + 1))
 	done
 	if [ "$hub_purge_ok" = yes ]; then
-		left_entries=$(jq -r '.entries | length' "$DUMP_BASE.en.json" 2>/dev/null)
-		if [ "${left_entries:-1}" -eq 0 ]; then
+		# A dump without .catalogue is not a hub that opened: it must be the real
+		# shape, and none of the 8 L3 ids may be in it.
+		left_entries=$(jq -r '
+			if (.catalogue.entries | type) != "array" then "NO-CATALOGUE"
+			else [.catalogue.entries[].desktop_id
+				| select(. == "org.kde.gcompris.desktop" or . == "tuxpaint.desktop"
+					or . == "org.kde.ktouch.desktop" or . == "org.kde.kturtle.desktop"
+					or . == "org.kde.kbruch.desktop" or . == "org.kde.kgeography.desktop"
+					or . == "org.thonny.Thonny.desktop" or . == "org.kde.marble.desktop")]
+				| length end' "$DUMP_BASE.en.json" 2>/dev/null)
+		if [ "$left_entries" = 0 ]; then
 			check "the hub still opens after the purge" 0 \
-				"the hub's dump after the purge has 0 entries and the hub itself is up"
+				"the hub's dump after the purge has its catalogue and none of the 8 L3 entries"
 		else
 			check "the hub still opens after the purge" 1 \
-				"the hub opened ($left_entries entries) but the L3 catalogue files survived the purge elsewhere"
+				"the hub opened, and its dump says ${left_entries:-nothing} for the L3 entries — not 0"
 		fi
 	else
 		check "the hub still opens after the purge" 1 \
