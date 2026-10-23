@@ -28,9 +28,9 @@ The core Qt UI (`marble_qt.po`) is fully translated (3047 messages), but the mai
 2. Edit the .po files in `po/ar/` to improve translations
 3. Submit a Merge Request
 
-## CLAYOS Mitigation
+## CLAYOS Handling
 
-CLAYOS ships a launcher wrapper (`/usr/lib/clayos-learn-apps/wrappers/marble-ar`) that sets `LANG=ar_AE.UTF-8`, `LC_ALL=ar_AE.UTF-8`, `QT_AUTO_SCREEN_SCALE_FACTOR=1`, and `QT_QPA_PLATFORMTHEME=qt6ct` for proper RTL layout. The core Qt UI (menus, dialogs, toolbar) will be in Arabic. The L1 catalogue entry provides Arabic title/blurb. The app is placed in "explorers" and "makers" groups.
+No launcher wrapper. Marble's Qt UI follows the user's own language through the standard gettext chain (`LANGUAGE` / `LC_MESSAGES`), and the L3 measurement (scripts/clayos-l3-selftest.sh) proves that the app got it from its own `/proc/<pid>/environ`. Forcing `LC_ALL=ar_AE.UTF-8` onto every user would be wrong, and it was removed; what remains in CLAYOS is the L1 catalogue entry (Arabic title and blurb) and the app in the "explorers" and "makers" groups.
 
 ## Upstream Contact
 

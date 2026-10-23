@@ -21,9 +21,9 @@ The Tux Paint package in Debian trixie (1:0.9.34-2) includes an Arabic translati
 2. Edit `src/po/ar.po` to translate the 227 untranslated messages and review the 173 fuzzy ones
 3. Submit a Pull Request with your improvements
 
-## CLAYOS Mitigation
+## CLAYOS Handling
 
-CLAYOS ships a launcher wrapper (`/usr/lib/clayos-learn-apps/wrappers/tuxpaint-ar`) that sets `LANG=ar_AE.UTF-8` and `LC_ALL=ar_AE.UTF-8` so the partial Arabic translation is used. The L1 catalogue entry provides Arabic title/blurb. The app is placed in "little" and "explorers" groups where visual/stamp-based interaction reduces text dependency.
+No launcher wrapper. Qt and GTK l10n follow the user's own language through the standard gettext chain (`LANGUAGE` / `LC_MESSAGES`), and the L3 measurement (scripts/clayos-l3-selftest.sh) proves that the app got it from its own `/proc/<pid>/environ`. Forcing `LC_ALL=ar_AE.UTF-8` onto every user would be wrong, and it was removed; what remains in CLAYOS is the L1 catalogue entry (Arabic title and blurb) and the app in the "little" and "explorers" groups, where the drawing itself carries most of the activity while 66% of the strings are still untranslated.
 
 ## Upstream Contact
 
