@@ -695,7 +695,7 @@ if [ ! -f "$image" ] || [ ! -d "$tree" ]; then
 	git clone --quiet --no-hardlinks "$project_root" "$clone" || exit 1
 	dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
 	build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
-	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
+	if ! "$clone/scripts/in-build-env.sh" --root --net-admin --image "$build_image" --repo "$clone" -- \
 		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-apps packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || exit 1; done && mkdir -p /clayos/build && /clayos/scripts/l2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l2.img" \
 		>"$work_root/l2mutation/build.log" 2>&1; then
 		printf 'the build failed; the mutations cannot run\n'
@@ -760,7 +760,7 @@ host_check_failed() { # check-name
 		cp -a "$tree/usr/libexec/clayos-family/." "$pkg/usr/libexec/clayos-family/"
 		cp -a "$tree/usr/lib/python3/dist-packages/clayos_family/." \
 			"$pkg/usr/lib/python3/dist-packages/clayos_family/"
-		out=$("$clone/scripts/in-build-env.sh" --root --image "$build_image" \
+		out=$("$clone/scripts/in-build-env.sh" --root --net-admin --image "$build_image" \
 			--repo "$clone" -- bash -c \
 			"cd /clayos/packages/clayos-family && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/clayos/packages/clayos-family/usr/lib/python3/dist-packages python3 -m unittest discover -s usr/share/clayos-family/tests -t usr/share/clayos-family/tests" \
 			2>&1 | tail -1)

@@ -64,7 +64,7 @@ stage="$work_root/l3mutation/stage"
 if [ ! -d "$stage/build/rootfs/usr/bin" ]; then
 	clone_dir="$work_root/l3mutation/clone"
 	git clone --quiet --no-hardlinks "$project_root" "$clone_dir" 2>/dev/null || exit 1
-	if ! "$clone_dir/scripts/in-build-env.sh" --root --image "$build_image" \
+	if ! "$clone_dir/scripts/in-build-env.sh" --root --net-admin --image "$build_image" \
 		--repo "$clone_dir" -- \
 		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub packages/clayos-family packages/clayos-learn-apps; do (cd \$p && dpkg-buildpackage -us -uc -b) || { echo BUILD FAILED for \$p; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l3-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/base.img" \
 		>"$work_root/l3mutation/base-build.log" 2>&1; then

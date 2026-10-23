@@ -20,8 +20,12 @@ in-kernel objects the load builds and then throws them away, so it is a
 syntax and kernel-type check and no more; it needs the netlink (a plain
 root container without CAP_NET_ADMIN fails its first probe with "cache
 initialization failed: Operation not permitted" -- measured), and where
-that cannot be got, the test SKIPS with the measured reason instead of
-betraying itself silently.
+nft is missing or the netlink cannot be reached the test FAILS the
+build, never skips: a build environment that cannot judge the ruleset
+must not pass it by default. The one permission it needs is OPT-IN
+(supervisor note 7, addendum 2): the build environment is started with
+scripts/in-build-env.sh --net-admin by exactly the steps that build the
+family package.
 
 The mutation nft-ruleset-syntax in scripts/l2-mutation-proof.sh writes
 the nfproto/no-meta form back and shows this file FAILING on it.
@@ -78,12 +82,14 @@ class NftRulesetSyntaxTest(unittest.TestCase):
     def setUpClass(cls):
         cls.module = _load_helper()
         if shutil.which("nft") is None:
-            raise unittest.SkipTest("nft is not installed in this build environment")
-        probe = _nft_check("table inet clayos_unit_probe {}\n")
-        if probe.returncode != 0:
-            raise unittest.SkipTest(
-                "nft cannot reach the netlink here (needs CAP_NET_ADMIN): %s"
-                % probe.stderr.decode("utf-8", "replace").strip()
+            self_fail = "nft is not installed in this build environment"
+            raise unittest.TestCase.failureException(self_fail)
+        verdict = _nft_check("table inet clayos_unit_probe {}\n")
+        if verdict.returncode != 0:
+            raise unittest.TestCase.failureException(
+                "nft cannot reach the netlink here (the build environment "
+                "did not opt in to --net-admin): %s"
+                % verdict.stderr.decode("utf-8", "replace").strip()
             )
         cls.uids = {
             "kid1": 1001,

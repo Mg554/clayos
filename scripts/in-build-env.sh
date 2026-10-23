@@ -38,6 +38,7 @@ image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:c0}
 repo=$self_repo
 mem=${CLAYOS_BUILD_MEM:-4g}
 cpus=${CLAYOS_BUILD_CPUS:-2}
+cap_args=()
 run_as=host
 usage() {
 	cat <<-EOF
@@ -50,6 +51,9 @@ usage() {
 		                root; a script run this way MUST chown its own output back
 		                using CLAYOS_HOST_UID/CLAYOS_HOST_GID, which are exported.
 		                Prefer not to use it.
+		  --net-admin  grant NET_ADMIN -- opt-in, for the family unit test's
+		              \`nft -c\` only (the container's own namespace, never
+		              the host's).
 	EOF
 }
 
@@ -82,6 +86,19 @@ while [ $# -gt 0 ]; do
 		;;
 	--root)
 		run_as=root
+		shift
+		;;
+	--net-admin)
+		# OPT-IN (supervisor note 7, addendum 2): the capability is NOT
+		# added to every build container. It reaches only the container's
+		# own network namespace (no --network host here), and the ONE
+		# measured user is the family package's build-time unit test,
+		# which runs `nft -c` -- nft talks to the kernel's netfilter
+		# subsystem for its check too, so even root without the
+		# capability fails its first probe with "cache initialization
+		# failed: Operation not permitted". A build environment that did
+		# not opt in FAILS that test; the test never skips it.
+		cap_args=(--cap-add=NET_ADMIN)
 		shift
 		;;
 	-h | --help)
@@ -158,7 +175,7 @@ docker run --rm \
 	--name "$name" \
 	--memory "$mem" \
 	--cpus "$cpus" \
-	--cap-add=NET_ADMIN \
+	"${cap_args[@]+"${cap_args[@]}"}" \
 	--volume "$repo:/clayos" \
 	--workdir /clayos \
 	"${user_args[@]}" \

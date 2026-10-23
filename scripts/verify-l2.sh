@@ -160,24 +160,6 @@ else
 	report "the contrast measurement tells a readable ink from an unreadable one" 1 "the contrast measurement's unit test failed"
 fi
 
-# The FAMILY APP'S OWN unit tests, before anything is booted: the policy model, the
-# fixed sets, and the fact that a policy which cannot be read is REFUSED rather than
-# quietly treated as "no restrictions".
-family_tests=$(cd "$project_root/packages/clayos-family" 2>/dev/null && \
-	PYTHONDONTWRITEBYTECODE=1 \
-	PYTHONPATH="$project_root/packages/clayos-family/usr/lib/python3/dist-packages" \
-	python3 -m unittest discover -s usr/share/clayos-family/tests \
-	-t usr/share/clayos-family/tests 2>&1)
-family_tests_rc=$?
-if [ "$family_tests_rc" -eq 0 ]; then
-	report "the family app's unit tests pass" 0 \
-		"$(printf '%s' "$family_tests" | grep -E '^Ran ' | head -1) of the policy model's own tests"
-else
-	printf '%s\n' "$family_tests" | tail -20
-	report "the family app's unit tests pass" 1 \
-		"$(printf '%s' "$family_tests" | grep -E '^(FAILED|ERROR)' | head -1 | cut -c1-90)"
-fi
-
 # --- L2.1 the image ------------------------------------------------------------------
 rule "L2.1"
 clone="$tmp/clone"
@@ -208,6 +190,27 @@ else
 	report "L2.1 build image" 1 "docker build failed; last line: $(tail -3 "$tmp/build-image.log" | tr '\n' ' ')"
 fi
 
+# The FAMILY APP'S OWN unit tests, once the build image exists: the policy model, the
+# fixed sets, and the fact that a policy which cannot be read is REFUSED rather than
+# quietly treated as "no restrictions". They run against the CLONE, with the same
+# image the guest build uses.
+# WHERE THE TESTS RUN: in the build environment, with --net-admin -- the ONE
+# opt-in capability (supervisor note 7, addendum 2). The suite now includes the
+# nft -c ruleset tests, which need the netlink; a suite that cannot judge the
+# ruleset FAILS the build, it never skips.
+family_tests=$("$project_root/scripts/in-build-env.sh" --root --net-admin --image "$build_image" --repo "$clone" -- \
+bash -c "cd /clayos/packages/clayos-family && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/clayos/packages/clayos-family/usr/lib/python3/dist-packages python3 -m unittest discover -s usr/share/clayos-family/tests -t usr/share/clayos-family/tests" \
+2>&1)
+family_tests_rc=$?
+if [ "$family_tests_rc" -eq 0 ]; then
+	report "the family app's unit tests pass" 0 \
+		"$(printf '%s' "$family_tests" | grep -E '^Ran ' | head -1) of the policy model's own tests"
+else
+	printf '%s\n' "$family_tests" | tail -20
+	report "the family app's unit tests pass" 1 \
+		"$(printf '%s' "$family_tests" | grep -E '^(FAILED|ERROR)' | head -1 | cut -c1-90)"
+fi
+
 # The packages and the image, in the build container, from the clone's freshly built
 # .debs. The image is built by C2's builder, configured for L2 by
 # scripts/l2-make-rootfs.sh: ONE builder, three milestones.
@@ -223,7 +226,7 @@ build_attempts=0
 build_ok=no
 while [ "$build_attempts" -lt 2 ]; do
 	build_attempts=$((build_attempts + 1))
-	if "$clone/scripts/in-build-env.sh" --root --image "$build_image" \
+	if "$clone/scripts/in-build-env.sh" --root --net-admin --image "$build_image" \
 		--repo "$clone" -- \
 		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-apps packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b) || { echo \"BUILD FAILED for \$p\"; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l2.img" \
 		>"$tmp/build.log" 2>&1; then
