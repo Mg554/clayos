@@ -36,7 +36,10 @@ export LC_ALL=C
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
-export CLAYOS_ROOTFS_PACKAGES="clayos-base clayos-desktop clayos-desktop-config clayos-learn clayos-learn-hub clayos-family"
+# The catalogue is a package of its OWN and clayos-learn Depends on it -- the same
+# finding the L1 gate measured first ("clayos-learn : Depends: clayos-learn-apps
+# but it is not installable"); the closure takes what it Depends on.
+export CLAYOS_ROOTFS_PACKAGES="clayos-base clayos-desktop clayos-desktop-config clayos-learn clayos-learn-apps clayos-learn-hub clayos-family"
 export CLAYOS_ROOTFS_SELFTEST="clayos-l2-selftest"
 export CLAYOS_ROOTFS_FIXTURES="jq gettext acl nftables packagekit iproute2"
 export CLAYOS_ROOTFS_EXTRA_BINARIES="l2-pamcheck l2-pamsession"
