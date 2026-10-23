@@ -672,38 +672,43 @@ PYEOF
 		echo "the filtered child's tcp dns reaches the parent's resolver"
 		;;
 	purge-leaves-nft-table)
-		# The nftables table outlives the package: enforcement nobody can
-		# turn off, because the manager is gone.
-		python3 - "$postrm" <<'PYEOF'
+		# The helper's release-all deletes the nftables table; neutered, the
+		# table outlives the package: enforcement nobody can turn off,
+		# because the manager is gone. The anchor is the helper's own
+		# delete call, in ONE place that knows what it made.
+		python3 - "$helper" <<'PYEOF'
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = """	if command -v nft >/dev/null 2>&1; then
-		# A table that is not there is not an error here: there may have
-		# been no children with internet rules at all.
-		nft delete table inet clayos_family 2>/dev/null || true
-	fi"""
-new = """	# MUTATION: the nftables table is left behind"""
+old = '''        deleted = subprocess.run(
+            ["nft", "delete", "table", "inet", NFT_TABLE],'''
+new = '''        deleted = subprocess.run(
+            ["true"],  # MUTATION: the table is never deleted'''
 assert text.count(old) == 1, "the mutation's nft anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: the purge leaves the nftables table", file=sys.stderr)
+print("MUTATION: release-all never deletes the nftables table", file=sys.stderr)
 PYEOF
 		echo "purging the family app leaves no rule behind"
 		;;
 	purge-leaves-acls)
 		# The children's ACL entries outlive the package too: a child's
-		# executables stay locked with no one able to unlock them.
-		python3 - "$postrm" <<'PYEOF'
+		# executables stay locked with no one able to unlock them. The
+		# release-all loop that clears them is neutered, in the helper.
+		python3 - "$helper" <<'PYEOF'
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = """	for kid in $(kid_names); do
-		acls_strip_for "$kid"
-	done"""
-new = """	# MUTATION: the children's ACL entries are left behind"""
+old = '''        for desktop_id in catalogue_ids():
+            for path in app_executables(desktop_id):
+                clear_acl(path, user)
+        for path in installed_terminals():
+            clear_acl(path, user)'''
+new = '''        # MUTATION: the children's ACL entries are never cleared
+        for path in ():
+            clear_acl(path, user)'''
 assert text.count(old) == 1, "the mutation's acl anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("MUTATION: the purge leaves the ACL entries", file=sys.stderr)
+print("MUTATION: release-all never clears the ACL entries", file=sys.stderr)
 PYEOF
 		echo "purging the family app leaves no acl on any executable"
 		;;

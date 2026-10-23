@@ -11,9 +11,15 @@
 # login package shipped it, so that a machine without the family app has the
 # PAM stack it had.
 #
-# This is the postrm and not the prerm, because dpkg calls the prerm with
-# "remove" and the postrm with "purge": a rule that is only removed on a purge
-# has to be removed by the script that is told about a purge.
+# THE NFTABLES TABLE AND THE ACL ENTRIES are the helper's to remove, and the
+# helper -- which still exists when the prerm runs, on a remove and on a
+# purge alike -- removes them there (its release-all command). A copy of that
+# cleanup here would be a second place that has to agree with the helper
+# about what an ACL entry is, and the two would drift.
+#
+# The children's POLICIES are runtime files the helper wrote, not in the
+# file list either: through a removal they stay (the parents' decisions), and
+# a PURGE is the one authority that takes them with everything else.
 set -e
 
 case "$1" in
@@ -24,6 +30,9 @@ purge)
 		sed -i '/# CLAYOS Family: the children who may not have a shell on the text consoles\./,+1d' \
 			/etc/pam.d/login 2>/dev/null || true
 	fi
+	# The policies die with the package on a purge: dpkg leaves runtime
+	# files unless this script removes them.
+	rm -rf /etc/clayos/family/kids.d
 	;;
 esac
 

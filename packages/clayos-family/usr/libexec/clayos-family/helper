@@ -134,6 +134,7 @@ COMMANDS = (
     "report",
     "apps",
     "apply",
+    "release-all",
 )
 
 
@@ -389,7 +390,7 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
     lines.append("    chain dns_dnat {")
     lines.append("        type nat hook output priority -100; policy accept;")
     for user, uid in filtered:
-        resolver = policies[user].resolver
+        resolver = getattr(policies[user], "resolver", "")
         if not resolver:
             log("the policy for %s is filtered with no resolver; no dns rule can be built" % user)
             continue
@@ -420,15 +421,19 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
     # cannot be told apart from the web by port, and that is said
     # plainly in the docs, the man page and the UI text.
     for user, uid in filtered:
-        resolver = policies[user].resolver
-        other_proto = "nfproto ipv4" if ipaddress.ip_address(resolver).version == 6 \
-            else "nfproto ipv6"
-        for (_, dport_proto) in (("secondres", "udp"), ("secondres", "tcp")):
-            lines.append(
-                "        meta skuid %d %s %s dport 53 counter drop "
-                "comment \"clayos-family: no second resolver for %s\""
-                % (uid, other_proto, dport_proto, user)
-            )
+        resolver = getattr(policies[user], "resolver", "")
+        if resolver:
+            other_proto = "nfproto ipv4" if ipaddress.ip_address(resolver).version == 6 \
+                else "nfproto ipv6"
+        else:
+            other_proto = None
+        if other_proto:
+            for (_, dport_proto) in (("secondres", "udp"), ("secondres", "tcp")):
+                lines.append(
+                    "        meta skuid %d %s %s dport 53 counter drop "
+                    "comment \"clayos-family: no second resolver for %s\""
+                    % (uid, other_proto, dport_proto, user)
+                )
         lines.append(
             "        meta skuid %d tcp dport 853 counter drop "
             "comment \"clayos-family: no DNS-over-TLS for %s\"" % (uid, user)
@@ -1142,6 +1147,46 @@ def command_apply(_arguments) -> Dict[str, object]:
     return {"applied": True}
 
 
+def command_release_all(_arguments) -> Dict[str, object]:
+    """Take the whole enforcement apart: the table and the ACL entries.
+
+    THE MANAGER IS LEAVING. The package's prerm runs this as root, both
+    on a remove and on a purge (note 5: the cleanup lives in ONE place
+    that knows what it made, and that place is the helper, not a copy of
+    its knowledge in a maintainer script). A firewall rule and an ACL
+    entry that outlive the helper are enforcement nobody can turn off.
+
+    The nftables table is deleted whole. The children's OWN named-user
+    entries are taken off every executable the helper ever carried them
+    on -- the catalogue's apps and the terminal emulators. ONLY those
+    entries: an ACL of the administrator's own making, or a package's,
+    is not this helper's to touch.
+    """
+    if nft_available():
+        deleted = subprocess.run(
+            ["nft", "delete", "table", "inet", NFT_TABLE],
+            capture_output=True,
+            check=False,
+        )
+        if deleted.returncode == 0:
+            log("the %s table is deleted" % NFT_TABLE)
+        elif b"no such table" not in deleted.stderr:
+            log("the %s table could not be deleted: %s"
+                % (NFT_TABLE, deleted.stderr.decode("utf-8", "replace").strip()))
+    kids = load_all()
+    released = []
+    for user in sorted(kids):
+        for desktop_id in catalogue_ids():
+            for path in app_executables(desktop_id):
+                clear_acl(path, user)
+        for path in installed_terminals():
+            clear_acl(path, user)
+        released.append(user)
+    log("the ACL entries of %s are cleared from the catalogue's executables and the terminals"
+        % (", ".join(released) if released else "no kid"))
+    return {"released": released}
+
+
 def command_report(arguments) -> Dict[str, object]:
     """The parent's report for one kid: their stars, badges and levels.
 
@@ -1255,6 +1300,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_parser("apply", help="make every policy true again").set_defaults(
         func=command_apply
     )
+
+    sub.add_parser(
+        "release-all",
+        help="delete the nftables table and clear the children's ACL entries",
+    ).set_defaults(func=command_release_all)
 
     arguments = parser.parse_args(arguments_list)
     if arguments.command not in COMMANDS:

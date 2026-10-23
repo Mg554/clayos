@@ -1,22 +1,42 @@
 #!/bin/sh
 # The timer must not be left running after the package is gone.
 #
-# The POLKIT RULES and the PAM_ACCESS RULES are written by the HELPER and are
-# REBUILT from the policies that exist. On removal there may still be policies
-# (the children still exist), so the rules stay: the family settings are not
-# undone by a package removal. That is the same decision L1 made about the
-# learner's progress, and for the same reason: a package removal is a decision
-# about the software and not about the children.
+# AND THE ENFORCEMENT DIES WITH THE MANAGER (the L2 review's findings, fixed
+# by supervisor note 4 item 2 and note 5). The HELPER wrote the nftables table
+# and the named-user ACL entries, and the helper still exists when this script
+# runs -- dpkg calls the prerm BEFORE the package's files are removed -- so the
+# cleanup is done by the helper itself, in ONE place that knows what it made,
+# and not by a copy of its knowledge here: on a REMOVE and on a PURGE the
+# helper deletes table inet clayos_family and clears only the children's own
+# "u:<kid>" ACL entries, from the catalogue's executables and the terminal
+# emulators. dpkg calls the prerm with "upgrade" too; an upgrade must NOT
+# release anything, because the rules are about to be rebuilt from the
+# policies that are still there.
 #
-# The PURGE takes the rules with it, and that is in the postrm: dpkg calls
-# prerm with "remove" and postrm with "purge", so a rule that is only removed
-# on a purge has to be removed by the script that is told about a purge.
+# On REMOVAL the POLICIES (the children's files in /etc/clayos/family/kids.d)
+# stay: the family settings are not undone by a package removal. That is the
+# same decision L1 made about the learner's progress, and for the same
+# reason: a package removal is a decision about the software and not about
+# the children. A PURGE takes even those with it, in the postrm.
+#
+# A release-all that fails is logged and does NOT abort the removal: dpkg's
+# own bookkeeping must not be hostage to one nft call. What remains behind is
+# counted by the L2 gate, which is where a cleanup that did not happen shows.
 set -e
 
 case "$1" in
 remove | purge | upgrade)
 	if [ -L /etc/systemd/system/timers.target.wants/clayos-family-screentime.timer ]; then
 		rm -f /etc/systemd/system/timers.target.wants/clayos-family-screentime.timer
+	fi
+	;;
+esac
+
+case "$1" in
+remove | purge)
+	if [ -x /usr/libexec/clayos-family/helper ]; then
+		/usr/libexec/clayos-family/helper --family release-all \
+			>/dev/null 2>&1 || true
 	fi
 	;;
 esac
