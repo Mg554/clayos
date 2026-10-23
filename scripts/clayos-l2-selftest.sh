@@ -1428,6 +1428,40 @@ except Exception:
 			"there is no accounting file at $screen_state after the reboot"
 	fi
 
+	# --- the strict child is still offline after the reboot -------------------------
+	# THE KERNEL FORGETS THE FIREWALL AT EVERY REBOOT. The nftables table is
+	# kernel state, and a table that nothing loads again is a table that does
+	# not exist: measured on the L2 gate r5 run before the fix (f57b330), the
+	# rebooted guest had ZERO skuid rules and an internet-off child had the
+	# internet back. The unit clayos-family.service runs "helper --family
+	# apply" at boot for exactly this. The MEASUREMENT is boot 1's, plus the
+	# rule's own counter, because the boot's re-apply is a LOAD, not a hope:
+	# the strict child's reach attempt is refused, and the drop rule the
+	# family writes says so in its packets counter, which moves when the
+	# child tries.
+	boot2_before=$(nft list table inet clayos_family 2>/dev/null |
+		awk '/meta skuid @internet_off/ { for (i = 1; i <= NF; i++) if ($i == "packets") print $(i + 1) }' |
+		head -n 1)
+	boot2_blocked=1
+	as_child "$STRICT" timeout 5 python3 -c "
+import socket, sys
+try:
+    socket.create_connection(('127.0.0.1', 8099), timeout=3).close()
+    sys.exit(0)
+except OSError:
+    sys.exit(1)
+" >/dev/null 2>&1 && boot2_blocked=0
+	boot2_after=$(nft list table inet clayos_family 2>/dev/null |
+		awk '/meta skuid @internet_off/ { for (i = 1; i <= NF; i++) if ($i == "packets") print $(i + 1) }' |
+		head -n 1)
+	if [ "$boot2_blocked" -eq 1 ] && [ "${boot2_after:-0}" -gt "${boot2_before:-0}" ]; then
+		check "the strict child is still offline after the reboot" 0 \
+			"the reach attempt was refused and the off mode's drop counter moved ($boot2_before -> $boot2_after packets): the boot re-applied the rule"
+	else
+		check "the strict child is still offline after the reboot" 1 \
+			"the strict child is blocked: $boot2_blocked (1 is blocked), the drop counter went ${boot2_before:-none} -> ${boot2_after:-none} (the boot did not re-apply it)"
+	fi
+
 	# --- purging the package leaves nothing behind ----------------------------------
 	# The package's OWN file list, copied BEFORE the removal: dpkg forgets it
 	# afterwards.

@@ -681,6 +681,21 @@ print("MUTATION: the nfproto drop is written without meta", file=sys.stderr)
 PYEOF
 		echo "the family app's unit tests pass"
 		;;
+	no-reapply-at-boot)
+		# THE BOOT DOES NOT RE-APPLY THE POLICIES. The unit
+		# clayos-family.service (note 8, the f57b330 fix) is the only thing
+		# that loads the netfilter table again after a reboot; without it
+		# the rebooted guest has NO table inet clayos_family at all, and
+		# the rules that are true on the disk -- internet off for the
+		# strict child -- are true NOWHERE at runtime. The mutation is the
+		# shipped unit file, deleted from the staged rootfs: the enable
+		# symlink under etc/systemd/system/multi-user.target.wants stays
+		# behind and dangles, systemd loads nothing, and the reboot's
+		# firewall is exactly the firewall that was never built.
+		rm -f "$tree/usr/lib/systemd/system/clayos-family.service"
+		printf 'MUTATION: the boot re-apply unit is gone\n' >&2
+		echo "the strict child is still offline after the reboot"
+		;;
 	*)
 		printf 'unknown mutation: %s\n' "$name" >&2
 		return 1
@@ -803,6 +818,8 @@ for m in "$@"; do
 		usr/lib/python3/dist-packages/clayos_family/policy.py \
 		usr/lib/python3/dist-packages/clayos_family/app.py \
 		usr/bin/clayos-family \
+		usr/lib/systemd/system/clayos-family.service \
+		etc/systemd/system/multi-user.target.wants/clayos-family.service \
 		var/lib/dpkg/info/clayos-family.postrm; do
 		if [ -f "$tree/$f" ]; then
 			mkdir -p "$backup/$(dirname "$f")"
@@ -826,7 +843,7 @@ for m in "$@"; do
 		while IFS= read -r c; do
 			[ -n "$c" ] || continue
 			if host_check_failed "$c"; then
-				broken="$broken $c (on the host)"
+				broken="$broken $c (in the build container)"
 				ok=$((ok + 1))
 			else
 				printf 'mutation %s: %s was expected to FAIL on the host and it did NOT\n' "$m" "$c"
@@ -909,7 +926,12 @@ EOF
 		while IFS= read -r f; do
 			[ -n "$f" ] || continue
 			if [ -f "$backup/$f" ]; then
-				cp -p "$backup/$f" "$tree/$f"
+				# cp -a, not cp -p: the backup holds the .service ENABLE
+				# SYMLINK as a symlink, and -p would have copied its target's
+				# content through it into a regular file. (The manifest lists
+				# the unit file BEFORE the link, so the link's target is back
+				# before the link is restored.)
+				cp -a "$backup/$f" "$tree/$f"
 			else
 				rm -f "$tree/$f"
 			fi
