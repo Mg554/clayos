@@ -1407,7 +1407,47 @@ except Exception:
 		find /etc/polkit-1/rules.d/50-clayos-family.rules \
 			/etc/security/access.d/50-clayos-family.conf 2>/dev/null | wc -l
 	}
-	rules_before=$(count_rules)
+
+	# ENFORCEMENT IS MEASURED IN FORCE BEFORE THE PURGE (note 4 item 2):
+	# "nothing left" can only be counted against a purge if the purge had
+	# something to take: the nftables table, the children's ACL entries
+	# on real executables, the two shared rule files and the policies.
+	l2_acled_files() {
+		# The executables the helper locks: the blocked test app, the
+		# terminal emulators that are installed and the catalogue's apps.
+		printf '%s\n' "$BLOCKED_EXEC"
+		for term in foot gnome-terminal konsole xfce4-terminal xterm; do
+			p=$(command -v "$term" 2>/dev/null) && printf '%s\n' "$p"
+		done
+		for app in /usr/share/clayos-learn/catalog.d/*.json; do
+			[ -f "$app" ] || continue
+			desktop_id=$(sed -n 's/^ *"desktop_id": *"\([^"]*\)".*/\1/p' "$app" | head -n 1)
+			entry="/usr/share/applications/$desktop_id"
+			[ -n "$desktop_id" ] && [ -f "$entry" ] || continue
+			prog=$(sed -n 's/^Exec=//p' "$entry" | head -n 1)
+			prog=${prog%% *}
+			case $prog in
+			/*) printf '%s\n' "$prog" ;;
+			*) p=$(command -v "$prog" 2>/dev/null) && printf '%s\n' "$p" ;;
+			esac
+		done
+	}
+	l2_child_acls() { # kid -> count of their named-user entries over the list
+		# shellcheck disable=SC2086
+		getfacl -p --absolute-names $(l2_acled_files) 2>/dev/null |
+			grep -c "^user:$1:" || true
+	}
+	table_before=$(nft list table inet clayos_family 2>/dev/null | grep -c 'skuid' || true)
+	kidsd_before=$(find /etc/clayos/family/kids.d -maxdepth 1 -name '*.json' 2>/dev/null | wc -l)
+	acls_strict_before=$(l2_child_acls "$STRICT")
+	if [ "$rules_before" -eq 2 ] && [ "$table_before" -ge 1 ] \
+		&& [ "$acls_strict_before" -ge 1 ] && [ "$kidsd_before" -ge 2 ]; then
+		check "the family's rules are in force before the purge" 0 \
+			"counted before dpkg -P: $rules_before rule file(s), $table_before skuid rule(s) in the nft table, $acls_strict_before ACL entries of $STRICT in force, $kidsd_before policy files"
+	else
+		check "the family's rules are in force before the purge" 1 \
+			"counted before dpkg -P: $rules_before rule file(s) (want 2), $table_before skuid rule(s) in the nft table (want >=1), $acls_strict_before ACL entries of $STRICT (want >=1), $kidsd_before policy files (want >=2)"
+	fi
 
 	dpkg -P clayos-family >/tmp/l2-dpkg.log 2>&1
 	purge_rc=$?
@@ -1439,15 +1479,39 @@ except Exception:
 		;;
 	esac
 
+	# THE COUNT IS THE WHOLE ENFORCEMENT (note 4 item 2): the two rule
+	# files AND the nftables table AND the policies directory -- each
+	# counted after the purge, and each was measured IN FORCE before it.
+	table_after=$(nft list table inet clayos_family 2>/dev/null | grep -c 'skuid' || true)
+	kidsd_after=$(find /etc/clayos/family/kids.d -maxdepth 1 -name '*.json' 2>/dev/null | wc -l)
 	rules_after=$(count_rules)
-	if [ "$rules_after" -eq 0 ]; then
+	leftover_rules=$(find /etc/polkit-1/rules.d/50-clayos-family.rules \
+		/etc/security/access.d/50-clayos-family.conf 2>/dev/null | tr '\n' ' ')
+	if [ "$rules_after" -eq 0 ] && [ "$table_after" -eq 0 ] && [ "$kidsd_after" -eq 0 ]; then
 		check "purging the family app leaves no rule behind" 0 \
-			"the polkit rule and the pam_access rule are gone"
+			"counted after dpkg -P: 0 rule files, 0 skuid rule(s) in the nft table, 0 policy files"
 	else
 		check "purging the family app leaves no rule behind" 1 \
-			"$rules_after rule file(s) are still there: $(find /etc/polkit-1/rules.d/50-clayos-family.rules /etc/security/access.d/50-clayos-family.conf 2>/dev/null | tr '\n' ' ')"
+			"counted after dpkg -P: $rules_after rule file(s)${leftover_rules:+ = $leftover_rules}, $table_after skuid rule(s) in the nft table, $kidsd_after policy file(s)"
 	fi
 	diag "the rules" "before the purge: $rules_before, after: $rules_after"
+	diag "the firewall and the policies" \
+		"nft skuid rules: $table_before before the purge, $table_after after; policy files: $kidsd_before before, $kidsd_after after"
+
+	# THE CHILDREN'S ACL ENTRIES: gone from every executable the helper
+	# carried them on. The count is over the SAME list the in-force check
+	# measured, so "0 now" means something: the same files had entries
+	# before the purge. ONLY the children's named-user entries are
+	# counted, so an ACL of the administrator's own making is left alone.
+	acls_strict_after=$(l2_child_acls "$STRICT")
+	acls_permissive_after=$(l2_child_acls "$PERMISSIVE")
+	if [ "$acls_strict_after" -eq 0 ] && [ "$acls_permissive_after" -eq 0 ]; then
+		check "purging the family app leaves no acl on any executable" 0 \
+			"getfacl over the blocked app, the terminal(s) and the catalogue's executables: 0 entries for $STRICT, 0 for $PERMISSIVE ($acls_strict_before for $STRICT before the purge)"
+	else
+		check "purging the family app leaves no acl on any executable" 1 \
+			"getfacl over the blocked app, the terminal(s) and the catalogue's executables: $acls_strict_after entries for $STRICT, $acls_permissive_after for $PERMISSIVE"
+	fi
 
 	# The children are still there: a package removal is a decision about the
 	# software and not about the children.

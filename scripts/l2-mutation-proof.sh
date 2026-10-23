@@ -671,6 +671,42 @@ print("MUTATION: the filtered rules have no tcp dnat", file=sys.stderr)
 PYEOF
 		echo "the filtered child's tcp dns reaches the parent's resolver"
 		;;
+	purge-leaves-nft-table)
+		# The nftables table outlives the package: enforcement nobody can
+		# turn off, because the manager is gone.
+		python3 - "$postrm" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """	if command -v nft >/dev/null 2>&1; then
+		# A table that is not there is not an error here: there may have
+		# been no children with internet rules at all.
+		nft delete table inet clayos_family 2>/dev/null || true
+	fi"""
+new = """	# MUTATION: the nftables table is left behind"""
+assert text.count(old) == 1, "the mutation's nft anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the purge leaves the nftables table", file=sys.stderr)
+PYEOF
+		echo "purging the family app leaves no rule behind"
+		;;
+	purge-leaves-acls)
+		# The children's ACL entries outlive the package too: a child's
+		# executables stay locked with no one able to unlock them.
+		python3 - "$postrm" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """	for kid in $(kid_names); do
+		acls_strip_for "$kid"
+	done"""
+new = """	# MUTATION: the children's ACL entries are left behind"""
+assert text.count(old) == 1, "the mutation's acl anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the purge leaves the ACL entries", file=sys.stderr)
+PYEOF
+		echo "purging the family app leaves no acl on any executable"
+		;;
 	*) return 1 ;;
 	esac
 }

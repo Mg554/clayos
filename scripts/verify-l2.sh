@@ -341,7 +341,9 @@ the family app's layout dump is private"
 phase2_checks="the screen time count survived the reboot
 purging the family app leaves no file behind
 the family app is not installed after the purge
+the family's rules are in force before the purge
 purging the family app leaves no rule behind
+purging the family app leaves no acl on any executable
 the children survive the purge of the app"
 
 read_checks() { # report-file, check-list

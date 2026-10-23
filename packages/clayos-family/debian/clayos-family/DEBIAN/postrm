@@ -1,0 +1,123 @@
+#!/bin/sh
+# What the package's removal and the PURGE take with them.
+#
+# THE RULES. The nftables table, the ACL entries, the polkit rule and the
+# pam_access rule are written by the HELPER, not by the package, and they are
+# not in the package's file list -- so dpkg does not know about them and a
+# removal would leave them behind. Found by the L2 review (report findings 1
+# and 2): the first version of this script only cleaned the polkit and
+# pam_access rules, on a PURGE only, so an uninstall left the firewall table
+# still dropping a child's traffic and the ACL entries still denying a child's
+# executables -- enforcement nobody can turn off, because the manager is gone.
+#
+# THE DECISION (note 4 item 2). ENFORCEMENT dies with the manager: dpkg calls
+# the postrm with "remove" AND with "purge", so the nftables table and the
+# children's ACL entries are deleted for BOTH, right here. The POLICIES
+# (/etc/clayos/family/kids.d) are the parents' decisions, not the package's:
+# they stay through a removal -- as L1 keeps the learner's progress -- and a
+# purge takes them with everything else.
+#
+# The PAM block the helper added to the login stack goes back to the way the
+# login package shipped it, so that a machine without the family app has the
+# PAM stack it had; that part keeps happening on a purge only, because a text
+# console a child cannot log in on is not enforcement that the running system
+# needs re-made at remove time.
+#
+# THE ENTITIES ARE COUNTED, NOT LISTED, by the L2 gate: two rule files,
+# `nft list table inet clayos_family`, the policies directory, and a getfacl
+# over the catalogue's executables and the terminal emulators. Each is
+# measured in force BEFORE the purge, so that "nothing left" cannot be true
+# for the reason that there was never anything there.
+set -e
+
+# The families' kids, one file per kid in /etc/clayos/family/kids.d, written
+# by the helper. A file name that is not the id of a kid managed by this
+# package's helper is ignored on purpose: the names come from the policies
+# the helper itself wrote, and nothing else.
+kid_names() {
+	for policy_file in /etc/clayos/family/kids.d/*.json; do
+		[ -f "$policy_file" ] || continue
+		base=${policy_file%.json}
+		printf '%s\n' "${base##*/}"
+	done
+}
+
+# The executables the helper carried ACL entries on: the learning catalogue's
+# apps (desktop id -> Exec -> program) and the terminal emulators -- the same
+# two lists the helper locks down, without the helper. ONLY the child's
+# entries: `setfacl -x u:<kid>` removes that one named-user entry and no
+# other, so any ACL of the administrator's or a package's own making is left
+# exactly as it was.
+acls_strip_for() {
+	user=$1
+	for app in /usr/share/clayos-learn/catalog.d/*.json; do
+		[ -f "$app" ] || continue
+		desktop_id=$(sed -n 's/^ *"desktop_id": *"\([^"]*\)".*/\1/p' "$app" | head -n 1)
+		[ -n "$desktop_id" ] || continue
+		entry="/usr/share/applications/$desktop_id"
+		[ -f "$entry" ] || continue
+		exec_line=$(sed -n 's/^Exec=//p' "$entry" | head -n 1)
+		[ -n "$exec_line" ] || continue
+		prog=${exec_line%% *}
+		case $prog in
+		/*)
+			setfacl -x "u:$user" "$prog" 2>/dev/null || true
+			;;
+		*)
+			path=$(command -v "$prog" 2>/dev/null) &&
+				setfacl -x "u:$user" "$path" 2>/dev/null || true
+			;;
+		esac
+	done
+	for term in foot gnome-terminal konsole xfce4-terminal xterm lxterminal \
+		mate-terminal terminator alacritty kitty wezterm; do
+		path=$(command -v "$term" 2>/dev/null) &&
+			setfacl -x "u:$user" "$path" 2>/dev/null || true
+	done
+}
+
+# ENFORCEMENT: gone the moment the manager is gone, on a remove and on a
+# purge alike.
+case "$1" in
+remove | purge)
+	if command -v nft >/dev/null 2>&1; then
+		# A table that is not there is not an error here: there may have
+		# been no children with internet rules at all.
+		nft delete table inet clayos_family 2>/dev/null || true
+	fi
+	for kid in $(kid_names); do
+		acls_strip_for "$kid"
+	done
+	;;
+esac
+
+# CONFIG of the package's own choosing: only a purge takes it.
+case "$1" in
+purge)
+	rm -f /etc/polkit-1/rules.d/50-clayos-family.rules
+	rm -f /etc/security/access.d/50-clayos-family.conf
+	if [ -f /etc/pam.d/login ]; then
+		sed -i '/# CLAYOS Family: the children who may not have a shell on the text consoles\./,+1d' \
+			/etc/pam.d/login 2>/dev/null || true
+	fi
+	# The policies die with the package on a purge: they are runtime
+	# files the helper wrote, not in the file list, so dpkg leaves them
+	# unless this script removes them.
+	rm -rf /etc/clayos/family/kids.d
+	;;
+esac
+
+# Automatically added by dh_installsystemd/13.24.2
+if [ "$1" = remove ] && [ -d /run/systemd/system ] ; then
+	systemctl --system daemon-reload >/dev/null || true
+fi
+# End automatically added section
+# Automatically added by dh_installsystemd/13.24.2
+if [ "$1" = "purge" ]; then
+	if [ -x "/usr/bin/deb-systemd-helper" ]; then
+		deb-systemd-helper purge 'clayos-family-screentime.timer' >/dev/null || true
+	fi
+fi
+# End automatically added section
+
+exit 0
