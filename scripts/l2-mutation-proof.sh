@@ -558,7 +558,7 @@ if [ ! -f "$image" ] || [ ! -d "$tree" ]; then
 	dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
 	build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
 	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
-		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || exit 1; done && mkdir -p /clayos/build && /clayos/scripts/l2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l2.img" \
+		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-apps packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || exit 1; done && mkdir -p /clayos/build && /clayos/scripts/l2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l2.img" \
 		>"$work_root/l2mutation/build.log" 2>&1; then
 		printf 'the build failed; the mutations cannot run\n'
 		tail -5 "$work_root/l2mutation/build.log"
@@ -698,7 +698,7 @@ PYEOF
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = '''        for desktop_id in catalogue_ids():
+old = '''        for desktop_id in catalogue_ids(list(policy.apps.keys())):
             for path in app_executables(desktop_id):
                 clear_acl(path, user)
         for path in installed_terminals():
@@ -754,6 +754,26 @@ print("MUTATION: the app id is not checked", file=sys.stderr)
 PYEOF
 		echo "an app id that is not a plain file name is refused"
 		;;
+	nft-ruleset-syntax)
+		# nfproto WITHOUT its meta prefix -- the exact bug the gate
+		# measured in note 7's second whole-ruleset refusal: nft refuses
+		# the WHOLE file ("no symbol type information"), a refused
+		# ruleset is NO firewall, and every internet rule disappears.
+		# The build-time unit test (test_nft_ruleset.py) exists exactly
+		# to find this in seconds, so the proof of THIS mutation is the
+		# unit test failing, not an hour in QEMU.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = '''                    "        meta skuid %d meta nfproto %s %s dport 53 counter drop "'''
+new = '''                    "        meta skuid %d nfproto %s %s dport 53 counter drop "  # MUTATION: nfproto without meta'''
+assert text.count(old) == 1, "the mutation's nfproto anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the nfproto drop is written without meta", file=sys.stderr)
+PYEOF
+		echo "the family app's unit tests pass"
+		;;
 	*) return 1 ;;
 	esac
 }
@@ -762,7 +782,7 @@ rc=0
 for m in "$@"; do
 	printf '\n=== mutation: %s ===\n' "$m"
 	case "$m" in
-	unknown-value-allowed|screen-time-counted-twice) host_only=1 ;;
+	unknown-value-allowed|screen-time-counted-twice|nft-ruleset-syntax) host_only=1 ;;
 	*) host_only=0 ;;
 	esac
 

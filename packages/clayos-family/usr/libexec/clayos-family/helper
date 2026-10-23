@@ -1184,7 +1184,16 @@ def command_release_all(_arguments) -> Dict[str, object]:
     kids = load_all()
     released = []
     for user in sorted(kids):
-        for desktop_id in catalogue_ids():
+        # THE APPS THE PARENT NAMED BY HAND (note 7: the leftover ACL).
+        # apply_apps puts an entry on every app in the catalogue AND on
+        # every app a policy NAMES that the catalogue does not -- the L2
+        # selftest's blocked test app is set by name, and an entry on
+        # /bin/true that outlives the package is enforcement nobody can
+        # turn off. The ids in the policy are exactly the ids the helper
+        # ever carried an entry for, so they go in the list too -- the
+        # same join the kid-remove path uses (clear_apps per policy).
+        policy = kids[user]
+        for desktop_id in catalogue_ids(list(policy.apps.keys())):
             for path in app_executables(desktop_id):
                 clear_acl(path, user)
         for path in installed_terminals():
