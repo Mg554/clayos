@@ -8,7 +8,7 @@
 
 | App | Debian Package(s) | Version | Installed Size (KB) | Arabic Coverage | Network Use |
 |-----|-------------------|---------|---------------------|-----------------|-------------|
-| **GCompris** | gcompris-qt + gcompris-qt-data | 25.0.12-1 | 804 + 78939 = **79.7 MB** | **Source .po: 4076 / 4083** (msgfmt); **Binary .qm: 3982 messages, 3988 finished** (some plural forms) | Links `libqt6network6`; fetches optional voices/word lists on demand |
+| **GCompris** | gcompris-qt + gcompris-qt-data | 25.0.12-1 | 804 + 78939 = **79.7 MB** | **Source .po: 4076 / 4083** (msgfmt); **Binary .qm: 3988 messages, 0 unfinished — 100%** (`lconvert` + XML count; 6 of the messages are numerus/plural) | Links `libqt6network6`; fetches optional voices/word lists on demand |
 | **Tux Paint** | tuxpaint + tuxpaint-data | 1:0.9.34-2+b1 | 625 + 27888 = **28.5 MB** | **204 / 604** (34%) — source `src/po/ar.po`: 204 translated, 173 fuzzy, 227 untranslated | No network deps |
 | **KTouch** | ktouch + ktouch-data | 4:25.04.0-2 | 1050 + 7986 = **9.0 MB** | **259 / 259** (100%) — source `po/ar/ktouch.po` | No network deps |
 | **Kiwix** | kiwix | 2.4.1-1.1+b1 | **1.8 MB** | **118 / 182** (65%) — source `resources/i18n/ar.json` vs `en.json` (JSON i18n) | **Yes** — links `libqt5network5t64`, `libqt5webenginecore5`, `libqt5webenginewidgets5`; downloads ZIM files |
@@ -35,7 +35,9 @@ The extractor finds .mo files when they exist; coreutils has NO Arabic, so empty
 
 **Full package closure checked** — for each app, the data package (`*-data`) was inspected where translations live (KDE apps via ki18n/.mo under `/usr/share/locale/ar/`, Qt-only apps via .qm in `/usr/share/<app>/translations/` named `*_ar.qm`).
 
-**Coverage measured from source .po files** (translated / total messages via `msgfmt --statistics`); for .qm files, converted via `lconvert -i x.qm -o x.ts` and counted finished vs total; for Kiwix JSON, counted keys in `ar.json` vs `en.json`.
+**Coverage measured from source .po files** (translated / total messages via `msgfmt --statistics`); for .qm files, converted via `lconvert -i x.qm -o x.ts` and counted **with a real XML count, not by grep**. GCompris's `.qm` shows why: `grep -c "<message>"` says 3982 because it misses the six `<message numerus="yes">` lines (an attribute means the literal `<message>` does not match), while an expat count of `context/message` elements says 3988 messages, 6 of them numerus, 0 unfinished, 0 vanished, 0 obsolete — the shipped `gcompris_ar.qm` is 100%. The commands, re-run 2026-10-23 in the build container:
+`apt-get download gcompris-qt-data; dpkg -x gcompris-qt-data_*.deb root/; qt6-l10n-tools`'s `lconvert -i root/usr/share/gcompris-qt/translations/gcompris_ar.qm -o ar.ts`; then count with `xml.etree.ElementTree` (3988 messages, 0 unfinished).
+The `.qm` is the file that SHIPS, so its 100% is what the shelf promises; the source `poqm/ar/gcompris_qt.po` still measures 4076/4083 by `msgfmt --statistics`, and both numbers are shown side by side rather than reconciled by guesswork: the release build turns 4083 source entries into 3988 shipped messages with none left unfinished.
 
 **Arabic .qm files are NOT under `ar/` directory** — they are named `*_ar.qm` (e.g., `gcompris_ar.qm`, `kiwix/ar.json`). The `-path "*/ar*"` filter misses them; correct pattern is `-name "*ar*.qm" -o -name "*_ar.qm"` or `-path "*i18n*ar*"` for JSON.
 
