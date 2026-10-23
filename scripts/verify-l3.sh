@@ -143,10 +143,17 @@ boot_and_collect() { # out-file, seconds, image-file, [vga]
 	fi
 	# QEMU truncates the cred file at open: it is re-written PER BOOT.
 	printf '%s\n' "$guest_pw" >"$cred_file"
+	# THE VGA ARGUMENT IS AN ARRAY, never a quoted word: qemu parses its
+	# ownership one ARGV ELEMENT at a time, and a quoted "-vga std" arrives
+	# as one argument whose NAME is "-vga std" -- measured: qemu answers
+	# "-vga std: invalid option" and exits without starting, and the whole
+	# gate got "no report from the second boot" 466 times (gate r1). The
+	# array is expanded UNQUOTED-per-element with "${if_line[@]}", the way
+	# the C2..L2 harnesses pass their device options.
 	local if_line
 	case "$vga" in
-	std) if_line='-vga std' ;;
-	*) if_line='-vga none -device virtio-gpu-pci' ;;
+	std) if_line=(-vga std) ;;
+	*) if_line=(-vga none -device virtio-gpu-pci) ;;
 	esac
 	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
@@ -157,7 +164,7 @@ boot_and_collect() { # out-file, seconds, image-file, [vga]
 		-chardev "file,id=clayoscred,path=$cred_file" \
 		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
-		"$if_line" \
+		"${if_line[@]}" \
 		-drive "file=$boot_image,if=virtio,format=raw" \
 		>"$tmp/qemu-console-$(basename "$out" .txt).log" 2>&1 &
 	qemu_pid=$!
@@ -264,9 +271,14 @@ if [ "$boot_ok" = yes ]; then
 else
 	report "every guest check is named once (first boot)" 1 "skipped: no report"
 	report "all 8 L3 apps measured" 1 "skipped: no report"
-	for c in $phase1_checks; do
+	# ONE CHECK PER LINE, as in the phase-2 loop: the r1 run split these
+	# names into one FAIL per word (466 of them).
+	while IFS= read -r c; do
+		[ -n "$c" ] || continue
 		report "$c" 1 "skipped: no report from the first boot"
-	done
+	done <<EOF
+$phase1_checks
+EOF
 fi
 
 # --- the screenshots, measured HERE, where the pixels cannot be lied about --------------
@@ -339,9 +351,16 @@ if [ "$boot2_ok" = yes ]; then
 	read_checks "$report_file2" "$phase2_checks"
 else
 	report "every guest check is named once (second boot)" 1 "skipped: no report"
-	for c in $phase2_checks; do
+	# ONE CHECK PER LINE, not per word: the names carry spaces, and the
+	# word-split loop in gate r1 reported one FAIL per WORD of every name
+	# (466 fails of "still", "opens", "after" ...). A name is what is
+	# between two newlines, exactly what the parser reads.
+	while IFS= read -r c; do
+		[ -n "$c" ] || continue
 		report "$c" 1 "skipped: no report from the second boot"
-	done
+	done <<EOF
+$phase2_checks
+EOF
 fi
 
 # --- L3.8 plain-VGA boot -----------------------------------------------------------------
@@ -381,7 +400,15 @@ else
 	report "L3.9 the host network is untouched" 0 "the host's links and addresses are as they were"
 fi
 containers_after=$(docker ps -a --format '{{.Names}}' 2>/dev/null | LC_ALL=C sort)
-foreign=$(printf '%s\n' "$containers_after" | grep -v '^clayos-' | grep -v '^$' || true)
+# THE MEASUREMENT IS THE DELTA, not the whole list: this host runs grafana,
+# immich and hermes for other purposes (they are up for days before this gate
+# starts), and a check that counted them would blame the gate for the host's
+# own tenants. What the gate must not do is CREATE a container that is not
+# clayos-*, which is what comm -13 (left before, right after) measures --
+# the same shape the L2.6 check uses.
+containers_before=$(docker ps -a --format '{{.Names}}' 2>/dev/null | LC_ALL=C sort)
+foreign=$(comm -13 <(printf '%s\n' "$containers_before") <(printf '%s\n' "$containers_after") |
+	grep -v '^clayos-' | grep -v '^$' || true)
 if [ -n "$foreign" ]; then
 	report "L3.9 no foreign container" 1 "these are not clayos- containers: $(printf '%s' "$foreign" | tr '\n' ' ' | cut -c1-120)"
 else
