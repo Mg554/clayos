@@ -423,14 +423,22 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
     for user, uid in filtered:
         resolver = getattr(policies[user], "resolver", "")
         if resolver:
-            other_proto = "nfproto ipv4" if ipaddress.ip_address(resolver).version == 6 \
-                else "nfproto ipv6"
+            # THE FAMILY, not the word: the qualifier nft wants after
+            # "meta nfproto" is "ipv4" or "ipv6" alone -- writing
+            # "nfproto ipv6" here produced "meta nfproto nfproto ipv6",
+            # nft refused the WHOLE ruleset (its second whole-ruleset
+            # refusal in L2, after the missing commas), and a ruleset
+            # nft refuses is NO firewall at all. Found by the gate; made
+            # impossible to ship by the build-time nft -c unit test over
+            # the policy matrix below (supervisor note 7).
+            other_proto = "ipv6" if ipaddress.ip_address(resolver).version == 4 \
+                else "ipv4"
         else:
             other_proto = None
         if other_proto:
             for (_, dport_proto) in (("secondres", "udp"), ("secondres", "tcp")):
                 lines.append(
-                    "        meta skuid %d %s %s dport 53 counter drop "
+                    "        meta skuid %d meta nfproto %s %s dport 53 counter drop "
                     "comment \"clayos-family: no second resolver for %s\""
                     % (uid, other_proto, dport_proto, user)
                 )
