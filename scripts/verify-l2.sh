@@ -301,6 +301,7 @@ the children were created through the command line
 a child is not in the sudo or adm group
 the other child is not in the sudo or adm group
 the AI setting round-trips
+an app id that is not a plain file name is refused
 the strict child cannot run the blocked app
 the permissive child can run the allowed app
 the parent is unaffected by the blocked app

@@ -514,6 +514,23 @@ if [ "$phase" = 1 ]; then
 			"the strict child's AI setting came back as '${ai_back:-nothing}', and 'local' was set"
 	fi
 
+	# THE APP ID IS A FILE NAME (note 4 item 4): L1's catalogue refuses a
+	# desktop id that is not a plain file name at its own door, because the
+	# id is joined to the applications directory and used as a file name.
+	# The family helper stores ids too, and apply_apps joins them to the
+	# same directory -- so the same rule is applied here, at the door.
+	bad_id_out=$(as_parent "clayos-family set $STRICT app ../../escape.desktop=blocked" 2>&1)
+	bad_id_rc=$?
+	emit "DIAG the walk-up app id's refusal :: $(printf '%s' "$bad_id_out" | tr '\n' ' ' | cut -c1-110)"
+	bad_id_said=$(printf '%s' "$bad_id_out" | grep -c "plain file name" || true)
+	if [ "$bad_id_rc" -ne 0 ] && [ "$bad_id_said" -ge 1 ]; then
+		check "an app id that is not a plain file name is refused" 0 \
+			"clayos-family set $STRICT app ../../escape.desktop=blocked was refused (rc=$bad_id_rc) saying the id must be a plain file name"
+	else
+		check "an app id that is not a plain file name is refused" 1 \
+			"clayos-family set $STRICT app ../../escape.desktop=blocked: rc=$bad_id_rc, the refusal said nothing about a plain file name ($bad_id_said of 1)"
+	fi
+
 	# --- the strict child cannot run the blocked app ---------------------------------------
 	# The APP is blocked by an ACL on its executable, and the ACL is what is measured:
 	# the child tries to RUN it, and the KERNEL says no.

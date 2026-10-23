@@ -947,6 +947,30 @@ def command_apps(_arguments) -> Dict[str, object]:
     return {"apps": catalogue_ids()}
 
 
+def plain_desktop_id(name: str) -> bool:
+    """Whether a name is a plain desktop-file FILE NAME.
+
+    THE RULE IS L1'S. ``clayos_learn.catalog`` checks a catalogue
+    entry's ``desktop_id`` with the same function (``_is_plain_basename``),
+    and for the same reason: an id is joined to the applications
+    directory and used as a FILE NAME, so a name that is not a plain
+    basename is a way out of that directory -- a path (``/etc/passwd``,
+    ``a/b.desktop``), a walk up out of it (``..``), a NUL byte that
+    truncates the name in the C library, or a leading dot that names a
+    hidden file. The family app does not depend on the hub package, so
+    the rule is written here as well; the two MUST be kept in step.
+    """
+    if "\x00" in name:
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    if name in (".", ".."):
+        return False
+    if name.startswith("."):
+        return False
+    return True
+
+
 def command_set(arguments) -> Dict[str, object]:
     """Change one field of one kid's policy, and make it true."""
     require_kid(arguments.user)
@@ -981,6 +1005,18 @@ def command_set(arguments) -> Dict[str, object]:
         decision = policy_module.validate_app(decision)
         if not desktop_id.strip():
             refuse("an app needs a desktop id")
+        # THE ID IS A FILE NAME, so only a plain file name can be stored:
+        # the same rule L1's catalogue applies at its own door. The id is
+        # joined to /usr/share/applications by L1 to find the desktop
+        # file, and by apply_apps to find the executables -- an id with a
+        # slash, a walk-up, a NUL or a hidden-file dot in it is a way out
+        # of that directory, and it is refused at the door here.
+        if not plain_desktop_id(desktop_id):
+            refuse(
+                "an app's desktop id must be a plain file name, not %r: "
+                "the id is joined to the applications directory and used "
+                "as a file name" % value
+            )
         policy.apps[desktop_id] = decision
     else:
         refuse(

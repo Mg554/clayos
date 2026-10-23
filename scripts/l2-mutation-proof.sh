@@ -728,6 +728,27 @@ print("MUTATION: the helper trusts PKEXEC_UID from anyone", file=sys.stderr)
 PYEOF
 		echo "a child's stolen PKEXEC_UID is not trusted"
 		;;
+	app-id-unchecked)
+		# Any desktop id is stored: an id with a slash, a walk-up, a NUL
+		# or a hidden-file dot in it gets past the door that L1's
+		# catalogue keeps.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        if not plain_desktop_id(desktop_id):
+            refuse(
+                "an app's desktop id must be a plain file name, not %r: "
+                "the id is joined to the applications directory and used "
+                "as a file name" % value
+            )"""
+new = """        # MUTATION: any desktop id is stored"""
+assert text.count(old) == 1, "the mutation's app-id anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the app id is not checked", file=sys.stderr)
+PYEOF
+		echo "an app id that is not a plain file name is refused"
+		;;
 	*) return 1 ;;
 	esac
 }
