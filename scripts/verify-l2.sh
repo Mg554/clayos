@@ -323,6 +323,7 @@ the screen time is counted on the disk
 the screen time count is on the disk, not in memory
 the screen time is counted from the child's session
 a child cannot run the helper
+a child's stolen PKEXEC_UID is not trusted
 the helper refuses to manage root
 the helper refuses to manage clayos
 the helper refuses to manage nosuchuser

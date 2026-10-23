@@ -158,11 +158,26 @@ def log(message: str) -> None:
 def calling_uid() -> int:
     """The uid of the account that started this helper.
 
-    ``pkexec`` sets ``PKEXEC_UID`` to the uid of the account that ran
-    it, and that is the account whose authorization polkit checked. So
-    it is the account whose rights matter, and the helper acts for THAT
+    THE HELPER ONLY RUNS FOR ROOT. ``pkexec`` starts it as root and
+    sets ``PKEXEC_UID`` to the uid of the account that ran pkexec, and
+    that is the account whose authorization polkit checked. So it is
+    the account whose rights matter, and the helper acts for THAT
     account and not for the one that happens to be running it.
+
+    An environment variable is whatever the CALLER says it is. A child
+    who runs this helper by hand can type ``PKEXEC_UID=1000`` with the
+    parent's uid in it -- or ``PKEXEC_UID=0``, which would make the
+    helper act as if the authorization of root itself had been checked.
+    The variable is therefore trusted ONLY after the helper has checked
+    that it really is running as root, which is what pkexec produces
+    and what nothing else produces on this machine. Found by the L2
+    review (report finding 3), fixed by note 4 item 3.
     """
+    if os.geteuid() != 0:
+        refuse(
+            "only the root account runs this helper: run it through "
+            "clayos-family, which uses pkexec (this process is uid %d)" % os.geteuid()
+        )
     raw = os.environ.get("PKEXEC_UID")
     if raw is None:
         return os.getuid()

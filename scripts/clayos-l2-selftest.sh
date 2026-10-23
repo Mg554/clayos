@@ -1112,6 +1112,28 @@ except Exception:
 			"$STRICT reached the helper: pkexec rc=$child_helper_rc and direct rc=$child_helper_direct_rc, which no child may do"
 	fi
 
+	# AND THE FORGED CREDENTIAL IS ASKED FOR (note 4 item 3): PKEXEC_UID
+	# is an environment variable, and an environment variable is whatever
+	# the caller types. The old helper read PKEXEC_UID without checking
+	# that IT was running as root, so a child who ran the helper by hand
+	# got to say whose authorization had happened -- the parent's uid,
+	# or even 0. Both are measured: the helper must refuse by itself, on
+	# its own euid, with the refusal it names.
+	forged_parent=$(as_child "$STRICT" env PKEXEC_UID="$(id -u "$PARENT")" /usr/libexec/clayos-family/helper --family get "$STRICT" 2>&1)
+	forged_parent_rc=$?
+	forged_zero=$(as_child "$STRICT" env PKEXEC_UID=0 /usr/libexec/clayos-family/helper --family get "$STRICT" 2>&1)
+	forged_zero_rc=$?
+	emit "DIAG the child's forged PKEXEC_UID=parent call :: $(printf '%s' "$forged_parent" | tr '\n' ' ' | cut -c1-110)"
+	emit "DIAG the child's forged PKEXEC_UID=0 call :: $(printf '%s' "$forged_zero" | tr '\n' ' ' | cut -c1-110)"
+	forged_seen=$(printf '%s\n%s' "$forged_parent" "$forged_zero" | grep -c "only the root account" || true)
+	if [ "$forged_parent_rc" -ne 0 ] && [ "$forged_zero_rc" -ne 0 ] && [ "$forged_seen" -eq 2 ]; then
+		check "a child's stolen PKEXEC_UID is not trusted" 0 \
+			"The helper refused the direct call with PKEXEC_UID set to the parent's uid (rc=$forged_parent_rc), and PKEXEC_UID=0 (rc=$forged_zero_rc), both saying it runs only for root: the euid is checked before the variable is believed"
+	else
+		check "a child's stolen PKEXEC_UID is not trusted" 1 \
+			"with PKEXEC_UID=parent rc=$forged_parent_rc, with PKEXEC_UID=0 rc=$forged_zero_rc, refusals naming root: $forged_seen of 2"
+	fi
+
 	# --- the helper refuses the wrong users --------------------------------------------------
 	# Run as root, so the REFUSAL is the helper's own and not polkit's: the helper has
 	# to refuse root, the parent and an unknown user, whatever polkit said.

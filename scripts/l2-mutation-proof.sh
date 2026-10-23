@@ -707,6 +707,27 @@ print("MUTATION: the purge leaves the ACL entries", file=sys.stderr)
 PYEOF
 		echo "purging the family app leaves no acl on any executable"
 		;;
+	helper-trusts-pkexec-uid)
+		# The helper believes PKEXEC_UID without checking that it is
+		# running as root: a child who runs the helper by hand gets to
+		# name the account whose authorization "happened" -- the parent's
+		# uid, or 0.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """    if os.geteuid() != 0:
+        refuse(
+            "only the root account runs this helper: run it through "
+            "clayos-family, which uses pkexec (this process is uid %d)" % os.geteuid()
+        )"""
+new = """    # MUTATION: PKEXEC_UID is believed, whoever typed it"""
+assert text.count(old) == 1, "the mutation's euid anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the helper trusts PKEXEC_UID from anyone", file=sys.stderr)
+PYEOF
+		echo "a child's stolen PKEXEC_UID is not trusted"
+		;;
 	*) return 1 ;;
 	esac
 }
