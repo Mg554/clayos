@@ -5,16 +5,18 @@
 # even when nothing works, so this gate builds a real image, boots it TWICE ON THE SAME
 # DISK, and lets the guest report what the machine actually DID:
 #
-#   L3.1  the image builds      all CLAYOS packages plus clayos-learn-apps, and
-#                               ar_AE.UTF-8 GENERATED in it (available, never default).
+#   L3.1  the image builds      all CLAYOS packages plus clayos-learn-apps; no locale
+#                               is generated behind the user's back (note 4 item 5).
 #   L3.2  the catalogue         the hub's own module reads the 8 entries, in the right
 #                               age groups, and the hub's own dumped layout SHOWS them.
 #   L3.3  the apps launch       in the session of a logged-in user, and the window
 #                               enters sway's tree; the screenshot is cropped to the
 #                               app's own window rectangle and measured by the host.
 #   L3.4  the Arabic is real    the app's OWN /proc/<pid>/environ carries
-#                               LC_ALL=ar_AE.UTF-8; toolkit a11y trees are selected BY
-#                               PID; toolkits with no tree are REPORTED, not passed.
+#                               LANGUAGE=ar (the child's own language; a real
+#                               install can give exactly this); toolkit a11y
+#                               trees are selected BY PID; toolkits with no
+#                               tree are REPORTED, not passed.
 #   L3.5  the Family toggle     exec as the strict child is refused BY THE KERNEL
 #                               (126, Permission denied), and the same binary execs
 #                               for the permissive child whose policy allows it.
@@ -111,13 +113,18 @@ else
 	report "L3.1 image builds" 1 "build failed: $(grep -E '^E:|BUILD FAILED|FAILED' "$tmp/build.log" | tail -1 | cut -c1-100)"
 fi
 
-# The ARABIC LOCALE, AT BUILD TIME: the builder's log names what locale-gen wrote.
-if grep -q 'extra locale generated: ar_AE.UTF-8' "$tmp/build.log" 2>/dev/null; then
-	report "the Arabic locale is generated at build time" 0 \
-		"the builder's log says: $(grep -m1 'extra locale generated' "$tmp/build.log" | cut -c1-80), and update-locale still sets C.UTF-8"
+# THE LANGUAGE CARRIER, AT BUILD TIME (note 4 item 5): the builder is not
+# supposed to generate any locale of its own; Arabic is carried per app as
+# LANGUAGE=ar, which a real install can give too. A builder that DID
+# generate one (update-locale pushed to ar_*) would be a test-only fixture
+# making the checks pass.
+if grep -q 'update-locale LANG=' "$tmp/build.log" 2>/dev/null \
+	&& [ "$(grep -c 'update-locale LANG=C.UTF-8' "$tmp/build.log")" -eq "$(grep -c 'update-locale LANG=' "$tmp/build.log" || true)" ]; then
+	report "the builder sets only the C.UTF-8 default" 0 \
+		"every update-locale in the build log says C.UTF-8: $(grep -m1 'update-locale LANG=' "$tmp/build.log" | cut -c1-70)"
 else
-	report "the Arabic locale is generated at build time" 1 \
-		"the build log does not name ar_AE.UTF-8 among the generated locales"
+	report "the builder sets only the C.UTF-8 default" 1 \
+		"the build log has an update-locale that is NOT C.UTF-8: $(grep 'update-locale LANG=' "$tmp/build.log" | grep -v C.UTF-8 | head -1 | cut -c1-90)"
 fi
 
 # --- the boot, one QEMU, the password over its own port --------------------------------
@@ -217,7 +224,7 @@ rule "the launch, the Arabic, the Family toggle and the network (guest, phase 1)
 phase1_checks="the test password arrives on its own port
 a sway session is up for the test
 the guest has the tools the L3 checks need
-the Arabic locale is generated in the image
+no locale is generated behind the user's back and the default stays C.UTF-8
 the session has its own IPC sockets
 every L3 catalogue entry is valid in the right age groups
 the hub shows every L3 entry under its group
@@ -316,7 +323,7 @@ rule "the purge inside the guest (guest, phase 2)"
 phase2_checks="the test password arrives on its own port
 a sway session is up for the test
 the guest has the tools the L3 checks need
-the Arabic locale is generated in the image
+no locale is generated behind the user's back and the default stays C.UTF-8
 the session has its own IPC sockets
 purging clayos-learn-apps leaves nothing behind
 the hub still opens after the purge

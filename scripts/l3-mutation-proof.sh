@@ -17,8 +17,12 @@
 #
 # The mutations each target the check supervisor note 2 item D was written for:
 #
-#   no-arabic-locale     the locale is not generated -> the locale check says
-#                        so from locale -a, and nothing Arabic can follow
+#   default-locale-forced-ar
+#                        the builder pushes an Arabic default -> the
+#                        "default stays C.UTF-8" check says what was set
+#                        up behind the user's back (note 4 item 5: the
+#                        old ar_AE.UTF-8 image fixture is gone; the
+#                        language carrier is LANGUAGE=ar per app)
 #   catalogue-group-off  an L3 entry moves to a wrong age group -> the hub's
 #                        own module disagrees with the catalogue
 #   desktop-file-gone    a catalogue entry whose app is not there -> the hub
@@ -120,12 +124,27 @@ apply_mutation() { # name, tree-dir
 	local helper="$tree_dir/usr/libexec/clayos-family/helper"
 	case "$name" in
 
-	no-arabic-locale)
-		#: The locale the builder generated is DELETED from the tree: the gate's
-		#: locale check reads locale -a and has to say that Arabic is not there,
-		#: and the app's environ proof has nothing true to say either.
-		rm -rf "$tree_dir"/usr/lib/locale/ar_AE.UTF-8
-		printf 'the Arabic locale is generated in the image\n'
+	default-locale-forced-ar)
+		#: Note 4 item 5: the image fixture is GONE, so the old mutation has a
+		#: new subject. What update-locale WRITES (/etc/default/locale, and
+		#: /etc/locale.conf and /etc/environment with it) is the mutated
+		#: product now: the default is pushed in Arabic, exactly what the
+		#: gate says no one may do, and the checks read those files and the
+		#: app environments and say so.
+		for file_ in "$tree_dir/etc/default/locale" "$tree_dir/etc/locale.conf" "$tree_dir/etc/environment"; do
+			if [ -f "$file_" ]; then
+				python3 - "$file_" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+if "C.UTF-8" not in text:
+    sys.exit("no C.UTF-8 in %s -- nothing to mutate" % path)
+open(path, "w", encoding="utf-8").write(text.replace("C.UTF-8", "ar_AE.UTF-8"))
+print("MUTATION: the default is pushed in Arabic in %s" % path, file=sys.stderr)
+PYEOF
+			fi
+		done
+		printf "no locale is generated behind the user's back and the default stays C.UTF-8\n"
 		;;
 
 	catalogue-group-off)
@@ -194,7 +213,7 @@ PYEOF
 	esac
 }
 
-ALL_MUTATIONS="no-arabic-locale catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty"
+ALL_MUTATIONS="default-locale-forced-ar catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty"
 mutations=${*:-"$ALL_MUTATIONS"}
 
 rc=0
@@ -211,7 +230,10 @@ for m in $mutations; do
 	for f in \
 		usr/libexec/clayos-family/helper \
 		usr/share/clayos-learn/catalog.d/ktouch.json \
-		usr/share/applications/org.kde.gcompris.desktop; do
+		usr/share/applications/org.kde.gcompris.desktop \
+		etc/default/locale \
+		etc/locale.conf \
+		etc/environment; do
 		if [ -e "$tree/$f" ]; then
 			mkdir -p "$backup/$(dirname "$f")"
 			cp -pR "$tree/$f" "$backup/$f"

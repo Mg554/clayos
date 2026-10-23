@@ -125,7 +125,7 @@ New package `clayos-learn-apps` (3.0, native, Architecture: all), pulled by `cla
 | Thonny | 100% but RTL layout? | App follows user's locale; Tkinter respects system direction |
 | All Qt/KDE apps | May need `QT_QPA_PLATFORMTHEME` for RTL | App follows user's locale; Qt/KDE switch RTL automatically when Arabic translation loads |
 
-**No launcher wrappers** — they are not needed. Qt and KDE apps switch to right-to-left BY THEMSELVES when their Arabic translation loads; GTK does too. Forcing `LC_ALL=ar_AE.UTF-8` would push Arabic onto every user, and that locale may not even be generated in the image. The app must follow the USER's language (the kid's language from L2), nothing else.
+**No launcher wrappers** — they are not needed. Qt and KDE apps switch to right-to-left BY THEMSELVES when their Arabic translation loads; GTK does too. Forcing `LC_ALL=ar_AE.UTF-8` would push Arabic onto every user, and no package generates that locale (note 4 item 5: the image-only fixture was removed). The app must follow the USER's language (the kid's language from L2), nothing else: the launcher hands the app the language in `LANGUAGE=ar` with the system default untouched.
 
 ---
 
