@@ -268,7 +268,7 @@ start_in_session() { # pidfile, env-assignments..., binary — ONE assignment pe
 		printf 'exec env'
 		printf ' %q' "$@"
 		# The app's own stderr, so a launch that shows no window can say why.
-		printf ' 2>/tmp/l3-app-stderr.log\n'
+		printf ' >/tmp/l3-app-stderr.log 2>&1\n'
 	} >"$launcher"
 	chmod 755 "$launcher"
 	as_user swaymsg exec "$launcher" >/tmp/l3-swaymsg.out 2>&1
@@ -319,6 +319,7 @@ from gi.repository import Atspi
 pid = int(sys.argv[1])
 ARABIC = (0x0600, 0x06FF)
 seen = []
+errors = []
 budget = [4000]
 
 def walk(node, depth):
@@ -331,11 +332,15 @@ def walk(node, depth):
             seen.append(name[:24])
         if any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in name):
             return name[:30]
-        for child in node:
-            got = walk(child, depth + 1)
+        # BY INDEX: PyGObject does not iterate an Atspi.Accessible, and r8's
+        # `for child in node` raised into the except below, so every walk
+        # "saw" the application node only and measured nothing.
+        for i in range(node.get_child_count()):
+            got = walk(node.get_child_at_index(i), depth + 1)
             if got:
                 return got
-    except Exception:
+    except Exception as error:
+        errors.append(type(error).__name__)
         return None
     return None
 
@@ -350,7 +355,8 @@ for i in range(desktop.get_child_count()):
     pids.append(str(app_pid))
     if app_pid == pid:
         got = walk(app, 0)
-        print("ARABIC " + got if got else "PID-FOUND-EMPTY saw: " + " | ".join(seen))
+        print("ARABIC " + got if got else "PID-FOUND-EMPTY %d nodes, saw: %s%s" % (
+            4000 - budget[0], " | ".join(seen), (" ERRORS " + ",".join(sorted(set(errors)))) if errors else ""))
         sys.exit(0)
 print("PID-NOT-IN-TREE " + ",".join(pids[:6]))
 PYEOF
@@ -706,7 +712,7 @@ except OSError:
 				"there was no process to measure: $(tail -c 120 /tmp/l3-swaymsg.out 2>/dev/null | tr '\n' ' ')"
 		elif [ -z "$rect_ar" ]; then
 			check "$desktop_id launches in the language its child set (Arabic)" 1 \
-				"pid $pid_ar started but no window entered sway's tree in 25s; the process is $(kill -0 "$pid_ar" 2>/dev/null && echo alive || echo gone), and its stderr ends: $(tail -c 160 /tmp/l3-app-stderr.log 2>/dev/null | tr '\n' ' ')"
+				"pid $pid_ar started but no window entered sway's tree in 25s; the process is $(kill -0 "$pid_ar" 2>/dev/null && echo alive || echo gone), and its output ends: $(tail -c 160 /tmp/l3-app-stderr.log 2>/dev/null | tr '\n' ' ')"
 			check "$desktop_id the Arabic proof that its toolkit can give" 1 \
 				"no window means no user-visible Arabic, whatever the process carried"
 		else
