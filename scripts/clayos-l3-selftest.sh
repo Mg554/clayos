@@ -111,6 +111,15 @@ if [ -z "$pw" ]; then
 else
 	check "the test password arrives on its own port" 0 "read from ${cred_port}"
 fi
+# THE PASSWORD IS SET FOR THE USER THE GREETER ASKS ABOUT. r3's greeter
+# journal said pam_authenticate: AUTH_ERR six times, because NO ONE set the
+# password: the fixture here writes the CHILDREN's passwords through the
+# family CLI, but the LOGIN user's own password was never set (L1, L2 and
+# C2's selftests each chpasswd their test user right after reading the
+# credential; this one did not). Through a pipe, never on a command line:
+# `chpasswd <pw>` on the command line would be readable in ps for as long
+# as it runs, which the L3.9 checks mark as a leak.
+printf '%s:%s\n' "$USER_NAME" "$pw" | chpasswd
 
 phase=1
 if [ -f "$MARKER" ]; then phase=2; fi
