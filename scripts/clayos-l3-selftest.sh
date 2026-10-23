@@ -284,9 +284,78 @@ start_in_session() { # pidfile, env-assignments..., binary — ONE assignment pe
 }
 
 stop_pid() { # pid — by PID, never a pattern (the house rule)
+	# The app must be GONE before the next one starts. r7's Thonny "Arabic
+	# screenshot" was a Tux Paint window still on screen over Thonny's rect,
+	# and the not-one-colour check passed on the wrong app's pixels. sway's
+	# kill is a polite request; the pid is waited for, then TERM, then KILL.
 	[ -n "$1" ] || return 0
+	local waited=0
 	as_user swaymsg "[pid=$1]" kill >/dev/null 2>&1 || true
+	while kill -0 "$1" 2>/dev/null && [ "$waited" -lt 8 ]; do sleep 1; waited=$((waited + 1)); done
+	if kill -0 "$1" 2>/dev/null; then
+		kill -TERM "$1" 2>/dev/null; sleep 2
+		kill -0 "$1" 2>/dev/null && kill -KILL "$1" 2>/dev/null
+		say "pid $1 ignored sway's kill and was TERMinated"
+	fi
+}
+
+# The window under test is FOCUSED before its rect is read and cropped, so the
+# crop is that window's own pixels and nothing floats over it.
+focus_window() { # pid -> rect after focusing
+	as_user swaymsg "[pid=$1]" focus >/dev/null 2>&1 || true
 	sleep 1
+	window_rect_of "$1"
+}
+
+# AT-SPI, selected BY PID, as the user (the a11y bus is the user's). Prints
+# "ARABIC <name>", "PID-FOUND-EMPTY saw: <first names>" or "PID-NOT-IN-TREE <pids>".
+# r7 said PID-FOUND-EMPTY for six apps and nothing else; the names it saw are
+# what tell "the app is in English" from "the walk found nothing".
+cat >/tmp/l3-a11y.py <<'PYEOF'
+import sys
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+pid = int(sys.argv[1])
+ARABIC = (0x0600, 0x06FF)
+seen = []
+budget = [4000]
+
+def walk(node, depth):
+    if depth > 14 or budget[0] <= 0:
+        return None
+    budget[0] -= 1
+    try:
+        name = node.get_name() or ""
+        if name and len(seen) < 6 and name not in seen:
+            seen.append(name[:24])
+        if any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in name):
+            return name[:30]
+        for child in node:
+            got = walk(child, depth + 1)
+            if got:
+                return got
+    except Exception:
+        return None
+    return None
+
+desktop = Atspi.get_desktop(0)
+pids = []
+for i in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(i)
+    try:
+        app_pid = app.get_process_id()
+    except Exception:
+        app_pid = -1
+    pids.append(str(app_pid))
+    if app_pid == pid:
+        got = walk(app, 0)
+        print("ARABIC " + got if got else "PID-FOUND-EMPTY saw: " + " | ".join(seen))
+        sys.exit(0)
+print("PID-NOT-IN-TREE " + ",".join(pids[:6]))
+PYEOF
+a11y_arabic() { # pid
+	as_user python3 /tmp/l3-a11y.py "$1" 2>&1 | tail -1
 }
 
 # --- PHASE 1 -------------------------------------------------------------------------
@@ -584,6 +653,7 @@ except OSError:
 		rect=""
 		if [ -n "$pid" ]; then
 			rect=$(wait_for_window "$pid" 25)
+			[ -n "$rect" ] && rect=$(focus_window "$pid")
 		fi
 		if [ -n "$pid" ] && [ -n "$rect" ]; then
 			check "$desktop_id launches in the session in English" 0 \
@@ -621,6 +691,7 @@ except OSError:
 			pid_ar="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "LANGUAGE=ar" "$bin_path")"
 			if [ -n "$pid_ar" ]; then
 				rect_ar=$(wait_for_window "$pid_ar" 25)
+				[ -n "$rect_ar" ] && rect_ar=$(focus_window "$pid_ar")
 			fi
 		fi
 		if [ "$lang_line" != "ar" ]; then
@@ -674,52 +745,7 @@ except OSError:
 				check "$desktop_id the Arabic proof that its toolkit can give" 0 \
 					"REPORTED: ${bin}'s toolkit ($toolkit) has no accessibility tree, so this check's Arabic proof is enumerated, not silent: LANGUAGE=ar in the app's own /proc/$pid_ar/environ (measured above), the app's own window in sway's tree, and the host's pixel count of the app's Arabic shot"
 			else
-				a11y_out=$(as_user python3 - <<PYEOF 2>&1
-pid = $pid_ar
-import gi
-gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi
-ARABIC = (0x0600, 0x06FF)
-
-def has_arabic(node, depth):
-    if depth > 6:
-        return None
-    try:
-        name = node.get_name() or ""
-        for c in name:
-            if ARABIC[0] <= ord(c) <= ARABIC[1]:
-                return "name.startswith " + name[:30]
-        for child in node:
-            got = has_arabic(child, depth + 1)
-            if got:
-                return got
-    except Exception:
-        return None
-    return None
-
-desktop = Atspi.get_desktop(0)
-pids = []
-answer = "PID-NOT-IN-TREE"
-for i in range(desktop.get_child_count()):
-    app = desktop.get_child_at_index(i)
-    try:
-        app_pid = app.get_process_id()
-    except Exception:
-        app_pid = -1
-    pids.append(str(app_pid))
-    if app_pid != pid:
-        continue
-    answer = "PID-FOUND-EMPTY"
-    got = has_arabic(app, 0)
-    if got:
-        answer = "ARABIC " + got
-    break
-if answer == "PID-NOT-IN-TREE":
-    print("PID-NOT-IN-TREE " + ",".join(pids[:5]))
-else:
-    print(answer)
-PYEOF
-)
+				a11y_out=$(a11y_arabic "$pid_ar")
 				case "$a11y_out" in
 				ARABIC*)
 					check "$desktop_id the Arabic proof that its toolkit can give" 0 \
@@ -735,6 +761,27 @@ PYEOF
 		[ -n "$pid_ar" ] && stop_pid "$pid_ar"
 	done
 	say "PHASE1-APPS-MEASURED $apps_measured"
+
+	# --- WHICH language carrier reaches a KDE app? (DIAG only, not a check) -------------
+	# r7: KBruch under LANGUAGE=ar mirrored its menus (Qt's own Arabic) but every
+	# word stayed English (KI18n loaded no kbruch.mo, although it is installed).
+	# glibc gettext DOES honour LANGUAGE under LC_ALL=C.UTF-8 (measured on the host:
+	# "  Candidate: " -> "  مرشّح: "), so the question is KI18n's. One app, each
+	# carrier, the a11y tree's answer. The project picks the carrier from this.
+	kbruch_bin=$(app_binary org.kde.kbruch.desktop)
+	if [ -n "$kbruch_bin" ]; then
+		for carrier in "LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar LANGUAGE=ar" "LC_ALL= LANG=ar LANGUAGE=ar"; do
+			# shellcheck disable=SC2086 # one assignment per word, on purpose
+			cpid=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 $carrier "$kbruch_bin")
+			cres="no process"
+			if [ -n "$cpid" ] && [ -n "$(wait_for_window "$cpid" 25)" ]; then
+				sleep 2
+				cres=$(a11y_arabic "$cpid")
+			fi
+			diag "kbruch with [$carrier]" "$(printf '%s' "$cres" | cut -c1-160)"
+			[ -n "$cpid" ] && stop_pid "$cpid"
+		done
+	fi
 
 	# --- the Kiwix reader: installed, and NO content bundled ----------------------------
 	# The brief: the reader is installed, the content is not (ZIM files are
