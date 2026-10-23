@@ -354,6 +354,9 @@ EOF
 			fi
 		done <"$backup/manifest"
 	fi
+	# A file a mutation CREATES was not there to back up, so it is not in the
+	# manifest: it is removed by name, or the next mutation starts from it.
+	rm -f "$tree/usr/share/kiwix/mutation.zim"
 	rm -rf "$backup" "$mut_image"
 
 	# EVERY expected check must fail BY NAME; one that still passes, or never
