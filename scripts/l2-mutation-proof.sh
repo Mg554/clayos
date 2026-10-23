@@ -636,6 +636,41 @@ host_check_failed() { # check-name
 		*) return 1 ;;
 		esac
 		;;
+	filtered-ignores-resolver)
+		# The parent's resolver is validated and then never used: the
+		# rules go back to the OLD `redirect to :53`, which sends the
+		# child's port-53 packets to THIS machine's port 53 instead of
+		# to the address the parent chose. 127.0.0.1:53 is deliberately
+		# EMPTY in the test guest (the parent's resolver sim sits on
+		# 127.0.0.9), so the wrong rule measures as a wrong answer.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = '            "        meta skuid %d %s dport 53 counter dnat %s "'
+new = '            "        meta skuid %d %s dport 53 counter redirect to :53 "'
+assert text.count(old) == 1, "the mutation's dnat anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the filtered rules ignore the resolver (redirect to :53)", file=sys.stderr)
+PYEOF
+		echo "the filtered child's udp dns reaches the parent's resolver"
+		echo "the filtered child's tcp dns reaches the parent's resolver"
+		;;
+	filtered-udp-only)
+		# DNS over TCP to another server goes right through: only the udp
+		# dnat rule survives (the `dig +tcp` hole the review found).
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = '        for dport_proto in ("udp", "tcp"):'
+new = '        for dport_proto in ("udp",):  # MUTATION: the tcp dnat rule is never written'
+assert text.count(old) == 1, "the mutation's proto-loop anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the filtered rules have no tcp dnat", file=sys.stderr)
+PYEOF
+		echo "the filtered child's tcp dns reaches the parent's resolver"
+		;;
 	*) return 1 ;;
 	esac
 }

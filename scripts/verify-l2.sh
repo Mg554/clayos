@@ -308,6 +308,11 @@ the strict child cannot reach the test host
 the permissive child can reach the test host
 the parent is unaffected by the internet rules
 two children with the internet off are both stopped
+the filtered child's resolver is the parent's choice
+the filtered child's udp dns reaches the parent's resolver
+the filtered child's tcp dns reaches the parent's resolver
+dns-over-tls gets no answer for the filtered child
+the unfiltered child's dns reaches the other server
 the polkit rule denies installing software to the strict child
 the strict child may not install software
 the permissive child may install software

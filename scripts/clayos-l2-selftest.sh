@@ -56,6 +56,8 @@ PARENT=clayos
 PARENT_UID=1000
 STRICT=clayos-strict
 PERMISSIVE=clayos-permissive
+#: The third child: the FILTERED internet, measured live (note 4 item 1).
+FILTERED=clayos-filtered
 
 say "clayos-l2-selftest starting at $(date -u +%H:%M:%SZ)"
 emit "SELFTEST BEGIN"
@@ -256,38 +258,91 @@ class Quiet(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def count_query(address):
-    try:
-        with open(COUNT_FILE, "a", encoding="utf-8") as handle:
-            handle.write("%s\n" % address)
-    except OSError:
-        pass
+#: The two DNS addresses the gate controls, and the MARKER each one
+#: answers with. The parent's resolver sits on 127.0.0.9 and answers
+#: 127.88.0.9; the "any other server" sits on 127.0.0.2 and answers
+#: 127.88.0.8. NOTHING sits on 127.0.0.1:53 -- which is exactly where a
+#: `redirect to :53` would send the queries, so a rule that ignores
+#: the parent's resolver answers NOTHING: the wrong rule measures as
+#: a wrong answer, not as a lookalike. (Note 4 item 1.)
+#: A record in the ANSWER is what the gate reads: whoever answered
+#: signed their answer, in the only way a resolver answers.
+DNS_MARKERS = {
+    "127.0.0.9": "127.88.0.9",
+    "127.0.0.2": "127.88.0.8",
+}
 
 
-def dns_server():
+def marker_record(marker):
+    return b"".join(bytes([int(part)]) for part in marker.split("."))
+
+
+
+    # A minimal answer: the question's id, and one A record.
+    if len(query) < 12:
+        return None
+    ident = query[:2]
+    question = query[12:]
+    header = struct.pack(">HHHHHH", 0x8180, 1, 1, 0, 0, 0)
+    answer = b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + marker_record(
+        MARKER_IP[0]
+    )
+    return ident + header[2:] + question + answer, question, answer
+
+
+def dns_answer(query, server_ip):
+    return query[:2] + struct.pack(">HHHHHH", 0x8180, 1, 1, 0, 0, 0)[2:] \
+        + query[12:] + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" \
+        + marker_record(DNS_MARKERS[server_ip])
+
+
+def serve_dns_udp(server_ip):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(("127.0.0.1", DNS_PORT))
+    sock.bind((server_ip, DNS_PORT))
     while True:
         try:
-            data, address = sock.recvfrom(2048)
+            query, address = sock.recvfrom(2048)
         except OSError:
             return
-        count_query(address[0])
-        # A minimal answer: the question's id, and one A record.
-        if len(data) < 12:
-            continue
-        ident = data[:2]
-        question = data[12:]
-        header = struct.pack(">HHHHHH", 0x8180, 1, 1, 0, 0, 0)
-        answer = b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\x7f\x00\x00\x01"
-        sock.sendto(header + question + answer, address)
+        answer = dns_answer(query, server_ip)
+        sock.sendto(answer, address)
+
+
+def serve_dns_tcp(server_ip):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind((server_ip, DNS_PORT))
+    listener.listen(4)
+    while True:
+        try:
+            connection, _addr = listener.accept()
+        except OSError:
+            return
+        with connection:
+            with connection:
+                try:
+                    length_bytes = connection.recv(2)
+                    length = struct.unpack(">H", length_bytes)[0]
+                    query = connection.recv(length)
+                except OSError:
+                    continue
+                answer = dns_answer(query, server_ip)
+                try:
+                    connection.sendall(struct.pack(">H", len(answer))[:2] + answer)
+                except OSError:
+                    pass
 
 
 def main():
     os.makedirs("/run/clayos-l2", exist_ok=True)
     open(COUNT_FILE, "w", encoding="utf-8").close()
-    thread = threading.Thread(target=dns_server, daemon=True)
-    thread.start()
+    # The DNS_PORT becomes 53: the parent's resolver is an ADDRESS and a
+    # PORT of 53 is what "a resolver" means, and dnat keeps the port.
+    global DNS_PORT
+    DNS_PORT = 53
+    for server_ip in DNS_MARKERS:
+        threading.Thread(target=serve_dns_udp, args=(server_ip,), daemon=True).start()
+        threading.Thread(target=serve_dns_tcp, args=(server_ip,), daemon=True).start()
     socketserver.TCPServer.allow_reuse_address = True
     with socketserver.TCPServer(("127.0.0.1", HTTP_PORT), Quiet) as httpd:
         httpd.serve_forever()
@@ -329,7 +384,10 @@ create_children() {
 	as_parent_with_password "$pw" \
 		"clayos-family add $PERMISSIVE --group makers --language ar --password-stdin" >/tmp/l2-add-permissive.log 2>&1
 	permissive_rc=$?
-	return $((strict_rc + permissive_rc))
+	as_parent_with_password "$pw" \
+		"clayos-family add $FILTERED --group explorers --language en --password-stdin" >/tmp/l2-add-filtered.log 2>&1
+	filtered_rc=$?
+	return $((strict_rc + permissive_rc + filtered_rc))
 }
 
 # --- the settings -----------------------------------------------------------------------
@@ -428,6 +486,12 @@ if [ "$phase" = 1 ]; then
 	set_for "$PERMISSIVE" screen_time unlimited
 	set_for "$PERMISSIVE" ai remote
 	set_for "$PERMISSIVE" "app" "$BLOCKED_APP=allowed"
+	# THE FILTERED CHILD'S RESOLVER IS THE PARENT'S TEST RESOLVER. The gate's
+	# own DNS marker (127.0.0.1) plays the resolver the parent chose, and the
+	# "any other server" (127.0.0.2) plays a second resolver the child is not
+	# allowed to have.
+	set_for "$FILTERED" resolver "127.0.0.9"
+	set_for "$FILTERED" internet "filtered"
 
 	# The settings are read back, so a setting that was refused is a FAILURE and not a
 	# silent no-op.
@@ -576,6 +640,113 @@ except OSError:
 			"the off set has ${off_uids:-0} member(s), the strict child is blocked: $strict_blocked, the permissive one: $permissive_blocked (1 is blocked)"
 	fi
 	set_for "$PERMISSIVE" internet on
+
+	# --- the filtered internet, MEASURED LIVE (note 4 item 1) ------------------------------
+	# L2-REPORT section 4 said the filtered mode was never measured live; that
+	# was true, and this is why the report was right to complain. The resolver
+	# the parent chose used to be validated and then ignored: the rule said
+	# `redirect to :53`, which sends the child's DNS to THIS machine's port 53
+	# -- not to the parent's resolver -- and it left DNS over TCP to another
+	# server untouched. Both are measured now, live, through the kernel's own
+	# rewiring: the answer's A record is signed with a marker IP, so the gate
+	# reads WHO answered, not merely that something did.
+	dns_probe() { # child-user, server, proto, port -> verdict on stdout
+		as_child "$1" python3 - "$2" "$3" "$4" 2>/dev/null <<'DNSPY'
+import socket, struct, sys
+SERVER, PROTO, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
+def marker(tail):
+    ip = ".".join(str(b) for b in tail)
+    return {"127.88.0.9": "PARENT-RESOLVER", "127.88.0.8": "OTHER-RESOLVER"}        .get(ip, "SOMETHING-ELSE:" + ip)
+def dns_query():
+    q = struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0)         + b"\x04test\x07example\x03com\x00" + struct.pack(">HH", 1, 1)
+    if PROTO == "tcp":
+        s = socket.create_connection((SERVER, PORT), timeout=4)
+        s.sendall(struct.pack(">H", len(q)) + q)
+        head = s.recv(2)
+        if len(head) < 2:
+            return "NOREPLY"
+        need = struct.unpack(">H", head)[0]
+        data = s.recv(need)
+        while len(data) < need:
+            data += s.recv(need - len(data))
+        return marker(data[-4:])
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(4)
+    s.sendto(q, (SERVER, PORT))
+    try:
+        data, _ = s.recvfrom(2048)
+    except socket.timeout:
+        return "NOREPLY"
+    return marker(data[-4:])
+def do_853():
+    if PROTO == "tcp":
+        try:
+            socket.create_connection((SERVER, PORT), timeout=3).close()
+        except ConnectionRefusedError:
+            return "CONNECTION-REFUSED"
+        except socket.timeout:
+            return "NOREPLY"
+        return "CONNECTED"
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(3)
+    s.sendto(b"x", (SERVER, PORT))
+    try:
+        s.recvfrom(64)
+    except socket.timeout:
+        return "NOREPLY"
+    return "ANSWERED"
+sys.stdout.write(dns_query() if PORT == 53 else do_853())
+DNSPY
+	}
+
+	filtered_resolver_back=$(as_parent "clayos-family get $FILTERED" 2>&1 | tr -d '\r' | sed -n 's/^resolver *//p')
+	if [ "$filtered_resolver_back" = "127.0.0.9" ]; then
+		check "the filtered child's resolver is the parent's choice" 0 \
+			"the resolver was read back as $filtered_resolver_back with the helper's own command"
+	else
+		check "the filtered child's resolver is the parent's choice" 1 \
+			"the resolver came back as '${filtered_resolver_back:-nothing}', and 127.0.0.9 was the one the gate set: $(tail -c 120 /tmp/l2-set.log 2>/dev/null | tr '\n' ' ')"
+	fi
+
+	filtered_udp=$(dns_probe "$FILTERED" 127.0.0.2 udp 53)
+	if [ "$filtered_udp" = "PARENT-RESOLVER" ]; then
+		check "the filtered child's udp dns reaches the parent's resolver" 0 \
+			"a query addressed to the other server came back signed 127.88.0.9: the KERNEL rewired it to the resolver the parent chose"
+	else
+		check "the filtered child's udp dns reaches the parent's resolver" 1 \
+			"a query addressed to the other server came back '$filtered_udp'-signed, not the parent's"
+	fi
+
+	filtered_tcp=$(dns_probe "$FILTERED" 127.0.0.2 tcp 53)
+	if [ "$filtered_tcp" = "PARENT-RESOLVER" ]; then
+		check "the filtered child's tcp dns reaches the parent's resolver" 0 \
+			"a DNS-over-TCP query to the other server came back signed 127.88.0.9: the old hole (dig +tcp) is closed by the tcp dnat rule"
+	else
+		check "the filtered child's tcp dns reaches the parent's resolver" 1 \
+			"a DNS-over-TCP query to the other server came back '$filtered_tcp', not the parent's answer"
+	fi
+
+	filtered_853_tcp=$(dns_probe "$FILTERED" 127.0.0.2 tcp 853)
+	filtered_853_udp=$(dns_probe "$FILTERED" 127.0.0.2 udp 853)
+	case "$filtered_853_tcp:$filtered_853_udp" in
+	NOREPLY:NOREPLY|CONNECTION-REFUSED:*)
+		check "dns-over-tls gets no answer for the filtered child" 0 \
+			"tcp said $filtered_853_tcp and udp said $filtered_853_udp: the 853 drops are in force"
+		;;
+	*)
+		check "dns-over-tls gets no answer for the filtered child" 1 \
+			"tcp said $filtered_853_tcp, udp said $filtered_853_udp"
+		;;
+	esac
+
+	permissive_udp=$(dns_probe "$PERMISSIVE" 127.0.0.2 udp 53)
+	if [ "$permissive_udp" = "OTHER-RESOLVER" ]; then
+		check "the unfiltered child's dns reaches the other server" 0 \
+			"the same query from the permissive child came back signed 127.88.0.8: the block is the filtered child's, not the machine's"
+	else
+		check "the unfiltered child's dns reaches the other server" 1 \
+			"the permissive child's same query came back '$permissive_udp'"
+	fi
 
 	# --- installing software is denied ----------------------------------------------------
 	# THE MEASUREMENT IS pkcheck, NOT pkcon. pkcon would measure PackageKit's own

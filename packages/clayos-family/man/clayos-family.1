@@ -73,8 +73,15 @@ is not in one group for the app and in another for the hub.
 .B internet
 .BR on ", " filtered " or " off .
 .B filtered
-forces the child's DNS to one resolver and allows no other DNS and no
-DNS\-over\-TLS to leave the machine.
+sends the child's DNS (udp AND tcp port 53) to the resolver named by
+.B resolver
+and allows no other DNS and no
+DNS\-over\-TLS (port 853) to leave the machine. DNS\-over\-HTTPS on
+port 443 cannot be told apart from the web by a port, so it is NOT
+stopped; what
+.I filtered
+promises is the resolver, and that is said plainly in the window's
+own tooltip too.
 .TP
 .B resolver
 An IP address, for a

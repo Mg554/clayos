@@ -86,8 +86,10 @@ LANGUAGES = ("en", "ar")
 #: What a kid's internet may be.
 #:
 #: * ``on`` -- nothing is filtered;
-#: * ``filtered`` -- the kid's DNS is forced to one resolver, and no
-#:   other DNS or DNS-over-TLS may leave the machine;
+#: * ``filtered`` -- the kid's DNS (udp AND tcp 53) is dnat'ed to the
+#:   resolver the parent chose, and no other DNS or DNS-over-TLS (853)
+#:   may leave the machine. DNS-over-HTTPS on 443 cannot be told apart
+#:   from the web by a port, so it is NOT stopped;
 #: * ``off`` -- nothing may leave the machine at all.
 INTERNET_MODES = ("on", "filtered", "off")
 

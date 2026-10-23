@@ -70,12 +70,20 @@ machine, and would break every app the moment a new one was installed.
 | mode | what happens |
 |---|---|
 | `on` | nothing is filtered |
-| `filtered` | the child's DNS is forced to `resolver`, and no other DNS and no DNS-over-TLS may leave |
+| `filtered` | the child's DNS is sent to `resolver` (udp AND tcp port 53), no other DNS and no DNS-over-TLS (853) may leave |
 | `off` | nothing may leave the machine at all |
 
 The rules are in `table inet clayos_family`, in a set of uids per mode,
 and the drop is on the OUTPUT hook with `meta skuid`, so it is the
 child's own traffic and not anybody else's.
+
+The truth about 443, said plainly: DNS-over-HTTPS (DoH) rides on port
+443, and a port cannot tell a DoH request from any other HTTPS request.
+So `filtered` makes the child's DNS COHERENT -- every port-53 query,
+udp or tcp, leaves only towards the one resolver the parent chose --
+and it does not, and cannot, stop a browser that is allowed to reach
+the internet from using a DoH service inside that web traffic. What
+`filtered` promises is the resolver, not a web filter.
 
 ### The AI setting is STORED NOW and ENFORCED IN L6
 

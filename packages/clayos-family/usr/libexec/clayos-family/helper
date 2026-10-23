@@ -53,6 +53,7 @@ after.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import grp
 import json
 import os
@@ -365,6 +366,27 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
             "        elements = { %s }" % ", ".join(str(uid) for _u, uid in filtered)
         )
     lines.append("    }")
+    # THE NAT CHAIN, WHERE A CHOSEN RESOLVER CAN ACTUALLY BE USED. A
+    # redirect is a NAT operation, so the parent's resolver can only be
+    # honoured from a chain of type nat: this one is the output hook,
+    # before filtering, and the udp AND tcp dnat rules send every port
+    # 53 packet of a filtered child to the resolver the parent typed.
+    lines.append("    chain dns_dnat {")
+    lines.append("        type nat hook output priority -100; policy accept;")
+    for user, uid in filtered:
+        resolver = policies[user].resolver
+        if not resolver:
+            log("the policy for %s is filtered with no resolver; no dns rule can be built" % user)
+            continue
+        dnat_target = "ip to %s" % resolver if ipaddress.ip_address(resolver).version == 4 \
+            else "ip6 to %s" % resolver
+        for dport_proto in ("udp", "tcp"):
+            lines.append(
+                "        meta skuid %d %s dport 53 counter dnat %s "
+                "comment \"clayos-family: dns %s for %s\""
+                % (uid, dport_proto, dnat_target, dport_proto, user)
+            )
+    lines.append("    }")
     lines.append("    chain output {")
     lines.append("        type filter hook output priority 0; policy accept;")
     # OFF: nothing may leave the machine. The drop is on the OUTPUT
@@ -374,15 +396,24 @@ def nft_rules_for(policies: Dict[str, Policy]) -> List[str]:
         "        meta skuid @%s counter drop comment \"clayos-family: internet off\""
         % NFT_SET_INTERNET_OFF
     )
-    # FILTERED: the kid's DNS goes to the one resolver the parent
-    # chose, and no other DNS and no DNS-over-TLS may leave. The
-    # redirect is done in the output chain, so it applies to the
-    # kid's own queries and to nobody else's.
+    # FILTERED: every port 53 packet already went to the parent's
+    # resolver in the nat chain, so what is left is the traffic that
+    # must NOT reach a SECOND resolver, and DoT. Port 53 in the other
+    # family is dropped: a v4 resolver cannot receive a v6 query and
+    # letting the v6 query through would be a second resolver again.
+    # DoT (853, tcp and udp) stays dropped. DNS-over-HTTPS on 443
+    # cannot be told apart from the web by port, and that is said
+    # plainly in the docs, the man page and the UI text.
     for user, uid in filtered:
-        lines.append(
-            "        meta skuid %d udp dport 53 counter redirect to :53 "
-            "comment \"clayos-family: dns for %s\"" % (uid, user)
-        )
+        resolver = policies[user].resolver
+        other_proto = "nfproto ipv4" if ipaddress.ip_address(resolver).version == 6 \
+            else "nfproto ipv6"
+        for (_, dport_proto) in (("secondres", "udp"), ("secondres", "tcp")):
+            lines.append(
+                "        meta skuid %d %s %s dport 53 counter drop "
+                "comment \"clayos-family: no second resolver for %s\""
+                % (uid, other_proto, dport_proto, user)
+            )
         lines.append(
             "        meta skuid %d tcp dport 853 counter drop "
             "comment \"clayos-family: no DNS-over-TLS for %s\"" % (uid, user)

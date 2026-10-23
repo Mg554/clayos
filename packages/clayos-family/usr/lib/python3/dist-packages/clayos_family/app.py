@@ -647,6 +647,19 @@ class FamilyApp(Gtk.Application):
         name = Gtk.Label(label=self._setting_name(key))
         name.set_xalign(0.0)
         name.set_hexpand(True)
+        # THE HONEST SENTENCE ABOUT FILTERED (note 4 item 1): a port rule
+        # cannot do the impossible, and the parent must know what they
+        # are choosing.
+        if key == "internet":
+            name.set_tooltip_text(
+                self._(
+                    "Filtered sends this child's DNS to the resolver you "
+                    "chose (UDP AND TCP), and stops other DNS and "
+                    "DNS-over-TLS on port 853. DNS-over-HTTPS on port 443 "
+                    "cannot be told apart from the web by a port, so it "
+                    "is not stopped."
+                )
+            )
         row.append(name)
         dropdown = Gtk.DropDown.new_from_strings(labels)
         if current in values:

@@ -58,6 +58,16 @@ msgstr "الإنترنت"
 msgid "on"
 msgstr "مفعّل"
 
+msgid ""
+"Filtered sends this child's DNS to the resolver you chose (UDP AND TCP), and "
+"stops other DNS and DNS-over-TLS on port 853. DNS-over-HTTPS on port 443 "
+"cannot be told apart from the web by a port, so it is not stopped."
+msgstr ""
+"يُرسِل وضع «مُرشَّح» خدمة أسماء هذا الطفل إلى المُحلِّل الذي اخترتَه (عبر UDP "
+"وعبر TCP معاً)، ويمنع بقية خدمة الأسماء ومنع DNS-over-TLS على المنفذ 853. "
+"أمّا DNS-over-HTTPS على المنفذ 443 فلا يمكن تمييزه عن بقية الويب بالنظر إلى "
+"المنفذ وحده، فلا يُمنَع."
+
 msgid "filtered"
 msgstr "مُرشَّح"
 
