@@ -711,6 +711,15 @@ def do_853():
         s.recvfrom(64)
     except socket.timeout:
         return "NOREPLY"
+    except PermissionError:
+        # MEASURED inside the build container with the real rule in the
+        # kernel (nft drop on udp dport 853, probe by a plain uid): a
+        # python sendto whose packet meets the family's drop rule on
+        # the loopback path raises PermissionError("Operation not
+        # permitted"), it does NOT hang to a timeout as the tcp socket
+        # does. So DROPPED is what a drop looks like from here, and
+        # the verdict must be a WORD, not a crash with no output.
+        return "DROPPED"
     return "ANSWERED"
 sys.stdout.write(dns_query() if PORT == 53 else do_853())
 DNSPY
@@ -745,14 +754,20 @@ DNSPY
 
 	filtered_853_tcp=$(dns_probe "$FILTERED" 127.0.0.2 tcp 853)
 	filtered_853_udp=$(dns_probe "$FILTERED" 127.0.0.2 udp 853)
+	# WHAT A REAL DROP LOOKS LIKE: the tcp socket times out (the SYN goes
+	# into the drop and nobody answers), and the udp socket's sendto raises
+	# PermissionError, so the probe answers NOREPLY for tcp and DROPPED for
+	# udp. A CONNECTION-REFUSED on tcp is NOT accepted any more: that is
+	# what a closed port with NO rule looks like, and a check that passed
+	# on refused-yet-ruleless traffic would pass a host with NO firewall.
 	case "$filtered_853_tcp:$filtered_853_udp" in
-	NOREPLY:NOREPLY|CONNECTION-REFUSED:*)
+	NOREPLY:DROPPED|NOREPLY:NOREPLY)
 		check "dns-over-tls gets no answer for the filtered child" 0 \
 			"tcp said $filtered_853_tcp and udp said $filtered_853_udp: the 853 drops are in force"
 		;;
 	*)
 		check "dns-over-tls gets no answer for the filtered child" 1 \
-			"tcp said $filtered_853_tcp, udp said $filtered_853_udp"
+			"tcp said ${filtered_853_tcp:-<no verdict>}, udp said ${filtered_853_udp:-<no verdict>}: a pass needs the tcp drop's NOREPLY and the udp drop's DROPPED"
 		;;
 	esac
 
