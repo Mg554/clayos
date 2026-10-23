@@ -721,23 +721,19 @@ PYEOF
 	done
 	say "PHASE1-APPS-MEASURED $apps_measured"
 
-	# --- the Kiwix ZIM, built by the package's OWN script in the guest ---------------------
-	if [ -x /usr/lib/clayos-learn-apps/create-test-zim.sh ]; then
-		if /usr/lib/clayos-learn-apps/create-test-zim.sh >/tmp/l3-zim.log 2>&1; then
-			zim_path=$(grep -m1 '^ZIM ' /tmp/l3-zim.log 2>/dev/null | awk '{print $2}')
-		else
-			zim_path=""
-		fi
-		if [ -n "$zim_path" ] && [ -s "$zim_path" ]; then
-			check "the Kiwix reader has a small ZIM to open" 0 \
-				"create-test-zim.sh built $(stat -c %s "$zim_path" 2>/dev/null) bytes at $zim_path — content is NOT bundled; the reader must still be able to open one"
-		else
-			check "the Kiwix reader has a small ZIM to open" 1 \
-				"create-test-zim.sh failed: $(tail -c 140 /tmp/l3-zim.log 2>/dev/null | tr '\n' ' ')"
-		fi
+	# --- the Kiwix reader: installed, and NO content bundled ----------------------------
+	# The brief: the reader is installed, the content is not (ZIM files are
+	# gigabytes). r4 measured that the package's create-test-zim.sh was a STUB
+	# that printed instructions and built nothing; a product file that pretends
+	# was removed. What is measured now is what the brief asks, both halves.
+	kiwix_bin=$(command -v kiwix-desktop 2>/dev/null)
+	zim_count=$(find / -xdev -name '*.zim' -type f 2>/dev/null | wc -l)
+	if [ -n "$kiwix_bin" ] && [ "$zim_count" -eq 0 ]; then
+		check "the Kiwix reader is installed with no content bundled" 0 \
+			"$kiwix_bin is installed and the root filesystem has 0 .zim files"
 	else
-		check "the Kiwix reader has a small ZIM to open" 1 \
-			"/usr/lib/clayos-learn-apps/create-test-zim.sh is not installed or not executable"
+		check "the Kiwix reader is installed with no content bundled" 1 \
+			"kiwix-desktop at ${kiwix_bin:-NOWHERE}, and $zim_count .zim file(s) on the root filesystem"
 	fi
 
 	: >"$MARKER"

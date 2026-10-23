@@ -260,7 +260,7 @@ the strict child cannot run the blocked app
 the permissive child can run the same app
 the test host is running inside the guest
 the off-internet child cannot reach the test host
-the Kiwix reader has a small ZIM to open"
+the Kiwix reader is installed with no content bundled"
 
 # The per-app names, generated from the SAME list the guest embeds, so a change
 # in one place is a change in both:

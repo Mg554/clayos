@@ -21,7 +21,7 @@ The Kiwix source package does not include an `ar` translation directory. The tra
 - It REQUIRES network to download ZIM content files
 - It is large (~1.8 MB + dependencies)
 
-The gate will test Kiwix with a tiny test ZIM created during build (see `/usr/lib/clayos-learn-apps/create-test-zim.sh`). The docs explain how a parent adds real Arabic/English ZIM content.
+The gate measures that the reader is installed and that no .zim content is on the image. Opening a ZIM is not measured yet. The docs explain how a parent adds real Arabic/English ZIM content.
 
 ## Adding Real Content (for Parents)
 

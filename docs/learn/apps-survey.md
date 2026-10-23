@@ -145,7 +145,7 @@ New package `clayos-learn-apps` (3.0, native, Architecture: all), pulled by `cla
 
 ## Kiwix Note
 
-Kiwix reader IS in Debian but **content (ZIM files) is NOT bundled** (size). Gate will use a tiny test ZIM built in the build container (see `/usr/lib/clayos-learn-apps/create-test-zim.sh`). Docs will explain how a parent adds real Arabic/English content (download from kiwix.org, place in `/var/lib/kiwix/data/` or `~/.local/share/kiwix/`).
+Kiwix reader IS in Debian but **content (ZIM files) is NOT bundled** (size). The gate measures that the reader is installed and that no .zim file is on the image; opening a real ZIM is not measured yet (see L3-REPORT). Docs will explain how a parent adds real Arabic/English content (download from kiwix.org, place in `/var/lib/kiwix/data/` or `~/.local/share/kiwix/`).
 
 ---
 
