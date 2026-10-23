@@ -584,10 +584,20 @@ for m in "$@"; do
 	# into the clone, which is the bind mount, and the container's handover gives
 	# it back to the host user.
 	mut_image="$clone/build/mutated.img"
+	# THE REBUILD IS THE SIZE OF THE TREE IT MUTATES, measured the same way
+	# l1-make-rootfs.sh sizes the unmutated image (see its CLAYOS_IMAGE_MB): the rootfs
+	# with the app catalogue in it is ~5.4 GB and a fixed 4096 MB default died in
+	# mkfs.ext4. The caller's knob still wins, for an image that wants forcing.
+	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
+		bash -c 'm=$(du -sm /clayos/build/rootfs | cut -f1); echo "${CLAYOS_IMAGE_MB:-$(( (m * 12) / 10 + 256 ))}"' >"$work_root/l1mutation/mb.txt" 2>/dev/null; then
+		mb=8192
+	else
+		mb=$(tail -1 "$work_root/l1mutation/mb.txt")
+	fi
 	rm -f "$mut_image"
 	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
 		mkfs.ext4 -q -F -L clayos -d /clayos/build/rootfs /clayos/build/mutated.img \
-		"${CLAYOS_IMAGE_MB:-4096}M" >"$work_root/l1mutation/mkfs.log" 2>&1; then
+		"${mb}M" >"$work_root/l1mutation/mkfs.log" 2>&1; then
 		printf 'mutation %s: the image could not be built from the mutated tree\n' "$m"
 		tail -3 "$work_root/l1mutation/mkfs.log"
 		rc=1
