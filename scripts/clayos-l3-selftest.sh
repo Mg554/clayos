@@ -53,6 +53,12 @@ report_port=/dev/virtio-ports/clayos-report
 cred_port=/dev/virtio-ports/clayos-cred
 [ -e "$cred_port" ] || cred_port=/dev/clayos-cred
 
+# A Debian login gives a user /usr/local/games:/usr/games in PATH (/etc/profile);
+# this selftest runs from a systemd unit, which does not. r4 measured the cost:
+# "the entry's Exec line names gcompris-qt and that binary is not on this machine",
+# while /usr/games/gcompris-qt was in the image. The LAUNCH still goes through
+# sway's own environment, so the session's PATH is what that check measures.
+PATH=$PATH:/usr/local/games:/usr/games
 USER_NAME=clayos
 USER_UID=1000
 STRICT=clayos-strict
@@ -239,20 +245,34 @@ app_binary() { # desktop_id -> the binary its OWN Exec line names (field codes d
 }
 
 # START an app IN the session, as the user, and get its REAL pid. swaymsg exec
-# itself does not answer with the client's pid, so the exec line writes one:
-# `sh -c printf $$ >file; exec env ... $bin'` — exec keeps the SAME pid, so the
+# does not answer with the client's pid, so sway runs a small launcher that
+# writes its own $$ and then execs the app: exec keeps the SAME pid, so the
 # file holds the pid of the process that becomes the app.
+# r4 measured two faults in the old inline form: sway starts the command
+# ASYNCHRONOUSLY, so the pidfile was read before it existed ("the exec line
+# started nothing"), and the escaped \$\$ reached the file as a literal "$$".
+# A launcher FILE needs no escaping, and the pidfile is WAITED for.
 start_in_session() { # pidfile, env-assignments..., binary
-	local pidfile=$1
+	local pidfile=$1 launcher=/tmp/l3-launch.sh waited=0
 	shift
-	local envs="$*"
 	rm -f "$pidfile"
-	as_user swaymsg exec "sh -c 'printf %s \\$\\$ > $pidfile; exec env $envs'" \
-		>/tmp/l3-swaymsg.out 2>&1
-	if [ -s "$pidfile" ]; then
-		cat "$pidfile" 2>/dev/null
-		return 0
-	fi
+	{
+		printf '#!/bin/sh\n'
+		printf 'echo $$ > %s\n' "$pidfile"
+		printf 'exec env'
+		printf ' %q' "$@"
+		printf '\n'
+	} >"$launcher"
+	chmod 755 "$launcher"
+	as_user swaymsg exec "$launcher" >/tmp/l3-swaymsg.out 2>&1
+	while [ "$waited" -lt 10 ]; do
+		if [ -s "$pidfile" ] && grep -qx '[0-9][0-9]*' "$pidfile"; then
+			cat "$pidfile"
+			return 0
+		fi
+		sleep 1
+		waited=$((waited + 1))
+	done
 	return 1
 }
 
@@ -320,7 +340,7 @@ PYEOF
 	hub_dump_ok=no
 	setpriv --reuid="$USER_UID" --regid="$USER_UID" --init-groups \
 		env HOME="/home/$USER_NAME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
-		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" WAYLAND_DISPLAY="${wl_display##*/}" \
 		CLAYOS_LEARN_TEST_DUMP="$DUMP_BASE" clayos-learn \
 		>/tmp/l3-hub.log 2>&1 &
 	hub_waited=0
@@ -395,7 +415,7 @@ PYEOF
 			/bin/sh -c "exec $BLOCKED_BIN" 2>&1)
 		strict_exec_rc=$?
 		permissive_out=$(setpriv --reuid="$permissive_uid" --regid="$permissive_uid" --init-groups \
-			timeout 6 /bin/sh -c "exec $BLOCKED_BIN" 2>&1)
+			env QT_QPA_PLATFORM=offscreen timeout 6 /bin/sh -c "exec $BLOCKED_BIN" 2>&1)
 		permissive_exec_rc=$?
 
 		if [ "$strict_exec_rc" -eq 126 ] && printf '%s' "$strict_out" | grep -q 'Permission denied'; then
@@ -577,7 +597,9 @@ except OSError:
 		[ -n "$pid" ] && stop_pid "$pid"
 
 		## Arabic: the CHILD's own language, from the Family policy -------------------
-		lang_line=$(as_parent "clayos-family get $PERMISSIVE" 2>/dev/null | sed -n 's/^language */p' | tr -d '\r')
+		# L2's parser, verbatim: strip the pty's \r FIRST, then drop the key. r4's
+		# `s/^language */p` was an unterminated s command, so every app read NOTHING.
+		lang_line=$(as_parent "clayos-family get $PERMISSIVE" 2>/dev/null | tr -d '\r' | sed -n 's/^language *//p')
 		pid_ar=""
 		rect_ar=""
 		if [ "$lang_line" = "ar" ]; then
@@ -745,7 +767,7 @@ else
 	hub_purge_ok=no
 	setpriv --reuid="$USER_UID" --regid="$USER_UID" --init-groups \
 		env HOME="/home/$USER_NAME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
-		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" WAYLAND_DISPLAY="${wl_display##*/}" \
 		CLAYOS_LEARN_TEST_DUMP="$DUMP_BASE" clayos-learn >/tmp/l3-hub-purge.log 2>&1 &
 	hub_waited=0
 	while [ "$hub_waited" -lt 40 ]; do
