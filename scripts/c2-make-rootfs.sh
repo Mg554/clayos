@@ -255,6 +255,16 @@ chroot_run update-initramfs -u -k all
 # generated, and sorts in the C order, which is what a terminal wants. The Arabic keyboard
 # LAYOUT is a separate thing (the xkb_layout in 50-clayos.conf) and does not need an ar_*
 # locale to be selected.
+# THE CALL THAT WRITES THE FILE. The `update-locale` invocation below is what
+# actually writes /etc/default/locale and /etc/locale.conf; the note-4-5
+# rework (b28c861) removed it while keeping this comment block, and the L3
+# gate then measured the truth: the logged builder line was "the locale is "
+# with NOTHING, /etc/default/locale did not exist, and the guest-side
+# default-locale check could only read an absent file. C.UTF-8 generates no
+# locale behind the user's back (update-locale does not run locale-gen), and
+# the mutation no-locale (which rewrites exactly this line) is anchored on
+# it, so an empty builder here would make that whole mutation impossible.
+chroot_run update-locale LANG=C.UTF-8 LC_ALL=C.UTF-8
 # PAM's own file, for the logins that do not go through systemd.
 printf 'LANG=C.UTF-8\nLC_ALL=C.UTF-8\n' >"$work/etc/environment"
 printf '   the locale is %s\n' "$(sed -n 's/^LANG=//p' "$work/etc/default/locale" 2>/dev/null | head -1)"
