@@ -703,23 +703,31 @@ def do_853():
             return "CONNECTION-REFUSED"
         except socket.timeout:
             return "NOREPLY"
+        except OSError as bad:
+            return "ERR:%s" % type(bad).__name__
         return "CONNECTED"
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(3)
-    s.sendto(b"x", (SERVER, PORT))
+    try:
+        s.sendto(b"x", (SERVER, PORT))
+    except PermissionError:
+        # MEASURED inside the build container with the real kernel rule
+        # (nft drop on udp dport 853, probe by a plain uid): the udp
+        # send is where the drop says NO. Python answers a tcp drop
+        # with a quiet timeout, but the udp send itself gets
+        # PermissionError("Operation not permitted"), so DROPPED is
+        # what a drop looks like from here -- a WORD, never a crash.
+        return "DROPPED"
+    except OSError as bad:
+        return "ERR:%s" % type(bad).__name__
     try:
         s.recvfrom(64)
     except socket.timeout:
         return "NOREPLY"
     except PermissionError:
-        # MEASURED inside the build container with the real rule in the
-        # kernel (nft drop on udp dport 853, probe by a plain uid): a
-        # python sendto whose packet meets the family's drop rule on
-        # the loopback path raises PermissionError("Operation not
-        # permitted"), it does NOT hang to a timeout as the tcp socket
-        # does. So DROPPED is what a drop looks like from here, and
-        # the verdict must be a WORD, not a crash with no output.
         return "DROPPED"
+    except OSError as bad:
+        return "ERR:%s" % type(bad).__name__
     return "ANSWERED"
 sys.stdout.write(dns_query() if PORT == 53 else do_853())
 DNSPY
