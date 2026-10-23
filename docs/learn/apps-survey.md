@@ -43,6 +43,27 @@ The extractor finds .mo files when they exist; coreutils has NO Arabic, so empty
 
 ---
 
+## The Arabic display names, measured from each app's own .desktop file
+
+The catalogue's Arabic titles are NOT invented: each one is the app's OWN
+`Name[ar]=` line, read from the desktop file the binary package ships. Measured in
+the build container (Debian trixie): `apt-get download <pkg>`; `dpkg -x <pkg>.deb`;
+`grep "^Name\[ar\]=" usr/share/applications/<id>.desktop`.
+
+| catalogue desktop id | binary package read | its own `Name[ar]=` | catalogue title |
+| --- | --- | --- | --- |
+| org.kde.gcompris.desktop | gcompris-qt | `فهمت` ("I understood" — GCompris is the French pun *"j'ai compris"*; the app's own Arabic line says فهمت, which is why the transliteration جي كومبريس is not used) | فهمت |
+| tuxpaint.desktop | tuxpaint | `رسم توكس` | رسم توكس |
+| org.kde.ktouch.desktop | ktouch-data | `معلم طباعة` | معلم طباعة |
+| org.kde.kturtle.desktop | kturtle | `سلحفاتك` | سلحفاتك |
+| org.kde.kbruch.desktop | kbruch | `الكسور` | الكسور |
+| org.kde.kgeography.desktop | kgeography(-data) | `الجغرافي` | الجغرافي |
+| org.thonny.Thonny.desktop | thonny | NO `Name[ar]` line | ثوني (transliteration, because upstream has none) |
+| org.kde.marble.desktop | marble | `رخام كِيدِي` | رخام كِيدِي |
+
+(The seven marble_*.desktop helper entries all say `ماربل`; the main
+`org.kde.marble.desktop` line above is the one the catalogue reads.)
+
 ## Selection Rationale
 
 ### MUST INCLUDE (strong Arabic, offline, good age fit) — **Depends**
