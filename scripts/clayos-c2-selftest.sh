@@ -393,6 +393,24 @@ else
 	check "session locale is UTF-8" 1 "no running sway to read the environment of"
 fi
 
+# --- 3a4. the system default locale file -------------------------------------------
+# The session check above cannot see this file: systemd hands the session the locale from
+# /etc/locale.conf, which the `locales` package writes on its own. /etc/default/locale is
+# what pam_env reads for every OTHER login (a text console, ssh, su -l). When b28c861
+# dropped the builder's update-locale, this file was missing and C2 stayed green; the L3
+# gate is what noticed. So it is read here, on the running guest, and its LANG must be a
+# UTF-8 locale that the C library knows.
+default_lang=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | tr -d '"' | head -1)
+default_charmap=""
+[ -n "$default_lang" ] && default_charmap=$(LANG= LC_ALL="$default_lang" locale charmap 2>/dev/null | tr -d '\r\n')
+if [ "$default_charmap" = "UTF-8" ]; then
+	check "system default locale is UTF-8" 0 "/etc/default/locale says LANG=$default_lang and locale charmap for it is UTF-8"
+elif [ ! -e /etc/default/locale ]; then
+	check "system default locale is UTF-8" 1 "/etc/default/locale does not exist on the guest"
+else
+	check "system default locale is UTF-8" 1 "/etc/default/locale says LANG=${default_lang:-NOTHING}, whose charmap is ${default_charmap:-unknown}"
+fi
+
 # --- 3b. the bar processes, EARLY ---------------------------------------------------
 # `bar bar-0 { mode invisible }` in 50-clayos.conf is supposed to stop Debian's default
 # swaybar. "Invisible" is a MODE, not a statement that the process is not started, so this

@@ -390,6 +390,7 @@ waybar shows the current layout
 sway config has no errors
 key bindings resolve
 session locale is UTF-8
+system default locale is UTF-8
 wifi connects end to end
 wifi rejects a wrong password
 uninstall: remove restores greetd's config

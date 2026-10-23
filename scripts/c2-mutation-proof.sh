@@ -173,6 +173,17 @@ open(p, "w").write(s.replace(old, new, 1))
 PYEOF
 		echo "session locale is UTF-8"
 		;;
+	no-default-locale)
+		# Exactly what b28c861 did: the builder's update-locale line is gone and nothing
+		# else changes. The session stays UTF-8 (the locales package's /etc/locale.conf),
+		# so the session check is EXPECTED to pass; only the default-locale check fails.
+		sed -i '/^chroot_run update-locale LANG=C.UTF-8 LC_ALL=C.UTF-8$/d' "$clone/scripts/c2-make-rootfs.sh"
+		if grep -q '^chroot_run update-locale' "$clone/scripts/c2-make-rootfs.sh"; then
+			printf 'mutation no-default-locale changed nothing\n' >&2
+			return 1
+		fi
+		echo "system default locale is UTF-8"
+		;;
 	no-arabic)
 		# The foot window with the Arabic line is not started: the screenshot would have
 		# no Arabic in it, and the check must fail.
