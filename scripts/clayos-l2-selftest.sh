@@ -1462,7 +1462,9 @@ except Exception:
 			[ -f "$app" ] || continue
 			desktop_id=$(sed -n 's/^ *"desktop_id": *"\([^"]*\)".*/\1/p' "$app" | head -n 1)
 			entry="/usr/share/applications/$desktop_id"
-			[ -n "$desktop_id" ] && [ -f "$entry" ] || continue
+			if [ -z "$desktop_id" ] || [ ! -f "$entry" ]; then
+				continue
+			fi
 			prog=$(sed -n 's/^Exec=//p' "$entry" | head -n 1)
 			prog=${prog%% *}
 			case $prog in
@@ -1472,13 +1474,14 @@ except Exception:
 		done
 	}
 	l2_child_acls() { # kid -> count of their named-user entries over the list
-		# shellcheck disable=SC2086
+		# shellcheck disable=SC2046 # the call intentionally splits into file names
 		getfacl -p --absolute-names $(l2_acled_files) 2>/dev/null |
 			grep -c "^user:$1:" || true
 	}
 	table_before=$(nft list table inet clayos_family 2>/dev/null | grep -c 'skuid' || true)
 	kidsd_before=$(find /etc/clayos/family/kids.d -maxdepth 1 -name '*.json' 2>/dev/null | wc -l)
 	acls_strict_before=$(l2_child_acls "$STRICT")
+	rules_before=$(count_rules)
 	if [ "$rules_before" -eq 2 ] && [ "$table_before" -ge 1 ] \
 		&& [ "$acls_strict_before" -ge 1 ] && [ "$kidsd_before" -ge 2 ]; then
 		check "the family's rules are in force before the purge" 0 \
