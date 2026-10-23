@@ -50,6 +50,13 @@ stage=${2:?usage: c2-make-rootfs.sh <clone-dir> <staging-dir> <image>}
 #                           access point it will never use.
 #   CLAYOS_ROOTFS_EXTRA_SCRIPTS  extra helper scripts from scripts/ to install into
 #                           /usr/local/sbin in the guest. The default is empty.
+#   CLAYOS_ROOTFS_EXTRA_LOCALES  extra locales to GENERATE, space-separated. The system
+#                           default stays LANG=C.UTF-8 — an extra locale is made AVAILABLE
+#                           for per-user language choice (a kid whose Family policy says
+#                           language=ar), it is never FORCED onto every user. L3 uses this
+#                           for ar_AE.UTF-8, because Debian's third-party apps pick their
+#                           UI language from the glibc locale, and a locale that is not
+#                           generated silently falls back to English.
 #   CLAYOS_ROOTFS_EXTRA_BINARIES  extra helpers that have to be COMPILED, from
 #                           scripts/<name>.c into /usr/local/sbin/<name> in the
 #                           guest. They are built HERE, in the build container,
@@ -257,6 +264,14 @@ chroot_run update-initramfs -u -k all
 # locale to be selected.
 chroot_run update-locale LANG=C.UTF-8 LC_ALL=C.UTF-8
 chroot_run locale-gen C.UTF-8
+# The EXTRA locales, made available but never made the default. `locale-gen` writes
+# them into /var/lib/locales/supported.d through /etc/locale.gen, and `locale -a` would
+# list them after — which is the measurement L3's gate makes in the guest.
+extra_locales=${CLAYOS_ROOTFS_EXTRA_LOCALES:-}
+for extra_locale in $extra_locales; do
+	chroot_run locale-gen "$extra_locale"
+	printf '   extra locale generated: %s (the system default stays C.UTF-8)\n' "$extra_locale"
+done
 # PAM's own file, for the logins that do not go through systemd.
 printf 'LANG=C.UTF-8\nLC_ALL=C.UTF-8\n' >"$work/etc/environment"
 printf '   the locale is %s\n' "$(sed -n 's/^LANG=//p' "$work/etc/default/locale" 2>/dev/null | head -1)"

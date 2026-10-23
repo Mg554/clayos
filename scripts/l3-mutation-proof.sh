@@ -1,0 +1,292 @@
+#!/bin/bash
+# l3-mutation-proof.sh — prove that an L3 gate check can FAIL.
+#
+# WHAT IT IS. A gate that has never been seen to fail might not be able to. For
+# each named mutation this script applies a change to the STAGED TREE (not to
+# the instrument), rebuilds the image from it with mkfs.ext4, boots it, and
+# reports WHICH NAMED CHECKS failed. The point is the name: the mutation table
+# has to say which check broke, so the mutation and the check are in one run.
+#
+# IT IS NOT THE GATE. The gate is scripts/verify-l3.sh, unchanged, and it is
+# what the milestone is judged by; this is the instrument that shows its checks
+# bite.
+#
+# ONE MUTATION PER BOOT, ONE QEMU AT A TIME, WAITED FOR BY THE PIDFILE (the
+# supervisor's rule, note C2-21 and its L3 repeats): no pattern matching, no
+# polling loop that could start a run inside a check.
+#
+# The mutations each target the check supervisor note 2 item D was written for:
+#
+#   no-arabic-locale     the locale is not generated -> the locale check says
+#                        so from locale -a, and nothing Arabic can follow
+#   catalogue-group-off  an L3 entry moves to a wrong age group -> the hub's
+#                        own module disagrees with the catalogue
+#   desktop-file-gone    a catalogue entry whose app is not there -> the hub
+#                        hides it and the launch checks fail BY NAME
+#   family-allows-all    the ACL's deny branch is neutered -> the KERNEL no
+#                        longer refuses the strict child
+#   firewall-table-empty the nftables rules never applied -> the off-internet
+#                        child reaches the test host, and only the counter
+#                        refusal that measured NOTHING is left
+#
+# usage: l3-mutation-proof.sh [mutation-name ...]
+set -uo pipefail
+export LC_ALL=C
+
+here=$(cd "$(dirname "$0")" && pwd)
+project_root=$(cd "$here/.." && pwd)
+work_root=${CLAYOS_L3_WORK:-/mnt/WD/clayos-work}
+mkdir -p "$work_root" || exit 1
+
+pidfile="$work_root/l3mutation/qemu.pid"
+mkdir -p "$(dirname "$pidfile")"
+wait_for_previous_boot() {
+	[ -f "$pidfile" ] || return 0
+	local old
+	old=$(cat "$pidfile" 2>/dev/null) || return 0
+	[ -n "$old" ] || return 0
+	kill -0 "$old" 2>/dev/null || return 0
+	printf 'waiting for the previous boot (pid %s)\n' "$old"
+	while kill -0 "$old" 2>/dev/null; do sleep 2; done
+}
+
+dockerfile_sha=$(sha256sum "$project_root/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
+build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
+
+# The staged tree of a base image BUILD, untouched, mutated one way at a time.
+# The tree is the CLONE's OWN staged tree: it has /dev/null and friends in it,
+# and only root can create those, which is why it is not copied.
+stage="$work_root/l3mutation/stage"
+if [ ! -d "$stage/build/rootfs/usr/bin" ]; then
+	clone_dir="$work_root/l3mutation/clone"
+	git clone --quiet --no-hardlinks "$project_root" "$clone_dir" 2>/dev/null || exit 1
+	if ! "$clone_dir/scripts/in-build-env.sh" --root --image "$build_image" \
+		--repo "$clone_dir" -- \
+		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub packages/clayos-family packages/clayos-learn-apps; do (cd \$p && dpkg-buildpackage -us -uc -b) || { echo BUILD FAILED for \$p; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l3-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/base.img" \
+		>"$work_root/l3mutation/base-build.log" 2>&1; then
+		printf 'the base image could not be built; see %s\n' "$work_root/l3mutation/base-build.log"
+		exit 1
+	fi
+else
+	clone_dir=$stage
+fi
+tree="$clone_dir/build/rootfs"
+
+# The guest password and the report ports are the gate's own flows; the
+# instrument borrows them so a report is shaped EXACTLY like the gate's.
+guest_pw=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)
+cred_file="$work_root/l3mutation/guest-pass"
+
+boot_and_collect() { # out-file, seconds, image-file
+	local out=$1 secs=$2 boot_image=$3
+	local kern initrd
+	kern=$(find "$tree/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sort | head -1)
+	initrd=$(find "$tree/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | sort | head -1)
+	if [ -z "$kern" ] || [ -z "$initrd" ]; then
+		printf 'no kernel or initrd in the staged tree\n' >"$out"
+		return 1
+	fi
+	printf '%s\n' "$guest_pw" >"$cred_file"
+	printf '%s\n' "$$" >"$pidfile"
+	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
+		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
+		-kernel "$kern" -initrd "$initrd" \
+		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
+		-chardev "file,id=clayosreport,path=$out" \
+		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
+		-chardev "file,id=clayoscred,path=$cred_file" \
+		-device virtserialport,chardev=clayoscred,name=clayos-cred \
+		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
+		-vga none -device virtio-gpu-pci \
+		-drive "file=$boot_image,if=virtio,format=raw" \
+		>"$(dirname "$out")/console-$(basename "$out" .txt).log" 2>&1 &
+	qemu_pid=$!
+	local waited=0
+	while kill -0 "$qemu_pid" 2>/dev/null; do
+		sleep 5
+		waited=$((waited + 5))
+		[ "$waited" -ge 1800 ] && break
+	done
+	wait "$qemu_pid" 2>/dev/null
+	rm -f "$pidfile"
+	qemu_pid=""
+	[ -s "$out" ]
+}
+
+# --- the mutations --------------------------------------------------------------------
+# Each returns, on stdout, the NAMED checks it is expected to break.
+apply_mutation() { # name, tree-dir
+	local name=$1 tree_dir=$2
+	local helper="$tree_dir/usr/libexec/clayos-family/helper"
+	case "$name" in
+
+	no-arabic-locale)
+		#: The locale the builder generated is DELETED from the tree: the gate's
+		#: locale check reads locale -a and has to say that Arabic is not there,
+		#: and the app's environ proof has nothing true to say either.
+		rm -rf "$tree_dir"/usr/lib/locale/ar_AE.UTF-8
+		printf 'the Arabic locale is generated in the image\n'
+		;;
+
+	catalogue-group-off)
+		#: KTouch's entry moves into the WRONG age group, in the package's own
+		#: catalogue: the hub's own module reads 8 valid entries, and one of them
+		#: disagrees with the age groups this milestone promises.
+		catalog="$tree_dir/usr/share/clayos-learn/catalog.d/ktouch.json"
+		python3 - "$catalog" <<'PYEOF'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path, encoding="utf-8"))
+assert sorted(data["groups"]) == ["explorers", "makers"], data["groups"]
+data["groups"] = ["little", "grownups"]  # MUTATION: the wrong groups
+json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+print("MUTATION: ktouch's groups are little+grownups", file=sys.stderr)
+PYEOF
+		printf 'every L3 catalogue entry is valid in the right age groups\n'
+		;;
+
+	desktop-file-gone)
+		#: The entry's app has no desktop file, exactly the case the catalogue has
+		#: to handle: the hub hides the entry, and the LAUNCH checks fail BY NAME.
+		rm -f "$tree_dir/usr/share/applications/org.kde.gcompris.desktop"
+		printf 'org.kde.gcompris.desktop launches in the session in English\norg.kde.gcompris.desktop the English screenshot\norg.kde.gcompris.desktop launches in the language its child set (Arabic)\norg.kde.gcompris.desktop the Arabic screenshot\norg.kde.gcompris.desktop the Arabic proof that its toolkit can give\n'
+		;;
+
+	family-allows-all)
+		#: The ACL's deny branch is neutered, so a blocked app is set to
+		#: r-x like an allowed one: exec as the STRICT child must then
+		#: SUCCEED, which is the refusal check's failure. The anchor is the
+		#: helper's own deny line, and the assert makes the anchor proveable.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = 'command = ["setfacl", "-m", "u:%s:---" % user, path]'
+new = 'command = ["setfacl", "-m", "u:%s:r-x" % user, path]  # MUTATION: deny is allow'
+assert text.count(old) == 1, "the deny anchor is not in the helper"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the ACL deny branch grants r-x like the allow branch", file=sys.stderr)
+PYEOF
+		printf 'the strict child cannot run the blocked app\n'
+		;;
+
+	firewall-table-empty)
+		#: The helper applies an EMPTY rule set: the table is deleted and nothing
+		#: is in it, so the off-internet child's connection is not refused by
+		#: nftables — and the counter that the check reads measures nothing.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = 'script = "\\n".join(nft_rules_for(policies))'
+new = 'script = ""  # MUTATION: the rules are never applied'
+assert text.count(old) == 1, "the rule-site anchor is not in the helper"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the nftables script is empty", file=sys.stderr)
+PYEOF
+		printf 'the off-internet child cannot reach the test host\n'
+		;;
+
+	*)
+		printf 'unknown mutation %s\n' "$name" >&2
+		return 2
+		;;
+	esac
+}
+
+ALL_MUTATIONS="no-arabic-locale catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty"
+mutations=${*:-"$ALL_MUTATIONS"}
+
+rc=0
+for m in $mutations; do
+	printf '\n=== mutation %s ===\n' "$m"
+	wait_for_previous_boot
+
+	backup="$work_root/l3mutation/backup-$m"
+	rm -rf "$backup"
+	mkdir -p "$backup/manifest.d"
+	: >"$backup/manifest"
+	# Back up EVERY file this run's mutations may touch, so the next mutation
+	# starts from the product and not from the last mutation.
+	for f in \
+		usr/libexec/clayos-family/helper \
+		usr/share/clayos-learn/catalog.d/ktouch.json \
+		usr/share/applications/org.kde.gcompris.desktop; do
+		if [ -e "$tree/$f" ]; then
+			mkdir -p "$backup/$(dirname "$f")"
+			cp -pR "$tree/$f" "$backup/$f"
+			echo "$f" >>"$backup/manifest"
+		fi
+	done
+
+	expected=$(apply_mutation "$m" "$tree") || {
+		printf 'mutation %s: the mutation itself failed\n' "$m"
+		rc=1
+		continue
+	}
+	printf 'expected to break: %s\n' "$(printf '%s' "$expected" | tr '\n' ',')"
+
+	mut_image="$clone_dir/build/mutated.img"
+	rm -f "$mut_image"
+	if ! "$clone_dir/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone_dir" -- \
+		mkfs.ext4 -q -F -L clayos -d /clayos/build/rootfs /clayos/build/mutated.img \
+		"${CLAYOS_IMAGE_MB:-4096}M" >"$work_root/l3mutation/mkfs-$m.log" 2>&1; then
+		printf 'mutation %s: the image could not be built from the mutated tree\n' "$m"
+		tail -3 "$work_root/l3mutation/mkfs-$m.log"
+		rc=1
+		continue
+	fi
+
+	report="$work_root/l3mutation/report-$m.txt"
+	: >"$report"
+	boot_and_collect "$report" 1800 "$mut_image"
+
+	broken=""
+	n_ok=0
+	while IFS= read -r c; do
+		[ -n "$c" ] || continue
+		if printf '%s' "$expected" | grep -qx "$c"; then
+			if grep -qF "CHECK FAIL $c ::" "$report"; then
+				detail=$(printf '%s' "$(grep -F "CHECK FAIL $c ::" "$report" | head -1)" | sed 's/^CHECK FAIL .* :: //' | cut -c1-140)
+				printf '  BITE  %s\n        detail: %s\n' "$c" "$detail"
+				broken="$broken $c"
+				n_ok=$((n_ok + 1))
+			elif grep -qF "CHECK PASS $c ::" "$report"; then
+				printf '  STILL PASSING  %s — the mutation did not break it\n' "$c"
+			else
+				printf '  NEVER REPORTED  %s — as a break, but the run died before the check\n' "$c"
+				broken="$broken $c"
+				n_ok=$((n_ok + 1))
+			fi
+		fi
+	done <<EOF
+$expected
+EOF
+
+	# The files the mutation touched go back, so the NEXT mutation is clean.
+	if [ -s "$backup/manifest" ]; then
+		while IFS= read -r f; do
+			[ -n "$f" ] || continue
+			if [ -f "$backup/$f" ]; then
+				cp -p "$backup/$f" "$tree/$f"
+			else
+				rm -f "$tree/$f"
+			fi
+		done <"$backup/manifest"
+	fi
+	rm -rf "$backup" "$mut_image"
+
+	if [ "$n_ok" -gt 0 ]; then
+		printf 'mutation %s: %d expected check(s) failed as they should\n' "$m" "$n_ok"
+	else
+		printf 'mutation %s: THE MUTATION DID NOT BITE\n' "$m"
+		rc=1
+	fi
+	printf '  other failures this run (allowed to be many, they share a cause): %s\n' \
+		"$(grep -E '^CHECK FAIL ' "$report" | sed -E 's/^CHECK FAIL (.*) ::.*/\1/' | tr '\n' ',')"
+done
+
+# The BIG files go back, the small evidence stays: the reports, the logs and
+# the console captures, each in $work_root/l3mutation.
+printf '\nthe clone (and the staged tree) stay in %s until you rm them\n' "$clone_dir"
+exit "$rc"

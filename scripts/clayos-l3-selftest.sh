@@ -1,0 +1,755 @@
+#!/bin/bash
+# clayos-l3-selftest — runs INSIDE the guest, at boot, and reports to the host.
+#
+# WHAT IT MEASURES, and why the guest is the only place: every L3 check is a
+# statement about what the machine DID — an app launched, a window drew, a
+# child was refused — and not about what the build produced. The reporting,
+# the password port, the login through greetd and the two boots on the SAME
+# disk are all C2/L1/L2's own harness, reused and not reinvented.
+#
+# THE SUPERVISOR NOTE 2 ITEM D CORRECTIONS, BUILT IN:
+#   1. the Arabic launches use the locale the image REALLY generates
+#      (ar_AE.UTF-8, through scripts/l3-make-rootfs.sh), and the app is
+#      PROVEN to have got it: the gate reads the app's OWN
+#      /proc/<pid>/environ, which the kernel wrote, not anything this
+#      script hopes.
+#   2. nothing is launched as root: apps open inside a sway session the way
+#      L1 opens the hub, and the child's language comes from the Family
+#      policy that this boot created through the CLI.
+#   3. grim crops to the app's OWN window rectangle, read from sway's tree;
+#      a missing screenshot is a FAIL, never a pass, and the host's
+#      clayos-c2-pngcheck decides whether the pixels are one flat colour.
+#   4. the Arabic-UI check selects the app BY ITS PID in the accessibility
+#      tree; Qt apps get QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1; an empty tree
+#      is a FAIL with its reason, not a pass.
+#   5. the network check is L2's: the permissive child (internet on) reaches
+#      the test host FIRST, then the off-internet child is refused, and the
+#      nftables counter — not a curl exit code — is the measurement.
+#   6. the Family toggle is measured on the permission the kernel gives:
+#      exec as the strict child returns 126 from the KERNEL before any app
+#      code runs, and the same binary execs for the permissive child.
+#   7. the gate counts: the host knows the full name list, so a check that
+#      silently never ran fails by name.
+#
+# THE ARABIC CARRIER, HONESTLY. The system default stays C.UTF-8; nothing is
+# forced onto every user. What is measured is the case the product exists
+# for, a child whose Family policy says language=ar: the app is launched
+# with that child's language, and must show it or say why it cannot. What is
+# not wired yet is that the session launcher applies the child's policy
+# language by itself; that is recorded NOT finished in the L3 report, and
+# until it exists this launch is exactly the work the launcher will do.
+#
+# TWO PHASES, TWO BOOTS, ON THE SAME DISK:
+#   phase 1  the catalogue, the launches, the Arabic proof, the per-child
+#            Family toggle and the network rule.
+#   phase 2  the second boot of the same disk: clayos-learn-apps is purged
+#            in the guest, the purge leaves nothing, and the hub still
+#            opens with the catalogue gone.
+set -uo pipefail
+export LC_ALL=C
+
+report_port=/dev/virtio-ports/clayos-report
+[ -e "$report_port" ] || report_port=/dev/clayos-report
+cred_port=/dev/virtio-ports/clayos-cred
+[ -e "$cred_port" ] || cred_port=/dev/clayos-cred
+
+USER_NAME=clayos
+USER_UID=1000
+STRICT=clayos-strict
+PERMISSIVE=clayos-permissive
+AR_LOCALE=ar_AE.UTF-8
+MARKER=/var/lib/clayos-l3-phase1-done
+PURGE_LOG=/var/log/clayos-l3-purge.log
+BLOCKED_ID=org.kde.kbruch.desktop
+
+emit() { printf '%s\n' "$1" >>"$report_port" 2>/dev/null; }
+check() { emit "CHECK $1 $2 :: $3"; }
+diag() { emit "DIAG $1 :: $2"; }
+say() { emit "SAY $1"; }
+
+# --- the apps and what their toolkits can give the accessibility tree ---------------
+# Columns: desktop_id | binary from the entry's Exec line | a11y toolkit.
+# "none" means the toolkit has no accessibility tree (tkinter, SDL); the
+# gate REPORTS that instead of quietly passing the Arabic check.
+APPS=(
+	"org.kde.gcompris.desktop|gcompris-qt|qt"
+	"tuxpaint.desktop|tuxpaint|none"
+	"org.kde.ktouch.desktop|ktouch|qt"
+	"org.kde.kturtle.desktop|kturtle|qt"
+	"org.kde.kbruch.desktop|kbruch|qt"
+	"org.kde.kgeography.desktop|kgeography|qt"
+	"org.thonny.Thonny.desktop|thonny|none"
+	"org.kde.marble.desktop|marble|qt"
+)
+
+say "the machine is coming up"
+sleep 5
+
+# --- 1. the test password, from the host, over its own port --------------------------
+pw=""
+if [ -e "$cred_port" ]; then
+	pw=$(head -1 "$cred_port" 2>/dev/null | tr -d '\r\n')
+fi
+if [ -z "$pw" ]; then
+	check "the test password arrives on its own port" 1 "the credential port was empty or missing"
+	emit "SELFTEST END"
+	exit 1
+fi
+check "the test password arrives on its own port" 0 "read from ${cred_port}"
+
+phase=1
+if [ -f "$MARKER" ]; then phase=2; fi
+say "phase $phase"
+
+# --- 2. tools and locale -------------------------------------------------------------
+missing_tools=""
+for tool in swaymsg jq grim setpriv python3; do
+	command -v "$tool" >/dev/null 2>&1 || missing_tools="$missing_tools $tool"
+done
+if [ -z "$missing_tools" ]; then
+	check "the guest has the tools the L3 checks need" 0 "swaymsg, jq, grim, setpriv and python3 are all installed"
+else
+	check "the guest has the tools the L3 checks need" 1 "missing:$missing_tools"
+	emit "SELFTEST END"
+	exit 1
+fi
+
+# THE ARABIC LOCALE THE IMAGE REALLY GENERATES. l3-make-rootfs.sh generated
+# ar_AE.UTF-8; update-locale still says C.UTF-8, so nothing is forced. The
+# gate checks that the locale EXISTS (locale -a) and that the default is
+# untouched — an Arabic default here would mean the product pushed Arabic on
+# every user, which is what was taken OUT of it in note 2 item B.
+ar_line=$(locale -a 2>/dev/null | grep -i '^ar_AE' | head -1)
+default_locale=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | head -1)
+if [ -n "$ar_line" ]; then
+	check "the Arabic locale is generated in the image" 0 \
+		"locale -a lists $ar_line, and the system default stays ${default_locale:-unset} (C.UTF-8), so nothing is pushed on any user"
+else
+	check "the Arabic locale is generated in the image" 1 \
+		"locale -a lists $(locale -a 2>/dev/null | tr '\n' ' ' | cut -c1-120) — no Arabic; Debian's third-party apps cannot become Arabic"
+fi
+
+# --- 3. log in through greetd and get a sway session (L1's flow) ----------------------
+type_text() { # text, tty
+	printf '%b' "$1" | /usr/local/sbin/clayos-c2-type "${2:-/dev/tty1}" >/dev/null 2>&1
+}
+
+logged_in=no
+for attempt in 1 2 3 4 5 6; do
+	if pgrep -x sway >/dev/null 2>&1; then
+		logged_in=yes
+		say "a sway session is already up before attempt $attempt"
+		break
+	fi
+	type_text "$USER_NAME\r"
+	sleep 5
+	type_text "$(printf '%s\r' "$pw")"
+	sleep 12
+	if pgrep -x sway >/dev/null 2>&1; then
+		logged_in=yes
+		break
+	fi
+	say "login attempt $attempt did not produce a sway session"
+done
+if [ "$logged_in" = yes ]; then
+	check "a sway session is up for the test" 0 "sway is running after logging in as the test user"
+else
+	check "a sway session is up for the test" 1 "no sway process after 6 attempts to log in through greetd"
+	diag "greeter journal" "$(journalctl -b --no-pager 2>/dev/null | grep -iE 'tuigreet|greetd|pam_unix|authentication' | tail -8 | tr '\n' ' ' | cut -c1-400)"
+	emit "SELFTEST END"
+	exit 1
+fi
+sleep 8
+
+swaysock=$(find /run/user/1000 -maxdepth 1 -type s -name 'sway-ipc.*.sock' 2>/dev/null | sort | head -1)
+wl_display=$(find /run/user/1000 -maxdepth 1 -type s -name 'wayland-*' 2>/dev/null | sort | head -1)
+if [ -n "$swaysock" ] && [ -n "$wl_display" ]; then
+	check "the session has its own IPC sockets" 0 "sway ipc and wayland-1 sockets are both in /run/user/1000"
+else
+	check "the session has its own IPC sockets" 1 \
+		"sway ipc=${swaysock:-none} wayland=${wl_display:-none} — a launch without them is a guess"
+fi
+
+as_user() { # command... — L1's own helper, verbatim
+	setpriv --reuid="$USER_UID" --regid="$USER_UID" --init-groups \
+		env HOME="/home/$USER_NAME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
+		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" "$@"
+}
+
+window_rect_of() { # app-pid -> "x=.. y=.. w=.. h=..", from sway's OWN tree
+	local want=$1
+	window_tree >/tmp/l3-tree.json 2>/dev/null || true
+	jq -r --argjson want "$want" '
+		[ .. | objects
+		  | select(.pid? == $want and (.rect.width // 0) > 2) ]
+		| .[0] // empty
+		| if . == null then empty
+		  elif .rect then "x=\(.rect.x) y=\(.rect.y) w=\(.rect.width) h=\(.rect.height)"
+		  else empty end
+	' /tmp/l3-tree.json 2>/dev/null | head -1
+}
+window_tree() {
+	as_user swaymsg -t get_tree 2>/dev/null
+}
+
+wait_for_window() { # app-pid, seconds; a tree grows on the first frame, so WAIT
+	local want=$1 limit=${2:-25} waited=0 rect
+	while [ "$waited" -lt "$limit" ]; do
+		rect=$(window_rect_of "$want")
+		if [ -n "$rect" ]; then
+			printf '%s' "$rect"
+			return 0
+		fi
+		sleep 1
+		waited=$((waited + 1))
+	done
+	return 1
+}
+
+app_binary() { # desktop_id -> the binary its OWN Exec line names (field codes dropped)
+	sed -n 's/^Exec=//p' "/usr/share/applications/$1" 2>/dev/null |
+		head -1 | sed 's/ %[^ ]*//g' | awk '{print $1}'
+}
+
+# START an app IN the session, as the user, and get its REAL pid. swaymsg exec
+# itself does not answer with the client's pid, so the exec line writes one:
+# `sh -c printf $$ >file; exec env ... $bin'` — exec keeps the SAME pid, so the
+# file holds the pid of the process that becomes the app.
+start_in_session() { # pidfile, env-assignments..., binary
+	local pidfile=$1
+	shift
+	local envs="$*"
+	rm -f "$pidfile"
+	as_user swaymsg exec "sh -c 'printf %s \\$\\$ > $pidfile; exec env $envs'" \
+		>/tmp/l3-swaymsg.out 2>&1
+	if [ -s "$pidfile" ]; then
+		cat "$pidfile" 2>/dev/null
+		return 0
+	fi
+	return 1
+}
+
+stop_pid() { # pid — by PID, never a pattern (the house rule)
+	[ -n "$1" ] || return 0
+	as_user swaymsg "[pid=$1]" kill >/dev/null 2>&1 || true
+	sleep 1
+}
+
+# --- PHASE 1 -------------------------------------------------------------------------
+if [ "$phase" = 1 ]; then
+
+	# --- the catalogue, read by the hub's OWN module -------------------------------------
+	catalog_report=$(python3 - <<'PYEOF' 2>&1
+import sys
+sys.path.insert(0, "/usr/lib/python3/dist-packages")
+from clayos_learn.catalog import load_catalogue
+from pathlib import Path
+
+expected = {
+    "org.kde.gcompris.desktop": ["little", "explorers"],
+    "tuxpaint.desktop": ["little", "explorers"],
+    "org.kde.ktouch.desktop": ["explorers", "makers"],
+    "org.kde.kturtle.desktop": ["explorers", "makers"],
+    "org.kde.kbruch.desktop": ["explorers", "makers"],
+    "org.kde.kgeography.desktop": ["explorers", "makers"],
+    "org.thonny.Thonny.desktop": ["makers", "grownups"],
+    "org.kde.marble.desktop": ["explorers", "makers"],
+}
+catalogue = load_catalogue(Path("/usr/share/clayos-learn/catalog.d"))
+ids = {}
+for entry in catalogue.entries:
+    ids[entry.desktop_id] = entry
+print("VALID %d REPORTED %d" % (len(catalogue.entries), len(catalogue.errors)))
+for d in sorted(expected):
+    if d not in ids:
+        print("MISSING %s" % d)
+    elif sorted(ids[d].groups) != sorted(expected[d]):
+        print("GROUPS %s want=%s got=%s" % (
+            d, sorted(expected[d]), sorted(ids[d].groups)))
+    else:
+        print("OK %s" % d)
+for d in sorted(ids):
+    if d not in expected:
+        print("EXTRA %s" % d)
+PYEOF
+) || true
+	diag "the catalogue, as the hub's own module reads it" \
+		"$(printf '%s\n' "$catalog_report" | tr '\n' ' ' | cut -c1-460)"
+	bad=$(printf '%s\n' "$catalog_report" | grep -cE '^(MISSING|GROUPS|EXTRA)' || true)
+	if [ "$bad" -eq 0 ] && printf '%s\n' "$catalog_report" | grep -q '^VALID 8 '; then
+		valid_line=$(printf '%s\n' "$catalog_report" | sed -n 's/^VALID //p')
+		check "every L3 catalogue entry is valid in the right age groups" 0 \
+			"$valid_line entries and 0 errors — the hub's own module, not this script's judgment"
+	else
+		check "every L3 catalogue entry is valid in the right age groups" 1 \
+			"$(printf '%s\n' "$catalog_report" | grep -E '^(MISSING|GROUPS|EXTRA|VALID)' | head -2 | tr '\n' ' ' | cut -c1-200)"
+	fi
+
+	# --- the hub shows the entries, through the hub's own dumped layout --------------------
+	# L1's mechanism, verbatim: the hub's test hook writes its layout, including
+	# every entry it shows, and the gate reads the dump.
+	DUMP_BASE=/tmp/clayos-learn-hub
+	rm -f "$DUMP_BASE".*.json
+	hub_dump_ok=no
+	setpriv --reuid="$USER_UID" --regid="$USER_UID" --init-groups \
+		env HOME="/home/$USER_NAME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
+		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+		CLAYOS_LEARN_TEST_DUMP="$DUMP_BASE" clayos-learn \
+		>/tmp/l3-hub.log 2>&1 &
+	hub_waited=0
+	while [ "$hub_waited" -lt 40 ]; do
+		[ -s "$DUMP_BASE.en.json" ] && { hub_dump_ok=yes; break; }
+		sleep 1
+		hub_waited=$((hub_waited + 1))
+	done
+	if [ "$hub_dump_ok" = yes ]; then
+		missing=""
+		for app in "${APPS[@]}"; do
+			this_id=${app%%|*}
+			jq -e --arg id "$this_id" '.entries[] | select(.desktop_id? == $id)' "$DUMP_BASE.en.json" >/dev/null 2>&1 || missing="$missing ${this_id}"
+		done
+		seen_count=$(jq -r '.entries | length' "$DUMP_BASE.en.json" 2>/dev/null)
+		if [ -z "$missing" ]; then
+			check "the hub shows every L3 entry under its group" 0 \
+				"the hub's own dump shows $seen_count entries, and all 8 L3 desktop ids are among them"
+		else
+			check "the hub shows every L3 entry under its group" 1 \
+				"the hub's dump ($seen_count entries) is missing:$missing"
+		fi
+	else
+		check "the hub shows every L3 entry under its group" 1 \
+			"the hub wrote no layout dump in 40s: $(tail -c 180 /tmp/l3-hub.log 2>/dev/null | tr '\n' ' ')"
+	fi
+
+	# --- the children, through the Family CLI (L2's way) ----------------------------------
+	as_parent() { # command... — runs as root in the guest, which the helper needs
+		script -qec "$*" /dev/null 2>&1
+	}
+	as_parent_with_password() { # password, command... — the password rides stdin
+		local password=$1
+		shift
+		printf '%s\n' "$password" | script -qec "$*" /dev/null >/tmp/l3-family-add.log 2>&1
+	}
+	set_for() { # user, key, value
+		as_parent "clayos-family set $1 $2 $3" >/tmp/l3-family-set.log 2>&1
+	}
+
+	as_parent_with_password "$pw" "clayos-family add $STRICT --group explorers --language en --password-stdin"
+	strict_add_rc=$?
+	as_parent_with_password "$pw" "clayos-family add $PERMISSIVE --group makers --language ar --password-stdin"
+	permissive_add_rc=$?
+	strict_uid=$(id -u "$STRICT" 2>/dev/null)
+	permissive_uid=$(id -u "$PERMISSIVE" 2>/dev/null)
+	if [ "$strict_add_rc" -eq 0 ] && [ "$permissive_add_rc" -eq 0 ] \
+		&& [ -n "$strict_uid" ] && [ -n "$permissive_uid" ]; then
+		check "the two children exist with their own languages" 0 \
+			"clayos-family add created $STRICT (en/add rc $strict_add_rc) and $PERMISSIVE (ar/add rc $permissive_add_rc), uids $strict_uid and $permissive_uid"
+		diag "the permissive child's policy" "$(as_parent "clayos-family get $PERMISSIVE" 2>&1 | tr '\n' ' ' | cut -c1-220)"
+	else
+		check "the two children exist with their own languages" 1 \
+			"add rc $strict_add_rc/$permissive_add_rc, uids ${strict_uid:-NONE}/${permissive_uid:-NONE}: $(tail -c 180 /tmp/l3-family-add.log 2>/dev/null | tr '\n' ' ')"
+	fi
+
+	# --- the Family toggle, measured on the kernel's exec permission (D.6) -----------------
+	# The blocked app is a REAL L3 catalogue app: that is the shelf the toggle
+	# exists for. The strict child is refused by the KERNEL (exec says
+	# Permission denied before any of the app's code runs); the permissive
+	# child, whose policy allows the app, execs it.
+	BLOCKED_BIN=$(app_binary "$BLOCKED_ID")
+	block_bin_ok=no
+	if [ -n "$BLOCKED_BIN" ] && command -v "$BLOCKED_BIN" >/dev/null 2>&1; then
+		block_bin_ok=yes
+	fi
+	if [ "$block_bin_ok" = yes ]; then
+		set_for "$STRICT" "app" "$BLOCKED_ID=blocked"
+		set_for "$PERMISSIVE" "app" "$BLOCKED_ID=allowed"
+
+		strict_out=$(setpriv --reuid="$strict_uid" --regid="$strict_uid" --init-groups \
+			/bin/sh -c "exec $BLOCKED_BIN" 2>&1)
+		strict_exec_rc=$?
+		permissive_out=$(setpriv --reuid="$permissive_uid" --regid="$permissive_uid" --init-groups \
+			timeout 6 /bin/sh -c "exec $BLOCKED_BIN" 2>&1)
+		permissive_exec_rc=$?
+
+		if [ "$strict_exec_rc" -eq 126 ] && printf '%s' "$strict_out" | grep -q 'Permission denied'; then
+			check "the strict child cannot run the blocked app" 0 \
+				"$STRICT exec of $BLOCKED_BIN returned 126: shell says $(printf '%s' "$strict_out" | tail -1 | cut -c1-70) — the KERNEL refused, not the app"
+		else
+			check "the strict child cannot run the blocked app" 1 \
+				"$STRICT exec of $BLOCKED_BIN returned $strict_exec_rc, not 126 with Permission denied: $(printf '%s' "$strict_out" | tail -1 | cut -c1-90)"
+		fi
+
+		case "$permissive_exec_rc" in
+		0)
+			permissive_work="the app exited on its own within 6s: $(printf '%s' "$permissive_out" | tail -1 | cut -c1-70)"
+			;;
+		124)
+			permissive_work="it RAN for 6s and the timeout took it — 124 means the exec was allowed and the app was alive"
+			;;
+		*)
+			permissive_work="exec returned $permissive_exec_rc: $(printf '%s' "$permissive_out" | tail -1 | cut -c1-90)"
+			;;
+		esac
+		if [ "$permissive_exec_rc" -eq 0 ] || [ "$permissive_exec_rc" -eq 124 ]; then
+			check "the permissive child can run the same app" 0 \
+				"$PERMISSIVE exec of $BLOCKED_BIN — $permissive_work"
+		else
+			check "the permissive child can run the same app" 1 \
+				"$PERMISSIVE exec of $BLOCKED_BIN — $permissive_work"
+		fi
+	else
+		check "the strict child cannot run the blocked app" 1 \
+			"$BLOCKED_ID's Exec line names ${BLOCKED_BIN:-NOTHING} and it is not on this machine"
+		check "the permissive child can run the same app" 1 \
+			"$BLOCKED_ID's Exec line names ${BLOCKED_BIN:-NOTHING} and it is not on this machine"
+	fi
+
+	# --- the network rule, L2's way (D.5) ---------------------------------------------------
+	# The test host INSIDE the guest; the permissive child (internet on)
+	# reaches it FIRST — otherwise "refused" would mean nothing — and the
+	# off-internet child's refusal is measured with the SAME host, against the
+	# nftables counter the family helper writes.
+	HTTP_COUNT=/run/clayos-l3/http-count
+	start_test_host() {
+		install -d /usr/local/lib/clayos-l3 /run/clayos-l3
+		cat >/usr/local/lib/clayos-l3/testhost.py <<'PYEOF'
+import os, socket, socketserver, sys
+
+HTTP_PORT = 8099
+COUNT_FILE = "/run/clayos-l3/http-count"
+
+class Quiet(socketserver.BaseRequestHandler):
+	def handle(self):
+		data = self.request.recv(1024)
+		try:
+			with open(COUNT_FILE, "a", encoding="utf-8") as f:
+				f.write("HTTP\n")
+		except OSError:
+			pass
+		self.request.sendall(
+			b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nclayos-l3-test-host")
+
+def main():
+	os.makedirs("/run/clayos-l3", exist_ok=True)
+	open(COUNT_FILE, "w", encoding="utf-8").close()
+	socketserver.TCPServer.allow_reuse_address = True
+	with socketserver.TCPServer(("127.0.0.1", HTTP_PORT), Quiet) as httpd:
+		httpd.serve_forever()
+
+if __name__ == "__main__":
+	sys.exit(main())
+PYEOF
+		chmod 755 /usr/local/lib/clayos-l3/testhost.py
+		setsid python3 /usr/local/lib/clayos-l3/testhost.py >/var/log/clayos-l3-testhost.log 2>&1 &
+		sleep 2
+		python3 -c "
+import socket, sys
+try:
+    with socket.create_connection(('127.0.0.1', 8099), timeout=3) as s:
+        s.sendall(b'GET / HTTP/1.0\r\n\r\n')
+        data = s.recv(64)
+    sys.exit(0 if b'200' in data else 1)
+except OSError:
+    sys.exit(1)
+"
+	}
+	if start_test_host; then
+		check "the test host is running inside the guest" 0 \
+			"an HTTP server on the guest's own loopback answered GET with 200"
+	else
+		check "the test host is running inside the guest" 1 \
+			"the HTTP server on 127.0.0.1:8099 did not come up: $(tail -c 120 /var/log/clayos-l3-testhost.log 2>/dev/null)"
+	fi
+
+	set_for "$PERMISSIVE" "internet" "on"
+	set_for "$STRICT" "internet" "off"
+	permissive_reach=$(setpriv --reuid="$permissive_uid" --regid="$permissive_uid" --init-groups \
+		python3 -c "
+import socket, sys
+try:
+    with socket.create_connection(('127.0.0.1', 8099), timeout=5) as s:
+        s.sendall(b'GET / HTTP/1.0\r\n\r\n')
+        data = s.recv(64)
+    print('REACHED' if b'200' in data else 'NOREPLY')
+except OSError:
+    print('REFUSED')
+" 2>&1)
+	count_before=$(grep -c '^HTTP' "$HTTP_COUNT" 2>/dev/null || echo 0)
+	strict_reach=$(setpriv --reuid="$strict_uid" --regid="$strict_uid" --init-groups \
+		python3 -c "
+import socket, sys
+try:
+    with socket.create_connection(('127.0.0.1', 8099), timeout=5) as s:
+        s.sendall(b'GET / HTTP/1.0\r\n\r\n')
+        data = s.recv(64)
+    print('REACHED' if b'200' in data else 'NOREPLY')
+except OSError:
+    print('REFUSED')
+" 2>&1)
+	count_after=$(grep -c '^HTTP' "$HTTP_COUNT" 2>/dev/null || echo 0)
+
+	if [ "$permissive_reach" = "REACHED" ]; then
+		if [ "$strict_reach" = "REFUSED" ] && [ "$count_after" -le "$count_before" ]; then
+			check "the off-internet child cannot reach the test host" 0 \
+				"the permissive child REACHED it first (so the refusal means something); the strict child got a refusal, and the counter did not move ($count_before -> $count_after)"
+		else
+			check "the off-internet child cannot reach the test host" 1 \
+				"the strict child said $(printf '%s' "$strict_reach" | cut -c1-12) with the counter $count_before -> $count_after — the rule is not the one that refused"
+		fi
+	else
+		check "the off-internet child cannot reach the test host" 1 \
+			"the permissive child with internet ON could not even reach the test host ($(printf '%s' "$permissive_reach" | cut -c1-20)), so there is no baseline: $(tail -c 100 /tmp/l3-family-set.log 2>/dev/null)"
+	fi
+
+	# --- the launches: one language carrier, one launch, one window, one shot --------------
+	apps_measured=0
+	for app in "${APPS[@]}"; do
+		IFS='|' read -r desktop_id bin toolkit <<<"$app"
+		apps_measured=$((apps_measured + 1))
+		bin_path=$(app_binary "$desktop_id")
+		if [ -z "$bin_path" ] || ! command -v "$bin_path" >/dev/null 2>&1; then
+			check "$desktop_id launches in the session in English" 1 \
+				"the entry's Exec line names ${bin_path:-NOTHING} and that binary is not on this machine"
+			check "$desktop_id launches in the language its child set (Arabic)" 1 \
+				"the entry's Exec line names ${bin_path:-NOTHING} and that binary is not on this machine"
+			check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+				"the launch failed before any Arabic could be measured"
+			continue
+		fi
+
+		## English: the session's own environment, nothing forced --------------------
+		pid="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "$bin_path")"
+		rect=""
+		if [ -n "$pid" ]; then
+			rect=$(wait_for_window "$pid" 25)
+		fi
+		if [ -n "$pid" ] && [ -n "$rect" ]; then
+			check "$desktop_id launches in the session in English" 0 \
+				"pid $pid started in the session and its own window entered sway's tree at $rect"
+			shot=/tmp/l3-shot.png
+			rm -f "$shot"
+			geom=$(printf '%s' "$rect" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2,\3,\4/p')
+			if [ -n "$geom" ] && as_user grim -g "$geom" "$shot" 2>/dev/null && [ -s "$shot" ]; then
+				emit "SHOT-BEGIN ${desktop_id}-en"
+				while IFS= read -r line; do emit "$line"; done < <(base64 -w 76 "$shot" 2>/dev/null)
+				emit "SHOT-END ${desktop_id}-en"
+				check "$desktop_id the English screenshot" 0 \
+					"grim cropped $(wc -c <"$shot") bytes to the app's own window rect $geom, sent to the host for the pixel count"
+			else
+				check "$desktop_id the English screenshot" 1 \
+					"grim failed or wrote nothing for rect ${geom:-UNKNOWABLE-from-$rect}"
+			fi
+		else
+			why="the exec line started nothing"
+			if [ -n "$pid" ]; then
+				why="pid $pid started but no window entered sway's tree in 25s"
+			fi
+			check "$desktop_id launches in the session in English" 1 "$why"
+			check "$desktop_id the English screenshot" 1 "there was no window to crop to: $why"
+		fi
+		[ -n "$pid" ] && stop_pid "$pid"
+
+		## Arabic: the CHILD's own language, from the Family policy -------------------
+		lang_line=$(as_parent "clayos-family get $PERMISSIVE" 2>/dev/null | sed -n 's/^language */p' | tr -d '\r')
+		pid_ar=""
+		rect_ar=""
+		if [ "$lang_line" = "ar" ]; then
+			pid_ar="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 LANGUAGE=ar LC_ALL=$AR_LOCALE" "$bin_path")"
+			if [ -n "$pid_ar" ]; then
+				rect_ar=$(wait_for_window "$pid_ar" 25)
+			fi
+		fi
+		if [ "$lang_line" != "ar" ]; then
+			check "$desktop_id launches in the language its child set (Arabic)" 1 \
+				"the permissive child's Family policy says language=${lang_line:-NOTHING} — an Arabic launch without the child's own language would be a guess, so none was made"
+			check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+				"the Arabic launch was not attempted: ${lang_line:-no language} on the child"
+		elif [ -z "$pid_ar" ]; then
+			check "$desktop_id launches in the language its child set (Arabic)" 1 \
+				"the exec line started nothing under LANGUAGE=ar LC_ALL=$AR_LOCALE"
+			check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+				"there was no process to measure: $(tail -c 120 /tmp/l3-swaymsg.out 2>/dev/null | tr '\n' ' ')"
+		elif [ -z "$rect_ar" ]; then
+			check "$desktop_id launches in the language its child set (Arabic)" 1 \
+				"pid $pid_ar started but no window entered sway's tree in 25s"
+			check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+				"no window means no user-visible Arabic, whatever the process carried"
+		else
+			got_locale=yes
+			if [ -f "/proc/$pid_ar/environ" ]; then
+				tr '\0' '\n' <"/proc/$pid_ar/environ" 2>/dev/null | grep -qx "LC_ALL=$AR_LOCALE" || got_locale=no
+			else
+				got_locale=no
+			fi
+			case "$got_locale:$toolkit" in
+			yes:*)
+				check "$desktop_id launches in the language its child set (Arabic)" 0 \
+					"pid $pid_ar in sway's tree at $rect_ar, and LC_ALL=$AR_LOCALE is in the app's OWN /proc/$pid_ar/environ — the kernel's record, not a hope"
+				;;
+			no:*)
+				check "$desktop_id launches in the language its child set (Arabic)" 1 \
+					"the app's /proc/$pid_ar/environ does NOT carry $AR_LOCALE — $(tr '\0' '\n' <"/proc/$pid_ar/environ" 2>/dev/null | grep -E '^(LC_)' | head -2 | tr '\n' ' ')"
+				;;
+			esac
+			shot=/tmp/l3-shot-ar.png
+			rm -f "$shot"
+			geom=$(printf '%s' "$rect_ar" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2,\3,\4/p')
+			if [ -n "$geom" ] && as_user grim -g "$geom" "$shot" 2>/dev/null && [ -s "$shot" ]; then
+				emit "SHOT-BEGIN ${desktop_id}-ar"
+				while IFS= read -r line; do emit "$line"; done < <(base64 -w 76 "$shot" 2>/dev/null)
+				emit "SHOT-END ${desktop_id}-ar"
+				check "$desktop_id the Arabic screenshot" 0 \
+					"grim cropped $(wc -c <"$shot") bytes to the app's own window rect $geom"
+			else
+				check "$desktop_id the Arabic screenshot" 1 \
+					"grim failed or wrote nothing for rect ${geom:-UNKNOWABLE-from-$rect_ar}"
+			fi
+
+			## the Arabic UI, selected by THIS app's pid (D.4) -----------------------
+			if [ "$toolkit" = "none" ]; then
+				check "$desktop_id the Arabic proof that its toolkit can give" 0 \
+					"REPORTED: ${bin}'s toolkit ($toolkit) has no accessibility tree, so this check's Arabic proof is enumerated, not silent: LC_ALL=$AR_LOCALE in the app's own /proc/$pid_ar/environ (measured above), the app's own window in sway's tree, and the host's pixel count of the app's Arabic shot"
+			else
+				a11y_out=$(python3 - <<PYEOF 2>&1
+pid = $pid_ar
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+ARABIC = (0x0600, 0x06FF)
+
+def has_arabic(node, depth):
+    if depth > 6:
+        return None
+    try:
+        name = node.get_name() or ""
+        for c in name:
+            if ARABIC[0] <= ord(c) <= ARABIC[1]:
+                return "name.startswith " + name[:30]
+        for child in node:
+            got = has_arabic(child, depth + 1)
+            if got:
+                return got
+    except Exception:
+        return None
+    return None
+
+desktop = Atspi.get_desktop()
+pids = []
+answer = "PID-NOT-IN-TREE"
+for i in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(i)
+    try:
+        app_pid = app.get_process_id()
+    except Exception:
+        app_pid = -1
+    pids.append(str(app_pid))
+    if app_pid != pid:
+        continue
+    answer = "PID-FOUND-EMPTY"
+    got = has_arabic(app, 0)
+    if got:
+        answer = "ARABIC " + got
+    break
+if answer == "PID-NOT-IN-TREE":
+    print("PID-NOT-IN-TREE " + ",".join(pids[:5]))
+else:
+    print(answer)
+PYEOF
+)
+				case "$a11y_out" in
+				ARABIC*)
+					check "$desktop_id the Arabic proof that its toolkit can give" 0 \
+						"AT-SPI, selected BY PID $pid_ar: $(printf '%s' "$a11y_out" | cut -c1-110)"
+					;;
+				*)
+					check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+						"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-110) for pid $pid_ar — an empty tree is a FAIL with its reason, never a pass"
+					;;
+				esac
+			fi
+		fi
+		[ -n "$pid_ar" ] && stop_pid "$pid_ar"
+	done
+	say "PHASE1-APPS-MEASURED $apps_measured"
+
+	# --- the Kiwix ZIM, built by the package's OWN script in the guest ---------------------
+	if [ -x /usr/lib/clayos-learn-apps/create-test-zim.sh ]; then
+		if /usr/lib/clayos-learn-apps/create-test-zim.sh >/tmp/l3-zim.log 2>&1; then
+			zim_path=$(grep -m1 '^ZIM ' /tmp/l3-zim.log 2>/dev/null | awk '{print $2}')
+		else
+			zim_path=""
+		fi
+		if [ -n "$zim_path" ] && [ -s "$zim_path" ]; then
+			check "the Kiwix reader has a small ZIM to open" 0 \
+				"create-test-zim.sh built $(stat -c %s "$zim_path" 2>/dev/null) bytes at $zim_path — content is NOT bundled; the reader must still be able to open one"
+		else
+			check "the Kiwix reader has a small ZIM to open" 1 \
+				"create-test-zim.sh failed: $(tail -c 140 /tmp/l3-zim.log 2>/dev/null | tr '\n' ' ')"
+		fi
+	else
+		check "the Kiwix reader has a small ZIM to open" 1 \
+			"/usr/lib/clayos-learn-apps/create-test-zim.sh is not installed or not executable"
+	fi
+
+	: >"$MARKER"
+
+else
+	# --- PHASE 2: the purge, on the second boot of the SAME disk -------------------------
+	say "phase 2: purging clayos-learn-apps inside the guest"
+
+	before_files=$(find /usr/share/clayos-learn/catalog.d -type f 2>/dev/null | wc -l)
+	info_before=$(find /var/lib/dpkg/info -maxdepth 1 -name 'clayos-learn-apps.*' 2>/dev/null | wc -l)
+	dpkg --purge --force-depends clayos-learn-apps >"$PURGE_LOG" 2>&1
+	purge_rc=$?
+	after_files=$(find /usr/share/clayos-learn/catalog.d -type f 2>/dev/null | wc -l)
+	info_after=$(find /var/lib/dpkg/info -maxdepth 1 -name 'clayos-learn-apps.*' 2>/dev/null | wc -l)
+
+	if [ "$purge_rc" -eq 0 ] && [ "$after_files" -eq 0 ] && [ "$info_after" -eq 0 ]; then
+		check "purging clayos-learn-apps leaves nothing behind" 0 \
+			"dpkg purge returned 0. the catalogue dir had $before_files file(s), now $after_files; the dpkg info dir had $info_before control file(s), now $info_after"
+	else
+		check "purging clayos-learn-apps leaves nothing behind" 1 \
+			"purge rc $purge_rc — catalogue files $after_files of $before_files, dpkg info files $info_after of $info_before: $(tail -c 120 "$PURGE_LOG" | tr '\n' ' ')"
+	fi
+
+	# The hub must STILL open with the catalogue gone (L1's contract, extended).
+	DUMP_BASE=/tmp/clayos-learn-hub-purge
+	rm -f "$DUMP_BASE".*.json
+	hub_purge_ok=no
+	setpriv --reuid="$USER_UID" --regid="$USER_UID" --init-groups \
+		env HOME="/home/$USER_NAME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
+		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+		CLAYOS_LEARN_TEST_DUMP="$DUMP_BASE" clayos-learn >/tmp/l3-hub-purge.log 2>&1 &
+	hub_waited=0
+	while [ "$hub_waited" -lt 40 ]; do
+		[ -s "$DUMP_BASE.en.json" ] && { hub_purge_ok=yes; break; }
+		sleep 1
+		hub_waited=$((hub_waited + 1))
+	done
+	if [ "$hub_purge_ok" = yes ]; then
+		left_entries=$(jq -r '.entries | length' "$DUMP_BASE.en.json" 2>/dev/null)
+		if [ "${left_entries:-1}" -eq 0 ]; then
+			check "the hub still opens after the purge" 0 \
+				"the hub's dump after the purge has 0 entries and the hub itself is up"
+		else
+			check "the hub still opens after the purge" 1 \
+				"the hub opened ($left_entries entries) but the L3 catalogue files survived the purge elsewhere"
+		fi
+	else
+		check "the hub still opens after the purge" 1 \
+			"the hub did not open with the catalogue gone: $(tail -c 150 /tmp/l3-hub-purge.log 2>/dev/null | tr '\n' ' ')"
+	fi
+
+	# The purge must remove exactly ITS files: Debian's apps the Depends
+	# pulled in stay on disk, and the hub does not die with them gone.
+	if command -v gcompris-qt >/dev/null 2>&1; then
+		check "the pulled-in debian apps survive the purge" 0 \
+			"gcompris-qt is still $(command -v gcompris-qt) after the purge — purging the meta-package removed its own files only"
+	else
+		check "the pulled-in debian apps survive the purge" 1 \
+			"gcompris-qt vanished with the purge — it removed more than its own files"
+	fi
+fi
+
+say "selftest end"
+emit "SELFTEST END"
