@@ -63,7 +63,14 @@ PURGE_LOG=/var/log/clayos-l3-purge.log
 BLOCKED_ID=org.kde.kbruch.desktop
 
 emit() { printf '%s\n' "$1" >>"$report_port" 2>/dev/null; }
-check() { emit "CHECK $1 $2 :: $3"; }
+# THE SAME SHAPE THE SHARED PARSER SPEAKS. c2-parse-report.sh's regex is
+# "^CHECK (PASS|FAIL) " and nothing else (measured on the r3 report: L3's
+# old "CHECK <name> 0 :: ..." shape made the parser answer MISSING for
+# checks that ARE in the file -- "the guest never reported this check" for
+# a reported PASS, which is a wrong-reason FAIL). The name is what follows
+# the verdict word, and a FAIL for a name wins over a PASS, exactly what
+# L1/L2/C2's guest reports emit.
+check() { if [ "$2" -eq 0 ]; then emit "CHECK PASS $1 :: $3"; else emit "CHECK FAIL $1 :: $3"; fi; }
 diag() { emit "DIAG $1 :: $2"; }
 say() { emit "SAY $1"; }
 
