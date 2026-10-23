@@ -118,20 +118,23 @@ fi
 # LANGUAGE=ar, which a real install can give too. A builder that DID
 # generate one (update-locale pushed to ar_*) would be a test-only fixture
 # making the checks pass.
-if grep -q 'update-locale LANG=' "$tmp/build.log" 2>/dev/null \
-	&& [ "$(grep -c 'update-locale LANG=C.UTF-8' "$tmp/build.log")" -eq "$(grep -c 'update-locale LANG=' "$tmp/build.log" || true)" ]; then
+# The build log never shows the update-locale COMMAND (chroot_run does not
+# echo it), so r1-r4 grepped for a line that cannot exist and FAILED whatever
+# the builder did. What the log does show is the builder's own line, read
+# back from the /etc/default/locale it just wrote: "the locale is <LANG>".
+# Every such line must say C.UTF-8, and there must be at least one.
+locale_lines=$(grep -a 'the locale is' "$tmp/build.log" 2>/dev/null | sed 's/.*the locale is *//' | tr -d '\r')
+locale_total=$(printf '%s' "$locale_lines" | grep -c . || true)
+locale_other=$(printf '%s\n' "$locale_lines" | grep -v -x 'C.UTF-8' | grep -c . || true)
+if [ "$locale_total" -ge 1 ] && [ "$locale_other" -eq 0 ]; then
 	report "the builder sets only the C.UTF-8 default" 0 \
-		"every update-locale in the build log says C.UTF-8: $(grep -m1 'update-locale LANG=' "$tmp/build.log" | cut -c1-70)"
-elif ! grep -q 'update-locale LANG=' "$tmp/build.log" 2>/dev/null; then
-	# Case (a), with its OWN message: r1 and r2 printed the "NOT C.UTF-8"
-	# message with nothing after the colon, which named the wrong cause --
-	# the log had NO update-locale line at all (measured: zero matches in
-	# both builds), not a wrong locale.
+		"the builder read back /etc/default/locale $locale_total time(s), and every time it said LANG=C.UTF-8"
+elif [ "$locale_total" -eq 0 ]; then
 	report "the builder sets only the C.UTF-8 default" 1 \
-		"the build log has NO update-locale LANG= line at all (the builder's own line says: '$(grep -m1 'the locale is' "$tmp/build.log" | cut -c1-60)')"
+		"the build log has no 'the locale is' line: the builder never read /etc/default/locale back"
 else
 	report "the builder sets only the C.UTF-8 default" 1 \
-		"the build log has an update-locale that is NOT C.UTF-8: $(grep 'update-locale LANG=' "$tmp/build.log" | grep -v C.UTF-8 | head -1 | cut -c1-90)"
+		"the builder read back LANG=$(printf '%s\n' "$locale_lines" | grep -v -x 'C.UTF-8' | head -1 | cut -c1-40) — not C.UTF-8 ($locale_other of $locale_total lines)"
 fi
 
 # --- the boot, one QEMU, the password over its own port --------------------------------
