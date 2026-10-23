@@ -543,99 +543,6 @@ print("MUTATION: the layout dump is created world-readable", file=sys.stderr)
 PYEOF
 		echo "the family app's layout dump is private"
 		;;
-	*)
-		printf 'unknown mutation: %s\n' "$name" >&2
-		return 1
-		;;
-	esac
-}
-
-# --- build the image once --------------------------------------------------------------
-if [ ! -f "$image" ] || [ ! -d "$tree" ]; then
-	printf '=== building the L2 image once for the mutations ===\n'
-	rm -rf "$clone"
-	git clone --quiet --no-hardlinks "$project_root" "$clone" || exit 1
-	dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
-	build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
-	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
-		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-apps packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || exit 1; done && mkdir -p /clayos/build && /clayos/scripts/l2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l2.img" \
-		>"$work_root/l2mutation/build.log" 2>&1; then
-		printf 'the build failed; the mutations cannot run\n'
-		tail -5 "$work_root/l2mutation/build.log"
-		exit 1
-	fi
-	cp "$clone/build/l2.img" "$image"
-	printf 'the image is built\n'
-fi
-
-# --- the boot -------------------------------------------------------------------------
-boot_and_collect() { # out-file, seconds, image-file
-	local out=$1 secs=$2 boot_image=$3
-	local kern initrd
-	kern=$(find "$tree/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sort | head -1)
-	initrd=$(find "$tree/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | sort | head -1)
-	[ -n "$kern" ] && [ -n "$initrd" ] || return 1
-	wait_for_previous_boot
-	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
-		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
-		-kernel "$kern" -initrd "$initrd" \
-		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
-		-chardev "file,id=clayosreport,path=$out" \
-		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
-		-chardev "file,id=clayoscred,path=$work_root/l2mutation/pass" \
-		-device virtserialport,chardev=clayoscred,name=clayos-cred \
-		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
-		-vga none -device virtio-gpu-pci \
-		-drive "file=$boot_image,if=virtio,format=raw" \
-		>"$work_root/l2mutation/console-$(basename "$out").log" 2>&1 &
-	local qpid=$!
-	echo "$qpid" >"$pidfile"
-	wait "$qpid"
-	rm -f "$pidfile"
-	[ -s "$out" ]
-}
-
-# The credential file the guest reads its password from. It is NOT the password of a user:
-# the mutation runs do not need a working login for the checks under test.
-printf 'mutation-run-password\n' >"$work_root/l2mutation/pass"
-
-# THE CHECK THE HOST RUNS ITSELF. The gate's unit tests are HOST checks -- the
-# policy model's fixed sets and the counter's arithmetic -- and no boot can
-# measure them. For a mutation that only the tests can see, the tests are run
-# against the MUTATED tree in the build container, and the check "fails" when
-# the tests fail.
-host_check_failed() { # check-name
-	case "$1" in
-	"the family app's unit tests pass")
-		# The mutated files are in the STAGED TREE; the tests are in the clone,
-		# which is the bind mount, so the mutated tree and the tests meet in
-		# the container. The screen-time loader looks for its program in the
-		# PACKAGE TREE (there is no /usr/libexec in a container), so the
-		# mutated tree is copied OVER the package tree first, and the
-		# originals are put back after. The result's LAST word decides.
-		local out pkg
-		pkg="$clone/packages/clayos-family"
-		cp -a "$pkg/usr/libexec/clayos-family/screentime" \
-			"$tree/usr/libexec/clayos-family/backup-screentime"
-		cp -a "$pkg/usr/lib/python3/dist-packages/clayos_family/policy.py" \
-			"$tree/usr/lib/python3/dist-packages/clayos_family/backup-policy.py"
-		cp -a "$tree/usr/libexec/clayos-family/." "$pkg/usr/libexec/clayos-family/"
-		cp -a "$tree/usr/lib/python3/dist-packages/clayos_family/." \
-			"$pkg/usr/lib/python3/dist-packages/clayos_family/"
-		out=$("$clone/scripts/in-build-env.sh" --root --image "$build_image" \
-			--repo "$clone" -- bash -c \
-			"cd /clayos/packages/clayos-family && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/clayos/packages/clayos-family/usr/lib/python3/dist-packages python3 -m unittest discover -s usr/share/clayos-family/tests -t usr/share/clayos-family/tests" \
-			2>&1 | tail -1)
-		printf '  the host says: %s\n' "$out"
-		mv "$tree/usr/libexec/clayos-family/backup-screentime" \
-			"$pkg/usr/libexec/clayos-family/screentime"
-		mv "$tree/usr/lib/python3/dist-packages/clayos_family/backup-policy.py" \
-			"$pkg/usr/lib/python3/dist-packages/clayos_family/policy.py"
-		case "$out" in
-		FAILED*|ERROR*) return 0 ;;
-		*) return 1 ;;
-		esac
-		;;
 	filtered-ignores-resolver)
 		# The parent's resolver is validated and then never used: the
 		# rules go back to the OLD `redirect to :53`, which sends the
@@ -774,7 +681,103 @@ print("MUTATION: the nfproto drop is written without meta", file=sys.stderr)
 PYEOF
 		echo "the family app's unit tests pass"
 		;;
-	*) return 1 ;;
+	*)
+		printf 'unknown mutation: %s\n' "$name" >&2
+		return 1
+		;;
+	esac
+}
+
+# --- build the image once --------------------------------------------------------------
+if [ ! -f "$image" ] || [ ! -d "$tree" ]; then
+	printf '=== building the L2 image once for the mutations ===\n'
+	rm -rf "$clone"
+	git clone --quiet --no-hardlinks "$project_root" "$clone" || exit 1
+	dockerfile_sha=$(sha256sum "$clone/build-env/Dockerfile" 2>/dev/null | cut -c1-12)
+	build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
+	if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
+		bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-apps packages/clayos-learn-hub packages/clayos-family; do (cd \$p && dpkg-buildpackage -us -uc -b >/dev/null 2>&1) || exit 1; done && mkdir -p /clayos/build && /clayos/scripts/l2-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l2.img" \
+		>"$work_root/l2mutation/build.log" 2>&1; then
+		printf 'the build failed; the mutations cannot run\n'
+		tail -5 "$work_root/l2mutation/build.log"
+		exit 1
+	fi
+	cp "$clone/build/l2.img" "$image"
+	printf 'the image is built\n'
+fi
+
+# --- the boot -------------------------------------------------------------------------
+boot_and_collect() { # out-file, seconds, image-file
+	local out=$1 secs=$2 boot_image=$3
+	local kern initrd
+	kern=$(find "$tree/boot" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sort | head -1)
+	initrd=$(find "$tree/boot" -maxdepth 1 -name 'initrd.img-*' 2>/dev/null | sort | head -1)
+	[ -n "$kern" ] && [ -n "$initrd" ] || return 1
+	wait_for_previous_boot
+	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
+		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
+		-kernel "$kern" -initrd "$initrd" \
+		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
+		-chardev "file,id=clayosreport,path=$out" \
+		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
+		-chardev "file,id=clayoscred,path=$work_root/l2mutation/pass" \
+		-device virtserialport,chardev=clayoscred,name=clayos-cred \
+		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
+		-vga none -device virtio-gpu-pci \
+		-drive "file=$boot_image,if=virtio,format=raw" \
+		>"$work_root/l2mutation/console-$(basename "$out").log" 2>&1 &
+	local qpid=$!
+	echo "$qpid" >"$pidfile"
+	wait "$qpid"
+	rm -f "$pidfile"
+	[ -s "$out" ]
+}
+
+# The credential file the guest reads its password from. It is NOT the password of a user:
+# the mutation runs do not need a working login for the checks under test.
+printf 'mutation-run-password\n' >"$work_root/l2mutation/pass"
+
+# THE CHECK THE HOST RUNS ITSELF. The gate's unit tests are HOST checks -- the
+# policy model's fixed sets and the counter's arithmetic -- and no boot can
+# measure them. For a mutation that only the tests can see, the tests are run
+# against the MUTATED tree in the build container, and the check "fails" when
+# the tests fail.
+host_check_failed() { # check-name
+	case "$1" in
+	"the family app's unit tests pass")
+		# The mutated files are in the STAGED TREE; the tests are in the clone,
+		# which is the bind mount, so the mutated tree and the tests meet in
+		# the container. The screen-time loader looks for its program in the
+		# PACKAGE TREE (there is no /usr/libexec in a container), so the
+		# mutated tree is copied OVER the package tree first, and the
+		# originals are put back after. The result's LAST word decides.
+		local out pkg
+		pkg="$clone/packages/clayos-family"
+		cp -a "$pkg/usr/libexec/clayos-family/screentime" \
+			"$tree/usr/libexec/clayos-family/backup-screentime"
+		cp -a "$pkg/usr/lib/python3/dist-packages/clayos_family/policy.py" \
+			"$tree/usr/lib/python3/dist-packages/clayos_family/backup-policy.py"
+		cp -a "$tree/usr/libexec/clayos-family/." "$pkg/usr/libexec/clayos-family/"
+		cp -a "$tree/usr/lib/python3/dist-packages/clayos_family/." \
+			"$pkg/usr/lib/python3/dist-packages/clayos_family/"
+		out=$("$clone/scripts/in-build-env.sh" --root --image "$build_image" \
+			--repo "$clone" -- bash -c \
+			"cd /clayos/packages/clayos-family && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/clayos/packages/clayos-family/usr/lib/python3/dist-packages python3 -m unittest discover -s usr/share/clayos-family/tests -t usr/share/clayos-family/tests" \
+			2>&1 | tail -1)
+		printf '  the host says: %s\n' "$out"
+		mv "$tree/usr/libexec/clayos-family/backup-screentime" \
+			"$pkg/usr/libexec/clayos-family/screentime"
+		mv "$tree/usr/lib/python3/dist-packages/clayos_family/backup-policy.py" \
+			"$pkg/usr/lib/python3/dist-packages/clayos_family/policy.py"
+		case "$out" in
+		FAILED*|ERROR*) return 0 ;;
+		*) return 1 ;;
+		esac
+		;;
+	*)
+		printf 'unknown check name: %s\n' "$1" >&2
+		return 1
+		;;
 	esac
 }
 
