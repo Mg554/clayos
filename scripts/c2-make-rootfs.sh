@@ -486,7 +486,7 @@ image=${3:?}
 # unless the caller forces CLAYOS_IMAGE_MB. The line below is the run showing
 # its own arithmetic -- measured and chosen, not a remembered default.
 tmb=$(du -sm "$work" | cut -f1)
-mb=$("$here/clayos-image-size.sh" "$work")
+mb=$("$clone/scripts/clayos-image-size.sh" "$work")
 if [ -n "${CLAYOS_IMAGE_MB:-}" ]; then how="forced by CLAYOS_IMAGE_MB"; else how="the rule: tree * 1.2 + 256"; fi
 printf '   measured tree %s MB, image %s MB (%s)\n' "$tmb" "$mb" "$how"
 rm -f "$image"
