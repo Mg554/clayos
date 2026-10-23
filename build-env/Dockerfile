@@ -84,6 +84,14 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   ca-certificates                          https for apt
 #   git                                      dpkg-source 3.0 needs it for every package
 #   xz-utils                                 squashfs/live-build compression
+#   nftables                                 `nft -c` (the CHECK, not the load): the
+#                                             helper's own unit test
+#                                             (test_nft_ruleset.py) hands the ruleset
+#                                             nft_rules_for generates to nft itself at
+#                                             build time, so a syntax error is found in
+#                                             seconds instead of by an hour in QEMU --
+#                                             measured twice now in L2 (the missing
+#                                             commas, then meta nfproto nfproto ipv6).
 #
 # NOT --no-install-recommends by accident: it IS deliberate. Recommends pull in
 # live-build's optional extras, which are only needed when a real ISO is produced in C5,
@@ -114,12 +122,13 @@ RUN set -eux; \
         shellcheck \
         gettext \
         libpam0g-dev \
+        nftables \
         ca-certificates \
         git \
         xz-utils \
     ; \
     rm -rf /var/lib/apt/lists/*; \
-    for tool in gcc dpkg-buildpackage debuild lintian mmdebstrap lb aptly shellcheck fakeroot git msgfmt cc; do \
+    for tool in gcc dpkg-buildpackage debuild lintian mmdebstrap lb aptly shellcheck fakeroot git msgfmt cc nft; do \
         command -v "$tool" >/dev/null || { echo "MISSING TOOL: $tool" >&2; exit 1; }; \
     done
 

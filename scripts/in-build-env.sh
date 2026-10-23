@@ -146,10 +146,19 @@ fi
 
 # THE ONLY DOCKER COMMAND IN THIS PROJECT'S TOOLING. Do not add flags to it without
 # reading the DOCKER SAFETY rules in the C0 brief: no -p, ever; never a non-clayos name.
+#
+# --cap-add=NET_ADMIN, MEASURED: the helper's build-time unit test
+# (test_nft_ruleset.py) runs `nft -c`, and even AS ROOT a container without the
+# capability fails the netlink probe with "cache initialization failed: Operation
+# not permitted" -- nft talks to the kernel's netfilter subsystem for its check
+# too. The capability reaches ONLY the container's own network namespace: no
+# --network host is ever used here, so this does not touch the host's firewall; it
+# lets THE BUILD CONTAINER check the firewall rules it is about to ship.
 docker run --rm \
 	--name "$name" \
 	--memory "$mem" \
 	--cpus "$cpus" \
+	--cap-add=NET_ADMIN \
 	--volume "$repo:/clayos" \
 	--workdir /clayos \
 	"${user_args[@]}" \
