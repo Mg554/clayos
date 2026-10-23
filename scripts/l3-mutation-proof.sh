@@ -32,6 +32,13 @@
 #   firewall-table-empty the nftables rules never applied -> the off-internet
 #                        child reaches the test host, and only the counter
 #                        refusal that measured NOTHING is left
+#   family-language-dropped
+#                        `add --language ar` is ignored -> every Arabic launch
+#                        refuses to guess and fails with the child's language
+#   zim-bundled          a .zim file is in the image -> the Kiwix check says so
+#
+# A mutation is PROVEN only when EVERY check it names fails by name. A check
+# that never reported is not a bite: nothing was measured.
 #
 # usage: l3-mutation-proof.sh [mutation-name ...]
 set -uo pipefail
@@ -60,9 +67,18 @@ build_image=${CLAYOS_BUILD_IMAGE:-clayos-build-env:${dockerfile_sha:-nodigest}}
 # The staged tree of a base image BUILD, untouched, mutated one way at a time.
 # The tree is the CLONE's OWN staged tree: it has /dev/null and friends in it,
 # and only root can create those, which is why it is not copied.
-stage="$work_root/l3mutation/stage"
-if [ ! -d "$stage/build/rootfs/usr/bin" ]; then
-	clone_dir="$work_root/l3mutation/clone"
+# The clone is REUSED only when it is this HEAD's: a second run used to die in
+# `git clone` into the existing directory. A stale one is removed inside the
+# build container, because the staged tree's files belong to the container's root.
+clone_dir="$work_root/l3mutation/clone"
+head_now=$(git -C "$project_root" rev-parse HEAD)
+if [ -d "$clone_dir" ] && [ "$(git -C "$clone_dir" rev-parse HEAD 2>/dev/null)" != "$head_now" ]; then
+	"$clone_dir/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone_dir" -- \
+		rm -rf /clayos/build >/dev/null 2>&1
+	rm -rf "$clone_dir" || { printf 'could not remove the stale clone %s\n' "$clone_dir"; exit 1; }
+fi
+if [ ! -d "$clone_dir/build/rootfs/usr/bin" ]; then
+	rm -rf "$clone_dir"
 	git clone --quiet --no-hardlinks "$project_root" "$clone_dir" 2>/dev/null || exit 1
 	if ! "$clone_dir/scripts/in-build-env.sh" --root --net-admin --image "$build_image" \
 		--repo "$clone_dir" -- \
@@ -71,8 +87,6 @@ if [ ! -d "$stage/build/rootfs/usr/bin" ]; then
 		printf 'the base image could not be built; see %s\n' "$work_root/l3mutation/base-build.log"
 		exit 1
 	fi
-else
-	clone_dir=$stage
 fi
 tree="$clone_dir/build/rootfs"
 
@@ -90,7 +104,14 @@ boot_and_collect() { # out-file, seconds, image-file
 		printf 'no kernel or initrd in the staged tree\n' >"$out"
 		return 1
 	fi
-	printf '%s\n' "$guest_pw" >"$cred_file"
+	# The password is QEMU's INPUT only. path= is QEMU's OUTPUT and is opened with
+	# truncation: the gate's r3 had path=$cred_file and the guest read 0 bytes, so
+	# every login failed and EVERY check "bit" for that one reason.
+	(umask 077; printf '%s\n' "$guest_pw" >"$cred_file")
+	if [ "$(wc -c <"$cred_file")" -lt 8 ]; then
+		printf 'the credential file is not a password before qemu starts\n' >"$out"
+		return 1
+	fi
 	printf '%s\n' "$$" >"$pidfile"
 	timeout --kill-after=30 "$secs" qemu-system-x86_64 \
 		-accel kvm -m 3072 -smp 2 -nographic -display none -no-reboot \
@@ -98,7 +119,7 @@ boot_and_collect() { # out-file, seconds, image-file
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
-		-chardev "file,id=clayoscred,path=$cred_file" \
+		-chardev "file,id=clayoscred,path=/dev/null,input-path=$cred_file" \
 		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 		-vga none -device virtio-gpu-pci \
@@ -168,7 +189,7 @@ PYEOF
 		#: The entry's app has no desktop file, exactly the case the catalogue has
 		#: to handle: the hub hides the entry, and the LAUNCH checks fail BY NAME.
 		rm -f "$tree_dir/usr/share/applications/org.kde.gcompris.desktop"
-		printf 'org.kde.gcompris.desktop launches in the session in English\norg.kde.gcompris.desktop the English screenshot\norg.kde.gcompris.desktop launches in the language its child set (Arabic)\norg.kde.gcompris.desktop the Arabic screenshot\norg.kde.gcompris.desktop the Arabic proof that its toolkit can give\n'
+		printf 'the hub shows every L3 entry under its group\norg.kde.gcompris.desktop launches in the session in English\norg.kde.gcompris.desktop launches in the language its child set (Arabic)\norg.kde.gcompris.desktop the Arabic proof that its toolkit can give\n'
 		;;
 
 	family-allows-all)
@@ -206,6 +227,34 @@ PYEOF
 		printf 'the off-internet child cannot reach the test host\n'
 		;;
 
+	family-language-dropped)
+		#: The helper forgets the language a parent gives at `add`: every child
+		#: is created in English. The Arabic launch reads the child's OWN policy,
+		#: so it must refuse to guess and fail with "language=en".
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = "policy = policy_module.default_policy(user, group=group, language=language)"
+new = 'policy = policy_module.default_policy(user, group=group, language="en")  # MUTATION'
+assert text.count(old) == 1, "the add anchor is not in the helper"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: add ignores --language", file=sys.stderr)
+PYEOF
+		for d in org.kde.gcompris.desktop tuxpaint.desktop org.kde.ktouch.desktop org.kde.kturtle.desktop \
+			org.kde.kbruch.desktop org.kde.kgeography.desktop org.thonny.Thonny.desktop org.kde.marble.desktop; do
+			printf '%s launches in the language its child set (Arabic)\n' "$d"
+		done
+		;;
+
+	zim-bundled)
+		#: Content sneaks into the image: one .zim file. The brief says the reader
+		#: ships and the content does not.
+		install -d "$tree_dir/usr/share/kiwix"
+		printf 'ZIM\0mutation\n' >"$tree_dir/usr/share/kiwix/mutation.zim"
+		printf 'the Kiwix reader is installed with no content bundled\n'
+		;;
+
 	*)
 		printf 'unknown mutation %s\n' "$name" >&2
 		return 2
@@ -213,7 +262,7 @@ PYEOF
 	esac
 }
 
-ALL_MUTATIONS="default-locale-forced-ar catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty"
+ALL_MUTATIONS="default-locale-forced-ar catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty family-language-dropped zim-bundled"
 mutations=${*:-"$ALL_MUTATIONS"}
 
 rc=0
@@ -231,6 +280,7 @@ for m in $mutations; do
 		usr/libexec/clayos-family/helper \
 		usr/share/clayos-learn/catalog.d/ktouch.json \
 		usr/share/applications/org.kde.gcompris.desktop \
+		usr/share/kiwix/mutation.zim \
 		etc/default/locale \
 		etc/locale.conf \
 		etc/environment; do
@@ -270,6 +320,8 @@ for m in $mutations; do
 
 	broken=""
 	n_ok=0
+	n_never=0
+	n_expected=$(printf '%s\n' "$expected" | grep -c .)
 	while IFS= read -r c; do
 		[ -n "$c" ] || continue
 		if printf '%s' "$expected" | grep -qx "$c"; then
@@ -281,9 +333,10 @@ for m in $mutations; do
 			elif grep -qF "CHECK PASS $c ::" "$report"; then
 				printf '  STILL PASSING  %s — the mutation did not break it\n' "$c"
 			else
-				printf '  NEVER REPORTED  %s — as a break, but the run died before the check\n' "$c"
-				broken="$broken $c"
-				n_ok=$((n_ok + 1))
+				# A check that never reported proves nothing: the run may have died
+				# before it for a reason that has nothing to do with the mutation.
+				printf '  NEVER REPORTED  %s — NOT a bite: nothing was measured\n' "$c"
+				n_never=$((n_never + 1))
 			fi
 		fi
 	done <<EOF
@@ -303,10 +356,12 @@ EOF
 	fi
 	rm -rf "$backup" "$mut_image"
 
-	if [ "$n_ok" -gt 0 ]; then
-		printf 'mutation %s: %d expected check(s) failed as they should\n' "$m" "$n_ok"
+	# EVERY expected check must fail BY NAME; one that still passes, or never
+	# reported, means this mutation is not proven.
+	if [ "$n_ok" -eq "$n_expected" ] && [ "$n_ok" -gt 0 ]; then
+		printf 'mutation %s: all %d expected check(s) failed as they should\n' "$m" "$n_ok"
 	else
-		printf 'mutation %s: THE MUTATION DID NOT BITE\n' "$m"
+		printf 'mutation %s: NOT PROVEN — %d of %d expected checks failed, %d never reported\n' "$m" "$n_ok" "$n_expected" "$n_never"
 		rc=1
 	fi
 	printf '  other failures this run (allowed to be many, they share a cause): %s\n' \
