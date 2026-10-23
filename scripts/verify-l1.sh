@@ -269,7 +269,7 @@ boot_and_collect() { # out-file, seconds, image-file
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
-		-chardev "file,id=clayoscred,path=$cred_file" \
+		-chardev "file,id=clayoscred,path=/dev/null,input-path=$cred_file" \
 		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 		-vga none -device virtio-gpu-pci \

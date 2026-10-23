@@ -444,7 +444,7 @@ boot_and_collect() { # out-file, seconds, image-file
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
-		-chardev "file,id=clayoscred,path=$work_root/l1mutation/pass" \
+		-chardev "file,id=clayoscred,path=/dev/null,input-path=$work_root/l1mutation/pass" \
 		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 		-vga none -device virtio-gpu-pci \
@@ -459,7 +459,9 @@ boot_and_collect() { # out-file, seconds, image-file
 
 # The credential file the guest reads its password from. It is NOT the password of a user:
 # the mutation runs do not need a working login for the checks under test.
-printf 'mutation-run-password\n' >"$work_root/l1mutation/pass"
+# A fresh random password per run, readable by its owner only: a fixed one
+# sat in the repository. It never reaches a log, ps or a commit.
+(umask 077; tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24 >"$work_root/l1mutation/pass"; echo >>"$work_root/l1mutation/pass")
 
 # A HOST-SIDE CHECK is not in the guest's report: the guest sends the pictures and the
 # HOST measures them. For those, the mutation is proved by the HOST's own measurement
