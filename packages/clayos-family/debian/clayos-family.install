@@ -8,6 +8,7 @@ usr/libexec/clayos-family usr/libexec/
 usr/lib/python3/dist-packages/clayos_family usr/lib/python3/dist-packages/
 usr/lib/systemd/system/clayos-family-screentime.service usr/lib/systemd/system/
 usr/lib/systemd/system/clayos-family-screentime.timer usr/lib/systemd/system/
+usr/lib/systemd/system/clayos-family.service usr/lib/systemd/system/
 usr/share/applications/clayos-family.desktop usr/share/applications/
 usr/share/icons/hicolor/scalable/apps/clayos-family.svg usr/share/icons/hicolor/scalable/apps/
 usr/share/polkit-1/actions/org.clayos.family.manage.policy usr/share/polkit-1/actions/

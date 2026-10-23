@@ -29,6 +29,15 @@ configure)
 	done
 	ln -sf /usr/lib/systemd/system/clayos-family-screentime.timer \
 		/etc/systemd/system/timers.target.wants/clayos-family-screentime.timer
+	# The POLICY APPLICATION at boot. The netfilter table is in the kernel
+	# and the kernel forgets it at every reboot, so the helper's `apply`
+	# (which re-reads the policies on the disk and re-makers the firewall,
+	# the polkit rule, the pam_access rule and the children's ACL entries)
+	# runs at every boot from multi-user.target.wants. The link is written
+	# here, like the TIMER's above, because a maintainer script on a
+	# chroot cannot ask systemd to enable anything.
+	ln -sf /usr/lib/systemd/system/clayos-family.service \
+		/etc/systemd/system/multi-user.target.wants/clayos-family.service
 	# The POLKIT ACTION is in /usr/share, which is read by every polkit
 	# implementation without being told, so there is nothing to enable.
 	#

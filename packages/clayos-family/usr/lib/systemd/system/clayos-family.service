@@ -1,0 +1,37 @@
+[Unit]
+Description=Apply the family's policies at boot
+Documentation=file:/usr/share/doc/clayos-family/README.Debian
+# THE KERNEL FORGETS THE FIREWALL AT EVERY REBOOT. The parent's resolver
+# DNAT, the off-mode drop for the internet-off children and the DoT drops
+# all live in the netfilter table inet clayos_family, and a table that is
+# not loaded again after a boot is a table that DOES NOT EXIST: the
+# children would log into an unsupervised machine and nothing would have
+# broken loudly enough to be noticed. The polkit, pam_access and app ACL
+# parts are plain files that do survive a boot, and the helper makes the
+# whole enforcement state true again from the policy files that are on
+# the disk, so ONE command re-establishes everything that can be
+# forgotten overnight. The screentime unit has been declaring this
+# dependency (After=clayos-family.service) since the timer was written;
+# the missing unit was found by the L2 gate, whose second boot counted
+# ZERO skuid rules in a table nobody loaded again.
+After=systemd-logind.service
+Before=graphical.target
+
+[Service]
+Type=oneshot
+# The HELPER is the one place that knows what the enforcement is (note
+# 5): `apply` reads every policy under /etc/clayos/family/kids.d and
+# writes the firewall, the polkit rule, the pam_access rule and the
+# children's ACL entries to match. systemd starts this unit as root, and
+# the helper's require_admin accepts euid 0 (measure: root already holds
+# the authorization), so no polkit agent is needed at boot, when none
+# can exist yet.
+ExecStart=/usr/libexec/clayos-family/helper --family apply
+# The helper logs its own refusals and continues when a part of the
+# state cannot be set (nft missing, a child without an account); a boot
+# must not be tied to the enforcement's undoing, so a failure here is
+# logged and non-fatal to the rest of the boot.
+Type=oneshot
+
+[Install]
+WantedBy=multi-user.target
