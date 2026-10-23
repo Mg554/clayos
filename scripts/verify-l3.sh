@@ -150,6 +150,16 @@ boot_and_collect() { # out-file, seconds, image-file, [vga]
 	fi
 	# QEMU truncates the cred file at open: it is re-written PER BOOT.
 	printf '%s\n' "$guest_pw" >"$cred_file"
+	# THE HOST-SIDE PROOF, BEFORE QEMU STARTS (note 10): the file must be a
+	# PASSWORD, not zero bytes -- r2's saved dir held a 0-byte guest-pass
+	# while qemu was running, because the chardev opens path= for OUTPUT and
+	# rewrote the very file its input-path reads. What qemu runs with is
+	# measured here, as a byte count only (the value never prints).
+	cred_bytes=$(wc -c <"$cred_file")
+	if [ "$cred_bytes" -lt 8 ]; then
+		printf 'the credential file is %s bytes BEFORE qemu starts; not a password\n' "$cred_bytes" >&2
+		return 1
+	fi
 	# THE VGA ARGUMENT IS AN ARRAY, never a quoted word: qemu parses its
 	# ownership one ARGV ELEMENT at a time, and a quoted "-vga std" arrives
 	# as one argument whose NAME is "-vga std" -- measured: qemu answers
@@ -168,7 +178,7 @@ boot_and_collect() { # out-file, seconds, image-file, [vga]
 		-append "root=/dev/vda rw console=ttyS0 systemd.unit=graphical.target" \
 		-chardev "file,id=clayosreport,path=$out" \
 		-device virtio-serial-pci -device virtserialport,chardev=clayosreport,name=clayos-report \
-		-chardev "file,id=clayoscred,path=$cred_file,input-path=$cred_file" \
+		-chardev "file,id=clayoscred,path=/dev/null,input-path=$cred_file" \
 		-device virtserialport,chardev=clayoscred,name=clayos-cred \
 		-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 		"${if_line[@]}" \
