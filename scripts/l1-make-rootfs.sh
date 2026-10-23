@@ -36,11 +36,9 @@ export CLAYOS_ROOTFS_SELFTEST="clayos-l1-selftest"
 export CLAYOS_ROOTFS_FIXTURES="jq gettext"
 export CLAYOS_ROOTFS_EXTRA_SCRIPTS="l1-dump-check.py"
 
-# THE IMAGE IS THE SIZE OF WHAT IT CARRIES, measured: the staged tree with the app
-# catalogue in it is 5.4 GB (GCompris's data alone is hundreds of MB), and c2's 4096 MB
-# default died in mkfs.ext4 with "__populate_fs: Could not allocate block ... 200toonie
-# _desc_ru.ogg". 8192 MB with calc at the time of the failure (5470 MB tree; ext4 needs the
-# tree plus its journal, inodes and a margin for the guest's own writes).
-export CLAYOS_IMAGE_MB=8192
+# The image's size is NOT set here (supervisor note 6): one rule lives in the
+# shared builder, scripts/c2-make-rootfs.sh via scripts/clayos-image-size.sh --
+# measured tree * 1.2 + 256 MB. A copy of the arithmetic here would be a second
+# rule that drifts from the first.
 
 exec "$here/c2-make-rootfs.sh" "$@"

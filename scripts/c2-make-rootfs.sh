@@ -481,7 +481,14 @@ tar -C "$work" -cf - --xattrs --acls --one-file-system . | tar -C "$stage" -xf -
 # as /dev/vda and the kernel is told root=/dev/vda.
 printf '== c2-make-rootfs: the image\n'
 image=${3:?}
-mb=${CLAYOS_IMAGE_MB:-4096}
+# THE IMAGE IS THE SIZE OF WHAT IT CARRIES (one rule, in
+# scripts/clayos-image-size.sh): the measured tree times 1.2 plus 256 MB,
+# unless the caller forces CLAYOS_IMAGE_MB. The line below is the run showing
+# its own arithmetic -- measured and chosen, not a remembered default.
+tmb=$(du -sm "$work" | cut -f1)
+mb=$("$here/clayos-image-size.sh" "$work")
+if [ -n "${CLAYOS_IMAGE_MB:-}" ]; then how="forced by CLAYOS_IMAGE_MB"; else how="the rule: tree * 1.2 + 256"; fi
+printf '   measured tree %s MB, image %s MB (%s)\n' "$tmb" "$mb" "$how"
 rm -f "$image"
 mkfs.ext4 -q -F -L clayos -d "$work" "$image" "${mb}M"
 # The guest needs to write to /: ext4 is mounted read-only for everyone but root by default,

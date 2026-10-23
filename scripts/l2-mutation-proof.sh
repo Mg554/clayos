@@ -822,10 +822,15 @@ EOF
 		# THE IMAGE IS BUILT IN THE BUILD CONTAINER, because mkfs.ext4 is not on the
 		# host: the host has no e2fsprogs, and the tool is the project's toolchain.
 		mut_image="$clone/build/mutated.img"
+		# The rebuilt image is the size of the tree it mutates, by the ONE rule
+		# in scripts/clayos-image-size.sh (the builder's own rule).
+		mb=$("$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
+			/clayos/scripts/clayos-image-size.sh /clayos/build/rootfs 2>/dev/null | tail -n 1)
+		mb=${mb:-8192}
 		rm -f "$mut_image"
 		if ! "$clone/scripts/in-build-env.sh" --root --image "$build_image" --repo "$clone" -- \
 			mkfs.ext4 -q -F -L clayos -d /clayos/build/rootfs /clayos/build/mutated.img \
-			"${CLAYOS_IMAGE_MB:-4096}M" >"$work_root/l2mutation/mkfs.log" 2>&1; then
+			"${mb}M" >"$work_root/l2mutation/mkfs.log" 2>&1; then
 			printf 'mutation %s: the image could not be built from the mutated tree\n' "$m"
 			tail -3 "$work_root/l2mutation/mkfs.log"
 			rc=1
