@@ -267,7 +267,8 @@ start_in_session() { # pidfile, env-assignments..., binary — ONE assignment pe
 		printf 'echo $$ > %s\n' "$pidfile"
 		printf 'exec env'
 		printf ' %q' "$@"
-		printf '\n'
+		# The app's own stderr, so a launch that shows no window can say why.
+		printf ' 2>/tmp/l3-app-stderr.log\n'
 	} >"$launcher"
 	chmod 755 "$launcher"
 	as_user swaymsg exec "$launcher" >/tmp/l3-swaymsg.out 2>&1
@@ -589,7 +590,7 @@ except OSError:
 				"pid $pid started in the session and its own window entered sway's tree at $rect"
 			shot=/tmp/l3-shot.png
 			rm -f "$shot"
-			geom=$(printf '%s' "$rect" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2,\3,\4/p')
+			geom=$(printf '%s' "$rect" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2 \3x\4/p')
 			if [ -n "$geom" ] && as_user grim -g "$geom" "$shot" 2>/dev/null && [ -s "$shot" ]; then
 				emit "SHOT-BEGIN ${desktop_id}-en"
 				while IFS= read -r line; do emit "$line"; done < <(base64 -w 76 "$shot" 2>/dev/null)
@@ -634,7 +635,7 @@ except OSError:
 				"there was no process to measure: $(tail -c 120 /tmp/l3-swaymsg.out 2>/dev/null | tr '\n' ' ')"
 		elif [ -z "$rect_ar" ]; then
 			check "$desktop_id launches in the language its child set (Arabic)" 1 \
-				"pid $pid_ar started but no window entered sway's tree in 25s"
+				"pid $pid_ar started but no window entered sway's tree in 25s; the process is $(kill -0 "$pid_ar" 2>/dev/null && echo alive || echo gone), and its stderr ends: $(tail -c 160 /tmp/l3-app-stderr.log 2>/dev/null | tr '\n' ' ')"
 			check "$desktop_id the Arabic proof that its toolkit can give" 1 \
 				"no window means no user-visible Arabic, whatever the process carried"
 		else
@@ -656,7 +657,7 @@ except OSError:
 			esac
 			shot=/tmp/l3-shot-ar.png
 			rm -f "$shot"
-			geom=$(printf '%s' "$rect_ar" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2,\3,\4/p')
+			geom=$(printf '%s' "$rect_ar" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2 \3x\4/p')
 			if [ -n "$geom" ] && as_user grim -g "$geom" "$shot" 2>/dev/null && [ -s "$shot" ]; then
 				emit "SHOT-BEGIN ${desktop_id}-ar"
 				while IFS= read -r line; do emit "$line"; done < <(base64 -w 76 "$shot" 2>/dev/null)
@@ -696,7 +697,7 @@ def has_arabic(node, depth):
         return None
     return None
 
-desktop = Atspi.get_desktop()
+desktop = Atspi.get_desktop(0)
 pids = []
 answer = "PID-NOT-IN-TREE"
 for i in range(desktop.get_child_count()):
