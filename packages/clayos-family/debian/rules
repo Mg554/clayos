@@ -23,10 +23,17 @@
 	dh $@
 
 override_dh_auto_test:
-	PYTHONDONTWRITEBYTECODE=1 \
-	PYTHONPATH=$(CURDIR)/usr/lib/python3/dist-packages \
-		python3 -m unittest discover -s $(CURDIR)/usr/share/clayos-family/tests \
-		-t $(CURDIR)/usr/share/clayos-family/tests -v
+#	DEB_BUILD_OPTIONS=nocheck is respected exactly as Debian does (note 16):
+#	dh's own nocheck handling lives in dh_auto_test, and this is an override,
+#	so the guard is explicit here.
+	if echo " $(DEB_BUILD_OPTIONS) " | grep -q ' nocheck '; then \
+		echo "override_dh_auto_test: DEB_BUILD_OPTIONS contains nocheck; the unit tests are not run"; \
+	else \
+		PYTHONDONTWRITEBYTECODE=1 \
+		PYTHONPATH=$(CURDIR)/usr/lib/python3/dist-packages \
+			python3 -m unittest discover -s $(CURDIR)/usr/share/clayos-family/tests \
+			-t $(CURDIR)/usr/share/clayos-family/tests -v; \
+	fi
 
 override_dh_auto_install:
 	dh_auto_install

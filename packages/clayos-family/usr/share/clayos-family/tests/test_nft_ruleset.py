@@ -19,13 +19,19 @@ per mode, and resolvers in both families. `nft -c` builds the same
 in-kernel objects the load builds and then throws them away, so it is a
 syntax and kernel-type check and no more; it needs the netlink (a plain
 root container without CAP_NET_ADMIN fails its first probe with "cache
-initialization failed: Operation not permitted" -- measured), and where
-nft is missing or the netlink cannot be reached the test FAILS the
-build, never skips: a build environment that cannot judge the ruleset
-must not pass it by default. The one permission it needs is OPT-IN
-(supervisor note 7, addendum 2): the build environment is started with
-scripts/in-build-env.sh --net-admin by exactly the steps that build the
-family package.
+initialization failed: Operation not permitted" -- measured). NOTE 16:
+where nft is missing or the netlink cannot be reached the test is
+SKIPPED with the reason printed loudly in the build log, because C1
+builds the packages the Debian way -- ordinary user, no root, no
+capabilities -- and an unprivileged uid cannot open the netlink even
+inside a NET_ADMIN container. It does not skip WITH the mandate: under
+CLAYOS_REQUIRE_NFT_TEST=1 (set by verify-l2 and verify-l3, which build
+with --root --net-admin) a skipped test FAILS the build by name, so the
+ruleset is always judged by SOME gate. DEB_BUILD_OPTIONS=nocheck is
+respected in debian/rules exactly as dh handles it.
+The one permission it needs in a privileged gate is OPT-IN (supervisor
+note 7, addendum 2): exactly the steps that judge the ruleset with it
+start the environment with scripts/in-build-env.sh --root --net-admin.
 
 The mutation nft-ruleset-syntax in scripts/l2-mutation-proof.sh writes
 the nfproto/no-meta form back and shows this file FAILING on it.
@@ -33,6 +39,7 @@ the nfproto/no-meta form back and shows this file FAILING on it.
 
 import importlib.machinery
 import importlib.util
+import os
 import shutil
 import subprocess
 import types
@@ -59,7 +66,10 @@ def _load_helper():
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             return module
-    raise unittest.SkipTest("the helper is not installed here")
+    # NOTE 16: a missing helper must not bypass CLAYOS_REQUIRE_NFT_TEST's
+    # mandate by skipping the whole class, so the caller decides how to
+    # report this like any other "cannot judge the ruleset here" reason.
+    return None
 
 
 def _policy(user, internet="on", resolver=None):
@@ -81,23 +91,49 @@ class NftRulesetSyntaxTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.module = _load_helper()
-        if shutil.which("nft") is None:
-            self_fail = "nft is not installed in this build environment"
-            raise unittest.TestCase.failureException(self_fail)
-        verdict = _nft_check("table inet clayos_unit_probe {}\n")
-        if verdict.returncode != 0:
+        reason = None
+        if cls.module is None:
+            reason = "the root helper is not installed here"
+        elif shutil.which("nft") is None:
+            reason = "nft is not installed in this build environment"
+        else:
+            verdict = _nft_check("table inet clayos_unit_probe {}\n")
+            if verdict.returncode != 0:
+                reason = (
+                    "nft cannot reach the netlink here "
+                    "(no NET_ADMIN in this build environment): %s"
+                    % verdict.stderr.decode("utf-8", "replace").strip()
+                )
+        if reason is None:
+            cls.uids = {
+                "kid1": 1001,
+                "kid2": 1002,
+                "kid3": 1003,
+                "kid4": 1004,
+            }
+            cls.module.uid_of = lambda user: cls.uids[user]
+            return
+        # NOTE 16: C1 builds the packages THE DEBIAN WAY - an ordinary user,
+        # dpkg-buildpackage -us -uc -b, no root, no capabilities (Debian's
+        # buildds give neither) - and an unprivileged uid cannot open the
+        # netlink even when the container holds CAP_NET_ADMIN, because the
+        # capability is on the container's bounding set, not on the build
+        # user's. Where nft or the netlink is NOT available this test is
+        # SKIPPED with the reason said loudly right here in the build log;
+        # the bug class this file guards against is still counted by the
+        # gates that build with --root --net-admin and set
+        # CLAYOS_REQUIRE_NFT_TEST=1 (verify-l2 and verify-l3 do exactly
+        # that). Under that flag the test is MANDATORY: it does not skip
+        # with a bad conscience, it FAILS the build by name.
+        if os.environ.get("CLAYOS_REQUIRE_NFT_TEST") == "1":
             raise unittest.TestCase.failureException(
-                "nft cannot reach the netlink here (the build environment "
-                "did not opt in to --net-admin): %s"
-                % verdict.stderr.decode("utf-8", "replace").strip()
+                "nft ruleset test is MANDATORY (CLAYOS_REQUIRE_NFT_TEST=1) "
+                "but it could not run: %s" % reason
             )
-        cls.uids = {
-            "kid1": 1001,
-            "kid2": 1002,
-            "kid3": 1003,
-            "kid4": 1004,
-        }
-        cls.module.uid_of = lambda user: cls.uids[user]
+        raise unittest.SkipTest(
+            "nft ruleset test SKIPPED: no NET_ADMIN in this build "
+            "environment (%s)" % reason
+        )
 
     @classmethod
     def matrix(cls):
