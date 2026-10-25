@@ -877,8 +877,12 @@ print(json.dumps({k: cat.get(k) for k in ("Learning", "KBruch modes:", "Exercise
 MOEOF
 	)
 	diag "kbruch.mo's own read-back in the guest" "$(printf '%s' "$mo_readback" | cut -c1-160)"
-	for carrier in "LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar LANGUAGE=ar" "LC_ALL= LANG=ar LANGUAGE=ar"; do
-		# shellcheck disable=SC2086 # one assignment per word, on purpose
+	# r10 measured the omission: without this line the DIAG launches started
+	# NOTHING ("DIAG kbruch with [LANGUAGE=ar] :: no process", four times) --
+	# the carriers measured an empty launcher, not a carrier.
+	kbruch_bin=$(app_binary org.kde.kbruch.desktop)
+	if [ -n "$kbruch_bin" ]; then
+		for carrier in "LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar LANGUAGE=ar" "LC_ALL= LANG=ar LANGUAGE=ar"; do
 		cpid=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 $carrier "$kbruch_bin")
 		cres="no process"
 		if [ -n "$cpid" ] && [ -n "$(wait_for_window "$cpid" 25)" ]; then
@@ -898,6 +902,7 @@ MOEOF
 		fi
 		[ -n "$cpid" ] && stop_pid "$cpid"
 	done
+	fi
 
 	# --- the Kiwix reader: installed, and NO content bundled ----------------------------
 	# The brief: the reader is installed, the content is not (ZIM files are
