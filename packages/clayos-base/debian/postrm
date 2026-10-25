@@ -8,7 +8,19 @@
 # 14, item 1). Removing an enabled line the admin may have come to rely on
 # is configuration destruction, and this package's line lives in the admin's
 # /etc/locale.gen like any other line the admin wrote. `locale-gen --purge`
-# is NOT run here for the same reason.
+# is NOT run here for the same reason. The echo below is the recorded
+# contract: dpkg's purge output NAMES what this package deliberately leaves,
+# so a later audit can measure the claim instead of only reading the comment.
+
+set -e
+
+STATE="$1"
+
+if [ "$STATE" = purge ]; then
+	echo "clayos-base: keeping the Arabic locale the admin may rely on"
+	echo "  /etc/locale.gen:  the ar_JO.UTF-8 UTF-8 line is NOT removed"
+	echo "  /usr/lib/locale:  the generated ar_JO.UTF-8 is NOT deleted"
+fi
 
 #DEBHELPER#
 exit 0
