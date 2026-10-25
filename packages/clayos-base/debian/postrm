@@ -1,0 +1,14 @@
+#!/bin/sh
+# postrm for clayos-base — deliberately does NOT remove the Arabic locale.
+#
+# Purging this package must not tear down /etc/locale.gen's ar_JO.UTF-8 line
+# or delete the generated locale under /usr/lib/locale: an administrator who
+# had Arabic children working on this machine may later purge what they think
+# is just a meta-package, and the locale must survive that (supervisor note
+# 14, item 1). Removing an enabled line the admin may have come to rely on
+# is configuration destruction, and this package's line lives in the admin's
+# /etc/locale.gen like any other line the admin wrote. `locale-gen --purge`
+# is NOT run here for the same reason.
+
+#DEBHELPER#
+exit 0

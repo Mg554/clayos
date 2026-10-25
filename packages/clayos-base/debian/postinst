@@ -1,0 +1,59 @@
+#!/bin/sh
+# postinst for clayos-base — the product's ONE generated Arabic locale.
+#
+# WHY ONE LOCALE, THE DEBIAN WAY (gate commit 8a6ae4d, accepted by supervisor
+# note 14): LANGUAGE=ar alone cannot carry Arabic to gettext applications on
+# trixie. glibc's intl/dcigettext.c ignores LANGUAGE whenever the process
+# locale is "C" or "C.<encoding>" — quoting the source of the exact libc the
+# image ships (2.41): "Ignore LANGUAGE ... also if the locale is set to
+# C.UTF-8 ..., because that's the by-design behaviour for glibc". The L3
+# gate measured the effect end to end: an LD_PRELOAD shim saw KCatalog do
+# bindtextdomain(kbruch, /usr/share/locale) and then dgettext(kbruch,
+# Learning) return the msgid with ZERO .mo opens; a five-line C program
+# reproduces it; and after `localedef -i ar_SA -f UTF-8 ar_SA.UTF-8` the
+# SAME call returns the Arabic msgstr. So the product ships ONE Arabic
+# locale (ar_JO — Jordanian/Levantine Arabic, the closest Debian locale to
+# the project's users; the UI strings are the same for any ar_*), and
+# nothing else changes for non-Arabic users:
+#
+#   - the SYSTEM DEFAULT stays C.UTF-8 (the C2 gate's "system default
+#     locale is UTF-8" check must stay true), and
+#   - an Arabic child gets LC_MESSAGES=ar_JO.UTF-8 and LANGUAGE=ar
+#     (messages only; numbers, dates and sorting stay C.UTF-8 until a
+#     later milestone decides otherwise).
+#
+# This file is the FIRST maintainer script in this meta-package. locales
+# (a Depends since the first release) provides locale-gen, so no
+# configuration package is needed.
+
+set -e
+
+GENFILE=/etc/locale.gen
+LINE="ar_JO.UTF-8 UTF-8"
+
+if [ "$1" = configure ]; then
+	if ! command -v locale-gen >/dev/null 2>&1; then
+		echo "clayos-base: locale-gen not found (the locales package is a Depends; is it installed?) — the Arabic locale is NOT generated" >&2
+		exit 0
+	fi
+	if [ ! -f "$GENFILE" ]; then
+		# The admin may have removed the file; create it rather than fail.
+		echo "# clayos-base: the locales this product declares (see this package's postinst)" > "$GENFILE"
+	fi
+	# Enable the declared line: uncomment it if the admin had it commented,
+	# append it never existed. NOTHING ELSE in the file is touched: a line
+	# the admin wrote or disabled stays as it is.
+	if grep -qE '^[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8([[:space:]]*$| #)' "$GENFILE"; then
+		: # already enabled, nothing to do
+	elif grep -qE '^#[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8' "$GENFILE"; then
+		sed -E -i 's|^#[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8[[:space:]]*$|ar_JO.UTF-8 UTF-8|' "$GENFILE"
+	else
+		printf '%s\n' "$LINE" >> "$GENFILE"
+	fi
+	# Generate. locale-gen is idempotent: an installed locale regenerates in
+	# place, so an upgrade of this package does not churn the locale set.
+	locale-gen
+fi
+
+#DEBHELPER#
+exit 0

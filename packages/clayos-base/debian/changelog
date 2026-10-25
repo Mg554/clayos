@@ -1,3 +1,19 @@
+clayos-base (0.1.1) trixie; urgency=medium
+
+  * Ships the product's ONE generated Arabic locale, the Debian way: the
+    postinst enables `ar_JO.UTF-8 UTF-8` in /etc/locale.gen (adding it if
+    missing, uncommenting it if commented, never touching anything else the
+    admin wrote) and runs locale-gen. Measured on trixie's glibc 2.41
+    (commit 8a6ae4d): LANGUAGE=ar alone cannot carry Arabic to gettext
+    applications, because intl/dcigettext.c ignores LANGUAGE whenever the
+    process locale is C or C.UTF-8; a generated ar_* locale is the lever
+    that works, and the positive control reproduced it. The system default
+    stays C.UTF-8; an Arabic child gets LC_MESSAGES=ar_JO.UTF-8 and
+    LANGUAGE=ar. Supersedes note 4 item 5's "the language carrier is
+    LANGUAGE=ar per app": the carrier now needs the generated locale too.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Sun, 25 Oct 2026 12:00:00 +0000
+
 clayos-base (0.1.0) trixie; urgency=medium
 
   * First release of the CLAYOS base profile.
