@@ -399,7 +399,30 @@ for i in range(desktop.get_child_count()):
 print("PID-NOT-IN-TREE " + ",".join(pids[:6]))
 PYEOF
 a11y_arabic() { # pid, this-app's own .mo files (space-separated)
-	as_user python3 /tmp/l3-a11y.py "$1" "${2:--}" 2>&1 | tail -1
+	# NOTE 11 item D: r9's KTouch probe ran ONCE, about 2 s after the window
+	# appeared, and read PID-NOT-IN-TREE while the app was still registering
+	# on the a11y bus. The probe RETRIES until the pid is on the bus or the
+	# budget is out, and the final output carries the elapsed time, so "not
+	# in the tree" is measured, not assumed.
+	local pid=$1 domain=$2 out="" i=0 elapsed=""
+	while : ; do
+		out="$(as_user python3 /tmp/l3-a11y.py "$pid" "${domain:--}" 2>&1 | tail -1)"
+		case "$out" in
+		PID-NOT-IN-TREE*)
+			if [ "$i" -ge 5 ]; then
+				elapsed=$((i * 2))
+				printf 'after %ds of retrying: %s\n' "$elapsed" "$out"
+				return 0
+			fi
+			sleep 2
+			i=$((i + 1))
+			;;
+		*)
+			printf '%s\n' "$out"
+			return 0
+			;;
+		esac
+	done
 }
 
 # --- PHASE 1 -------------------------------------------------------------------------
