@@ -251,7 +251,7 @@ rule "the launch, the Arabic, the Family toggle and the network (guest, phase 1)
 phase1_checks="the test password arrives on its own port
 a sway session is up for the test
 the guest has the tools the L3 checks need
-no locale is generated behind the user's back and the default stays C.UTF-8
+the locales the product declares are generated and the default stays C.UTF-8
 the session has its own IPC sockets
 every L3 catalogue entry is valid in the right age groups
 the hub shows every L3 entry under its group
@@ -355,7 +355,7 @@ rule "the purge inside the guest (guest, phase 2)"
 phase2_checks="the test password arrives on its own port
 a sway session is up for the test
 the guest has the tools the L3 checks need
-no locale is generated behind the user's back and the default stays C.UTF-8
+the locales the product declares are generated and the default stays C.UTF-8
 the session has its own IPC sockets
 purging clayos-learn-apps leaves nothing behind
 the hub still opens after the purge
