@@ -502,6 +502,71 @@ a11y_arabic() { # pid, this-app's own .mo files (space-separated)
 	done
 }
 
+# NOTE 17 item 1: when the AT-SPI tree gives nothing for a pid (r14's KTouch
+# is PID-NOT-IN-TREE after 30 s of retrying), fall back to the window TITLE
+# from sway's OWN tree, tested against the SAME own-catalogue set -- this
+# app's .mo files minus every Arabic string any OTHER .mo in the image
+# ships -- so a title that is ONLY ktouch's own string is APP-ARABIC (PASS),
+# a title shared with another .mo is FRAMEWORK-ARABIC (FAIL), and an empty
+# title is the old PID-NOT-IN-TREE answer (FAIL). The python is stdlib-only
+# (no gi): it loads .mo catalogues, not the a11y bus. L3_LOCDIR defaults to
+# the image's LC_MESSAGES; the host proof overrides it with stub .mo files.
+cat >/tmp/l3-title-arabic.py <<'PYEOF'
+import sys, gettext, os
+title = sys.argv[1]
+own_files = [f for f in sys.argv[2].split() if f.endswith(".mo")]
+ARABIC = (0x0600, 0x06FF)
+def arabic_msgstrs(path):
+    with open(path, "rb") as fh:
+        catalog = gettext.GNUTranslations(fh)._catalog or {}
+    return {str(t).strip() for t in catalog.values()
+            if isinstance(t, str) and any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in t)}
+def has_arabic(text):
+    return bool(text) and any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in text)
+LOCDIR = os.environ.get("L3_LOCDIR", "/usr/share/locale/ar/LC_MESSAGES")
+own_all = set()
+own_stats = []
+for mo in own_files:
+    try:
+        got = arabic_msgstrs(os.path.join(LOCDIR, mo))
+        own_all |= got
+        own_stats.append("%s: %d" % (mo, len(got)))
+    except (OSError, ValueError) as e:
+        own_stats.append("%s: UNREADABLE %s" % (mo, type(e).__name__))
+others_all = set()
+others_count = 0
+for mo in sorted(os.listdir(LOCDIR)):
+    if not mo.endswith(".mo") or mo in own_files:
+        continue
+    others_count += 1
+    try:
+        others_all |= arabic_msgstrs(os.path.join(LOCDIR, mo))
+    except (OSError, ValueError):
+        pass
+exclusive_own = own_all - others_all
+loaded = ["proof msgs: %s" % ", ".join(own_stats) if own_stats else "-",
+          "after excluding %d shared Arabic strings from %d other .mo files: %d proof strings remain"
+          % (len(others_all), others_count, len(exclusive_own))]
+if not title:
+    print("NO-TITLE")
+elif title in exclusive_own:
+    print("APP-ARABIC %s :: own-catalogue %s" % (title[:60], "; ".join(loaded)))
+elif has_arabic(title):
+    print("FRAMEWORK-ARABIC %s :: own-catalogue %s" % (title[:60], "; ".join(loaded)))
+else:
+    print("NOT-ARABIC %s" % title[:60])
+PYEOF
+title_arabic() { # title, this-app's own .mo files (space-separated)
+	# NOTE 17 item 1: the SAME exclusion as a11y_arabic -- own minus every
+	# other .mo in LC_MESSAGES. Prints APP-ARABIC <title>, FRAMEWORK-ARABIC
+	# <title>, NOT-ARABIC <title>, or NO-TITLE (empty). Stdlib-only: no AT-SPI bus is needed,
+	# only the catalogue the build put in /usr/share/locale/ar/LC_MESSAGES.
+	local title=$1 domain=$2
+	[ -n "$title" ] || { printf 'NO-TITLE\n'; return 0; }
+	as_user L3_LOCDIR="${L3_LOCDIR:-/usr/share/locale/ar/LC_MESSAGES}" \
+		python3 /tmp/l3-title-arabic.py "$title" "${domain:--}" 2>&1 | tail -1
+}
+
 # --- PHASE 1 -------------------------------------------------------------------------
 if [ "$phase" = 1 ]; then
 
@@ -998,6 +1063,31 @@ except OSError:
 				APP-ARABIC*)
 					check "$desktop_id the Arabic proof that its toolkit can give" 0 \
 						"$(printf '%s' "$a11y_out" | cut -c1-110) — the name is one of ${domain}'s own msgstrs, read back from the image the build made"
+					;;
+				PID-FOUND-EMPTY* | *PID-NOT-IN-TREE*)
+					# NOTE 17 item 1: the AT-SPI tree gave nothing for this pid. Fall
+					# back to the window TITLE that sway's OWN tree reports, and test it
+					# against the SAME own-catalogue set -- this app's .mo files minus
+					# every Arabic string any OTHER .mo ships -- so an own title is APP-ARABIC
+					# (PASS), a shared/framework title is a FAIL, and an empty title is the
+					# old PID-NOT-IN-TREE answer (a FAIL).
+					title=$(window_title_of "$pid_ar")
+					if [ -z "$title" ]; then
+						check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+							"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-140) for pid $pid_ar, and the window title from sway's tree is empty — the old answer holds: framework Arabic is r9's wrong-reason PASS, and an empty tree is a FAIL with its reason, never a pass; the own-catalogue loader itself is measured in DIAG 'glibc gettext in the guest' (arm 1 quotes the boot's own env; arm 2 is the declared carrier, LC_MESSAGES=ar_JO.UTF-8 with LANGUAGE=ar)"
+					else
+						title_out=$(title_arabic "$title" "$domain")
+						case "$title_out" in
+							APP-ARABIC*)
+								check "$desktop_id the Arabic proof that its toolkit can give" 0 \
+									"$(printf '%s' "$title_out" | cut -c1-140) — via the window title: [$title]"
+								;;
+							*)
+								check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+									"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-140) for pid $pid_ar, and the window title [$title] is not this app's own catalogue (title_arabic verdict: $(printf '%s' "$title_out" | cut -c1-80)) — the old answer holds: framework Arabic is r9's wrong-reason PASS, and an empty tree is a FAIL with its reason, never a pass"
+								;;
+							esac
+					fi
 					;;
 				*)
 					check "$desktop_id the Arabic proof that its toolkit can give" 1 \
