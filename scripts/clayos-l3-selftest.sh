@@ -81,18 +81,27 @@ diag() { emit "DIAG $1 :: $2"; }
 say() { emit "SAY $1"; }
 
 # --- the apps and what their toolkits can give the accessibility tree ---------------
-# Columns: desktop_id | binary from the entry's Exec line | a11y toolkit.
+# Columns: desktop_id | binary from the entry's Exec line | a11y toolkit | own .mo files.
 # "none" means the toolkit has no accessibility tree (tkinter, SDL); the
 # gate REPORTS that instead of quietly passing the Arabic check.
+# "qml-bare" is measured, not guessed: r9 walked gcompris's tree and it held
+# exactly 3 nodes, "gcompris-qt | GCompris" — and its own catalogue is a Qt
+# translation (gcompris_ar.qm in /usr/share/gcompris-qt/translations, measured:
+# there is NO gcompris*.mo in locale/ar), so a script can only compare pixels.
+# The 4th column lists the app's OWN .mo files measured in the image
+# (locale/ar/LC_MESSAGES); the Arabic proof passes only when an AT-SPI name of
+# the app's pid is one of THEIR msgstrs — r9's «اضبط اللغة...» (Configure
+# Language) and «أغلق» (Close) are KF framework words and were a wrong-reason
+# PASS for kbruch, kgeography, kturtle and marble.
 APPS=(
-	"org.kde.gcompris.desktop|gcompris-qt|qt"
-	"tuxpaint.desktop|tuxpaint|none"
-	"org.kde.ktouch.desktop|ktouch|qt"
-	"org.kde.kturtle.desktop|kturtle|qt"
-	"org.kde.kbruch.desktop|kbruch|qt"
-	"org.kde.kgeography.desktop|kgeography|qt"
-	"org.thonny.Thonny.desktop|thonny|none"
-	"org.kde.marble.desktop|marble|qt"
+	"org.kde.gcompris.desktop|gcompris-qt|qml-bare|gcompris_ar.qm"
+	"tuxpaint.desktop|tuxpaint|none|tuxpaint.mo"
+	"org.kde.ktouch.desktop|ktouch|qt|ktouch.mo"
+	"org.kde.kturtle.desktop|kturtle|qt|kturtle.mo"
+	"org.kde.kbruch.desktop|kbruch|qt|kbruch.mo"
+	"org.kde.kgeography.desktop|kgeography|qt|kgeography.mo"
+	"org.thonny.Thonny.desktop|thonny|none|-"
+	"org.kde.marble.desktop|marble|qt|marble.mo marble-behaim.mo marble-maps.mo"
 )
 
 say "the machine is coming up"
@@ -308,33 +317,57 @@ focus_window() { # pid -> rect after focusing
 }
 
 # AT-SPI, selected BY PID, as the user (the a11y bus is the user's). Prints
-# "ARABIC <name>", "PID-FOUND-EMPTY saw: <first names>" or "PID-NOT-IN-TREE <pids>".
-# r7 said PID-FOUND-EMPTY for six apps and nothing else; the names it saw are
-# what tell "the app is in English" from "the walk found nothing".
+# "APP-ARABIC <name>", "FRAMEWORK-ARABIC <name>", "PID-FOUND-EMPTY saw: <first
+# names>" or "PID-NOT-IN-TREE <pids>".
+# The APP-ARABIC/FRAMEWORK-ARABIC split is note 11 item A: r9's proof passed
+# on FRAMEWORK words («اضبط اللغة...», «أغلق») and the app's own menu stayed
+# English in the same screenshot. argv[2] is this app's own .mo files; an
+# Arabic AT-SPI name passes ONLY when it is one of THEIR msgstrs.
 cat >/tmp/l3-a11y.py <<'PYEOF'
-import sys
+import sys, gettext, os
 import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 pid = int(sys.argv[1])
+own_files = [f for f in sys.argv[2].split() if f.endswith(".mo")]
 ARABIC = (0x0600, 0x06FF)
+own_strings = {}
+loaded = []
+for mo in own_files:
+    path = os.path.join("/usr/share/locale/ar/LC_MESSAGES", mo)
+    try:
+        with open(path, "rb") as fh:
+            catalog = gettext.GNUTranslations(fh)._catalog or {}
+        arabic = {msg for text in catalog.values() if text and isinstance(text, str)
+                  and any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in text)
+                  for msg in [text.strip()]}
+        own_strings[path.rsplit("/", 1)[-1]] = arabic
+        loaded.append("%s: %d Arabic msgstrs" % (mo, len(arabic)))
+    except (OSError, ValueError) as e:
+        loaded.append("%s: UNREADABLE %s" % (mo, type(e).__name__))
+own_all = set().union(*own_strings.values()) if own_strings else set()
 seen = []
 errors = []
+framework_name = [None]
 budget = [4000]
+
+def has_arabic(text):
+    return any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in text)
 
 def walk(node, depth):
     if depth > 14 or budget[0] <= 0:
         return None
     budget[0] -= 1
     try:
-        name = node.get_name() or ""
+        name = (node.get_name() or "").strip()
         if name and len(seen) < 6 and name not in seen:
             seen.append(name[:24])
-        if any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in name):
-            return name[:30]
-        # BY INDEX: PyGObject does not iterate an Atspi.Accessible, and r8's
-        # `for child in node` raised into the except below, so every walk
-        # "saw" the application node only and measured nothing.
+        if has_arabic(name):
+            if name in own_all:
+                return name[:60]
+            if framework_name[0] is None:
+                framework_name[0] = name[:40]
+        # BY INDEX: PyGObject does not iterate an Atspi.Accessible
         for i in range(node.get_child_count()):
             got = walk(node.get_child_at_index(i), depth + 1)
             if got:
@@ -355,13 +388,18 @@ for i in range(desktop.get_child_count()):
     pids.append(str(app_pid))
     if app_pid == pid:
         got = walk(app, 0)
-        print("ARABIC " + got if got else "PID-FOUND-EMPTY %d nodes, saw: %s%s" % (
-            4000 - budget[0], " | ".join(seen), (" ERRORS " + ",".join(sorted(set(errors)))) if errors else ""))
+        if got:
+            print("APP-ARABIC %s :: own-catalogue %s" % (got, "; ".join(loaded)))
+        elif framework_name[0] is not None:
+            print("FRAMEWORK-ARABIC %s :: own-catalogue %s" % (framework_name[0], "; ".join(loaded)))
+        else:
+            print("PID-FOUND-EMPTY %d nodes, saw: %s%s" % (
+                4000 - budget[0], " | ".join(seen), (" ERRORS " + ",".join(sorted(set(errors)))) if errors else ""))
         sys.exit(0)
 print("PID-NOT-IN-TREE " + ",".join(pids[:6]))
 PYEOF
-a11y_arabic() { # pid
-	as_user python3 /tmp/l3-a11y.py "$1" 2>&1 | tail -1
+a11y_arabic() { # pid, this-app's own .mo files (space-separated)
+	as_user python3 /tmp/l3-a11y.py "$1" "${2:--}" 2>&1 | tail -1
 }
 
 # --- PHASE 1 -------------------------------------------------------------------------
@@ -641,7 +679,7 @@ except OSError:
 	# --- the launches: one language carrier, one launch, one window, one shot --------------
 	apps_measured=0
 	for app in "${APPS[@]}"; do
-		IFS='|' read -r desktop_id bin toolkit <<<"$app"
+		IFS='|' read -r desktop_id bin toolkit domain <<<"$app"
 		apps_measured=$((apps_measured + 1))
 		bin_path=$(app_binary "$desktop_id")
 		if [ -z "$bin_path" ] || ! command -v "$bin_path" >/dev/null 2>&1; then
@@ -746,23 +784,34 @@ except OSError:
 					"grim failed or wrote nothing for rect ${geom:-UNKNOWABLE-from-$rect_ar}"
 			fi
 
-			## the Arabic UI, selected by THIS app's pid (D.4) -----------------------
-			if [ "$toolkit" = "none" ]; then
+			## the Arabic UI, by THIS app's own catalogue (note 11 item A) ------------
+			case "$toolkit" in
+			none|qml-bare)
+				case "$toolkit" in
+				none)
+					why="${bin}'s toolkit has no accessibility tree at all (tkinter, SDL)"
+					;;
+				qml-bare)
+					why="${bin}'s QML surfaces almost nothing to AT-SPI (measured in the r9 work dir: its tree held 3 nodes, \"gcompris-qt | GCompris\"), and its own catalogue is a Qt translation (${domain}), not a .mo — so a script can only compare pixels"
+					;;
+				esac
 				check "$desktop_id the Arabic proof that its toolkit can give" 0 \
-					"REPORTED: ${bin}'s toolkit ($toolkit) has no accessibility tree, so this check's Arabic proof is enumerated, not silent: LANGUAGE=ar in the app's own /proc/$pid_ar/environ (measured above), the app's own window in sway's tree, and the host's pixel count of the app's Arabic shot"
-			else
-				a11y_out=$(a11y_arabic "$pid_ar")
+					"REPORTED, not silent: $why. The enumerated proof of this app's Arabic: LANGUAGE=ar in the app's own /proc/$pid_ar/environ (measured above), the app's own window in sway's tree, and the host's pixel count of the app's Arabic shot"
+				;;
+			*)
+				a11y_out=$(a11y_arabic "$pid_ar" "$domain")
 				case "$a11y_out" in
-				ARABIC*)
+				APP-ARABIC*)
 					check "$desktop_id the Arabic proof that its toolkit can give" 0 \
-						"AT-SPI, selected BY PID $pid_ar: $(printf '%s' "$a11y_out" | cut -c1-110)"
+						"$(printf '%s' "$a11y_out" | cut -c1-110) — the name is one of ${domain}'s own msgstrs, read back from the image the build made"
 					;;
 				*)
 					check "$desktop_id the Arabic proof that its toolkit can give" 1 \
-						"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-110) for pid $pid_ar — an empty tree is a FAIL with its reason, never a pass"
+						"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-140) for pid $pid_ar — framework Arabic is r9's wrong-reason PASS, and an empty tree is a FAIL with its reason, never a pass"
 					;;
 				esac
-			fi
+				;;
+			esac
 		fi
 		[ -n "$pid_ar" ] && stop_pid "$pid_ar"
 	done
@@ -782,7 +831,7 @@ except OSError:
 			cres="no process"
 			if [ -n "$cpid" ] && [ -n "$(wait_for_window "$cpid" 25)" ]; then
 				sleep 2
-				cres=$(a11y_arabic "$cpid")
+				cres=$(a11y_arabic "$cpid" "kbruch.mo")
 			fi
 			diag "kbruch with [$carrier]" "$(printf '%s' "$cres" | cut -c1-160)"
 			[ -n "$cpid" ] && stop_pid "$cpid"
