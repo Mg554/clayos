@@ -252,6 +252,45 @@ wait_for_window() { # app-pid, seconds; a tree grows on the first frame, so WAIT
 	return 1
 }
 
+window_title_of() { # app-pid -> the window's title in sway's tree ("": none)
+	local want=$1
+	window_tree >/tmp/l3-tree.json 2>/dev/null || true
+	jq -r --argjson want "$want" '
+		[ .. | objects
+		  | select(.pid? == $want and (.rect.width // 0) > 2) ]
+		| .[0] // empty
+		| .name // empty
+	' /tmp/l3-tree.json 2>/dev/null | head -1
+}
+
+# NOTE 13 §1: the first window is often a SPLASH. r10's -ar.png for gcompris
+# (logo, mascot, "Made by KDE") and tuxpaint ("Tux Paint", "Version: 0.9.34")
+# were screens with NO UI text, and an enumerated Arabic proof PASS sat on
+# them. Which window shows the app's UI is MEASURED from sway's tree: the
+# splash ends and the main window either changes the TITLE (this pid's own
+# .name) or its RECT, and one of the two moves now. The output SAYS which.
+wait_main_window() { # app-pid -> "title ... -> ..." or "neither changed in ..."
+	local pid=$1 base_title base_rect title rect waited=0
+	base_title=$(window_title_of "$pid")
+	base_rect=$(window_rect_of "$pid")
+	while [ "$waited" -lt 45 ]; do
+		sleep 3
+		waited=$((waited + 3))
+		title=$(window_title_of "$pid")
+		rect=$(window_rect_of "$pid")
+		if [ "$title" != "$base_title" ] && [ -n "$title" ]; then
+			printf 'the main window is here by its TITLE after %ds: [%s] -> [%s]' "$waited" "${base_title:-(nothing)}" "$title"
+			return 0
+		fi
+		if [ "$rect" != "$base_rect" ] && [ -n "$rect" ]; then
+			printf 'the main window is here by its RECT after %ds: [%s] -> [%s]' "$waited" "${base_rect:-(nothing)}" "$rect"
+			return 0
+		fi
+	done
+	printf 'neither title nor rect changed in 45 s (sampled: title=[%s] rect=[%s])' "${base_title:-(nothing)}" "${base_rect:-(nothing)}"
+	return 0
+}
+
 app_binary() { # desktop_id -> the binary its OWN Exec line names (field codes dropped)
 	sed -n 's/^Exec=//p' "/usr/share/applications/$1" 2>/dev/null |
 		head -1 | sed 's/ %[^ ]*//g' | awk '{print $1}'
@@ -405,11 +444,14 @@ a11y_arabic() { # pid, this-app's own .mo files (space-separated)
 	# budget is out, and the final output carries the elapsed time, so "not
 	# in the tree" is measured, not assumed.
 	local pid=$1 domain=$2 out="" i=0 elapsed=""
+	# 15 tries measured: r11's ktouch was still off the a11y bus after the old
+	# 10 s budget ("after 10s of retrying: PID-NOT-IN-TREE 725,669,808") --
+	# give the bus 30 s before saying it never registers.
 	while : ; do
 		out="$(as_user python3 /tmp/l3-a11y.py "$pid" "${domain:--}" 2>&1 | tail -1)"
 		case "$out" in
 		PID-NOT-IN-TREE*)
-			if [ "$i" -ge 5 ]; then
+			if [ "$i" -ge 15 ]; then
 				elapsed=$((i * 2))
 				printf 'after %ds of retrying: %s\n' "$elapsed" "$out"
 				return 0
@@ -719,9 +761,14 @@ except OSError:
 		eng_start=$SECONDS
 		pid="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "$bin_path")"
 		rect=""
+		main_note=""
 		if [ -n "$pid" ]; then
 			rect=$(wait_for_window "$pid" 25)
-			[ -n "$rect" ] && rect=$(focus_window "$pid")
+			if [ -n "$rect" ]; then
+				# The shot must show the app's UI, not its splash (note 13 §1).
+				main_note=$(wait_main_window "$pid")
+				rect=$(focus_window "$pid")
+			fi
 		fi
 		if [ -n "$pid" ] && [ -n "$rect" ]; then
 			check "$desktop_id launches in the session in English" 0 \
@@ -734,7 +781,7 @@ except OSError:
 				while IFS= read -r line; do emit "$line"; done < <(base64 -w 76 "$shot" 2>/dev/null)
 				emit "SHOT-END ${desktop_id}-en"
 				check "$desktop_id the English screenshot" 0 \
-					"grim cropped $(wc -c <"$shot") bytes to the app's own window rect $geom, sent to the host for the pixel count"
+					"grim cropped $(wc -c <"$shot") bytes to the app's own window rect $geom, sent to the host for the pixel count; the window this shot shows: $main_note"
 			else
 				check "$desktop_id the English screenshot" 1 \
 					"grim failed or wrote nothing for rect ${geom:-UNKNOWABLE-from-$rect}"
@@ -771,9 +818,17 @@ except OSError:
 				fi
 			fi
 			pid_ar="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "LANGUAGE=ar" "$bin_path")"
+			rect_ar=""
+			main_note_ar=""
 			if [ -n "$pid_ar" ]; then
 				rect_ar=$(wait_for_window "$pid_ar" 25)
-				[ -n "$rect_ar" ] && rect_ar=$(focus_window "$pid_ar")
+				if [ -n "$rect_ar" ]; then
+					# The Arabic shot is evidence: splash screenshots (r10's
+					# gcompris and tuxpaint) hid the app's UI and passed on
+					# nothing. Wait for the main window by ITS OWN movement.
+					main_note_ar=$(wait_main_window "$pid_ar")
+					rect_ar=$(focus_window "$pid_ar")
+				fi
 			fi
 		fi
 		if [ "$lang_line" != "ar" ]; then
@@ -801,7 +856,7 @@ except OSError:
 			case "$got_locale:$toolkit" in
 			yes:*)
 				check "$desktop_id launches in the language its child set (Arabic)" 0 \
-					"pid $pid_ar in sway's tree at $rect_ar, and LANGUAGE=ar is in the app's OWN /proc/$pid_ar/environ — the kernel's record of the language carrier a real install can give: no generated locale behind anyone's back"
+					"pid $pid_ar in sway's tree at $rect_ar with the window the shot really shows: $main_note_ar — and LANGUAGE=ar is in the app's OWN /proc/$pid_ar/environ (the kernel's record of the language carrier a real install can give: no generated locale behind anyone's back)"
 				;;
 			no:*)
 				check "$desktop_id launches in the language its child set (Arabic)" 1 \
@@ -833,8 +888,24 @@ except OSError:
 					why="${bin}'s QML surfaces almost nothing to AT-SPI (measured in the r9 work dir: its tree held 3 nodes, \"gcompris-qt | GCompris\"), and its own catalogue is a Qt translation (${domain}), not a .mo — so a script can only compare pixels"
 					;;
 				esac
-				check "$desktop_id the Arabic proof that its toolkit can give" 0 \
-					"REPORTED, not silent: $why. The enumerated proof of this app's Arabic: LANGUAGE=ar in the app's own /proc/$pid_ar/environ (measured above), the app's own window in sway's tree, and the host's pixel count of the app's Arabic shot"
+				# note 13 §2, measured from the image's own thonny package:
+				# languages.BASE_LANGUAGE_CODE="en_US" is the default of
+				# "general.language", _compute_thonny_user_dir puts the file at
+				# XDG_CONFIG_HOME/Thonny/configuration.ini, and no env carrier
+				# (LANGUAGE/QT_*) is read for the UI language. What Thonny
+				# speaks after this launch is measured here, from its own file.
+				if [ "$desktop_id" = "org.thonny.Thonny.desktop" ]; then
+					thonny_cfg=/home/$USER_NAME/.config/Thonny/configuration.ini
+					if [ -f "$thonny_cfg" ]; then
+						thonny_lang=$(sed -n 's/^language[ ]*=[ ]*//p' "$thonny_cfg" | head -1)
+						why="Thonny's UI language is its OWN setting [general] language=${thonny_lang:-<blank>} in $thonny_cfg (measured after this Arabic launch; the package defaults it to en_US and reads no LANGUAGE environment)"
+					else
+						why="Thonny's UI language is its OWN setting, but $thonny_cfg does not exist after this Arabic launch (the first-run 'Language: English' dialog is what this launch shows and it needs a human; the environment's LANGUAGE never reaches Thonny)"
+					fi
+					diag "thonny's own language measure" "$(printf '%s' "$why" | cut -c1-200)"
+				fi
+				check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+					"not machine-checkable: $why; the main window arrived as measured: $main_note_ar — the Arabic screenshot above (shot ${desktop_id}-ar, artifacts/${desktop_id}-ar.png on the host) is for a human, and the L3-REPORT lists this app's Arabic as human-checked"
 				;;
 			*)
 				a11y_out=$(a11y_arabic "$pid_ar" "$domain")
