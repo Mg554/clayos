@@ -761,6 +761,37 @@ except OSError:
 	fi
 
 	# --- the launches: one language carrier, one launch, one window, one shot --------------
+	# NOTE 15 (also note 14 step 2): r12's seven flat shots (kgeography en+ar, marble
+	# en+ar, thonny en+ar, kbruch ar - the 1003/1212-byte PNGs) were the LOCK SCREEN.
+	# The app loop had grown past the session's idle timeout: clayos-desktop-config
+	# runs `swayidle -w timeout 600 'swaylock -f -c 000000'`, and grim photographs
+	# whatever is on the screen - a locked session's screen IS black. The product is
+	# right; the harness ran past it. Two harness rules (50-clayos.conf untouched):
+	#   (a) THIS session's swayidle stops by PID before the loop (idle locking is
+	#       C2's subject, not L3's), with the pid said in the log;
+	#   (b) before EVERY grim, a live swaylock fails the shot check with the lock
+	#       wording, never with "flat colour".
+	sway_lock_verdict() { # pgrep-output -> "the screen is locked (swaylock pid N)" or ""
+		local p=""
+		p=$(printf '%s' "$1" | head -1)
+		if [ -n "$p" ]; then
+			printf 'the screen is locked (swaylock pid %s)' "$p"
+		fi
+	}
+	idle_pid=$(pgrep -u "$USER_NAME" -x swayidle 2>/dev/null | head -1)
+	if [ -n "$idle_pid" ]; then
+		kill "$idle_pid" 2>/dev/null
+		sleep 1
+		left=$(pgrep -u "$USER_NAME" -x swayidle 2>/dev/null | tr '\n' ' ')
+		if [ -n "$left" ]; then
+			say "the session's swayidle was sent TERM as pid $idle_pid but is STILL RUNNING (${left}): the app loop continues under the live swaylock verdict below"
+		else
+			say "the session's swayidle stopped: was pid $idle_pid, none left; idle locking is C2's subject, not L3's (supervisor note 15)"
+		fi
+	else
+		say "no swayidle process for $USER_NAME to stop: the session's idle locker was not running"
+	fi
+
 	apps_measured=0
 	for app in "${APPS[@]}"; do
 		IFS='|' read -r desktop_id bin toolkit domain <<<"$app"
@@ -792,18 +823,23 @@ except OSError:
 		if [ -n "$pid" ] && [ -n "$rect" ]; then
 			check "$desktop_id launches in the session in English" 0 \
 				"pid $pid started in the session and its own window entered sway's tree at $rect"
-			shot=/tmp/l3-shot.png
-			rm -f "$shot"
-			geom=$(printf '%s' "$rect" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2 \3x\4/p')
-			if [ -n "$geom" ] && as_user grim -g "$geom" "$shot" 2>/dev/null && [ -s "$shot" ]; then
-				emit "SHOT-BEGIN ${desktop_id}-en"
-				while IFS= read -r line; do emit "$line"; done < <(base64 -w 76 "$shot" 2>/dev/null)
-				emit "SHOT-END ${desktop_id}-en"
-				check "$desktop_id the English screenshot" 0 \
-					"grim cropped $(wc -c <"$shot") bytes to the app's own window rect $geom, sent to the host for the pixel count; the window this shot shows: $main_note"
+			locked=$(sway_lock_verdict "$(pgrep -u "$USER_NAME" -x swaylock 2>/dev/null)")
+			if [ -n "$locked" ]; then
+				check "$desktop_id the English screenshot" 1 "$locked: the shot would be the lock screen"
 			else
-				check "$desktop_id the English screenshot" 1 \
-					"grim failed or wrote nothing for rect ${geom:-UNKNOWABLE-from-$rect}"
+				shot=/tmp/l3-shot.png
+				rm -f "$shot"
+				geom=$(printf '%s' "$rect" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2 \3x\4/p')
+				if [ -n "$geom" ] && as_user grim -g "$geom" "$shot" 2>/dev/null && [ -s "$shot" ]; then
+					emit "SHOT-BEGIN ${desktop_id}-en"
+					while IFS= read -r line; do emit "$line"; done < <(base64 -w 76 "$shot" 2>/dev/null)
+					emit "SHOT-END ${desktop_id}-en"
+					check "$desktop_id the English screenshot" 0 \
+						"grim cropped $(wc -c <"$shot") bytes to the app's own window rect $geom, sent to the host for the pixel count; the window this shot shows: $main_note"
+				else
+					check "$desktop_id the English screenshot" 1 \
+						"grim failed or wrote nothing for rect ${geom:-UNKNOWABLE-from-$rect}"
+				fi
 			fi
 		else
 			why="the exec line started nothing"
@@ -882,6 +918,10 @@ except OSError:
 					"the app's /proc/$pid_ar/environ does NOT carry LANGUAGE=ar — $(tr '\0' '\n' <"/proc/$pid_ar/environ" 2>/dev/null | grep -E '^(LANGUAGE|LC_)' | head -2 | tr '\n' ' ')"
 				;;
 			esac
+			locked=$(sway_lock_verdict "$(pgrep -u "$USER_NAME" -x swaylock 2>/dev/null)")
+			if [ -n "$locked" ]; then
+				check "$desktop_id the Arabic screenshot" 1 "$locked: the shot would be the lock screen"
+			else
 			shot=/tmp/l3-shot-ar.png
 			rm -f "$shot"
 			geom=$(printf '%s' "$rect_ar" | sed -n 's/.*x=\([-0-9]*\) y=\([-0-9]*\) w=\([0-9]*\) h=\([0-9]*\).*/\1,\2 \3x\4/p')
@@ -894,6 +934,7 @@ except OSError:
 			else
 				check "$desktop_id the Arabic screenshot" 1 \
 					"grim failed or wrote nothing for rect ${geom:-UNKNOWABLE-from-$rect_ar}"
+			fi
 			fi
 
 			## the Arabic UI, by THIS app's own catalogue (note 11 item A) ------------
