@@ -100,7 +100,7 @@ fi
 image="$tmp/l3-boot.img"
 if "$clone/scripts/in-build-env.sh" --root --net-admin --image "$build_image" \
 	--repo "$clone" -- \
-	bash -c "cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub packages/clayos-family packages/clayos-learn-apps; do (cd \$p && dpkg-buildpackage -us -uc -b) || { echo \"BUILD FAILED for \$p\"; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l3-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l3.img" \
+	bash -c "export CLAYOS_REQUIRE_NFT_TEST=1; cd /clayos && for p in packages/clayos-base packages/clayos-desktop packages/clayos-desktop-config packages/clayos-learn packages/clayos-learn-hub packages/clayos-family packages/clayos-learn-apps; do (cd \$p && dpkg-buildpackage -us -uc -b) || { echo \"BUILD FAILED for \$p\"; exit 1; }; done && mkdir -p /clayos/build && /clayos/scripts/l3-make-rootfs.sh /clayos /clayos/build/rootfs /clayos/build/l3.img" \
 	>"$tmp/build.log" 2>&1; then
 	cp "$clone/build/l3.img" "$image" 2>/dev/null || true
 	if [ -f "$image" ]; then
