@@ -823,20 +823,43 @@ except OSError:
 	# glibc gettext DOES honour LANGUAGE under LC_ALL=C.UTF-8 (measured on the host:
 	# "  Candidate: " -> "  مرشّح: "), so the question is KI18n's. One app, each
 	# carrier, the a11y tree's answer. The project picks the carrier from this.
-	kbruch_bin=$(app_binary org.kde.kbruch.desktop)
-	if [ -n "$kbruch_bin" ]; then
-		for carrier in "LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar LANGUAGE=ar" "LC_ALL= LANG=ar LANGUAGE=ar"; do
-			# shellcheck disable=SC2086 # one assignment per word, on purpose
-			cpid=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 $carrier "$kbruch_bin")
-			cres="no process"
-			if [ -n "$cpid" ] && [ -n "$(wait_for_window "$cpid" 25)" ]; then
-				sleep 2
-				cres=$(a11y_arabic "$cpid" "kbruch.mo")
+	#
+	# NOTE 11 item B, the evidence, not the guess: the .mo's CONTENT is proven
+	# on the host first (msgunfmt inside the build container on the r9 image):
+	# "Learning"->"تعلم", "KBruch"->"الكسور", "Exercise"->"تدريب",
+	# "KBruch modes:"->"أنماط الكسور:". So the fault is LOADING, and the
+	# carriers get kbruch.mo's own read-back (guest python gettext) plus the
+	# first carrier's stderr under kf.i18n logging, which the launcher keeps
+	# in /tmp/l3-app-stderr.log (one file, last launch wins).
+	mo_readback=$(python3 - <<'MOEOF' 2>&1
+import gettext, json
+with open("/usr/share/locale/ar/LC_MESSAGES/kbruch.mo", "rb") as fh:
+    cat = gettext.GNUTranslations(fh)._catalog or {}
+print(json.dumps({k: cat.get(k) for k in ("Learning", "KBruch modes:", "Exercise")}, ensure_ascii=False))
+MOEOF
+	)
+	diag "kbruch.mo's own read-back in the guest" "$(printf '%s' "$mo_readback" | cut -c1-160)"
+	for carrier in "LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar LANGUAGE=ar" "LC_ALL= LANG=ar LANGUAGE=ar"; do
+		# shellcheck disable=SC2086 # one assignment per word, on purpose
+		cpid=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 $carrier "$kbruch_bin")
+		cres="no process"
+		if [ -n "$cpid" ] && [ -n "$(wait_for_window "$cpid" 25)" ]; then
+			sleep 2
+			cres=$(a11y_arabic "$cpid" "kbruch.mo")
+		fi
+		diag "kbruch with [$carrier]" "$(printf '%s' "$cres" | cut -c1-160)"
+		# The FIRST carrier is the one the product ships; its stderr under
+		# kf.i18n logging is the loading evidence item B asks for.
+		if [ "$carrier" = "LANGUAGE=ar" ]; then
+			cpid2=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_LOGGING_RULES="kf.i18n*=true" "LANGUAGE=ar" "$kbruch_bin")
+			if [ -n "$cpid2" ] && [ -n "$(wait_for_window "$cpid2" 25)" ]; then
+				sleep 3
+				diag "kbruch stderr under kf.i18n logging (LANGUAGE=ar)" "$(head -c 200 /tmp/l3-app-stderr.log 2>/dev/null | tr '\n' ';' | cut -c1-190)"
 			fi
-			diag "kbruch with [$carrier]" "$(printf '%s' "$cres" | cut -c1-160)"
-			[ -n "$cpid" ] && stop_pid "$cpid"
-		done
-	fi
+			[ -n "$cpid2" ] && stop_pid "$cpid2"
+		fi
+		[ -n "$cpid" ] && stop_pid "$cpid"
+	done
 
 	# --- the Kiwix reader: installed, and NO content bundled ----------------------------
 	# The brief: the reader is installed, the content is not (ZIM files are
