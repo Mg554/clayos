@@ -693,6 +693,7 @@ except OSError:
 		fi
 
 		## English: the session's own environment, nothing forced --------------------
+		eng_start=$SECONDS
 		pid="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "$bin_path")"
 		rect=""
 		if [ -n "$pid" ]; then
@@ -732,6 +733,20 @@ except OSError:
 		pid_ar=""
 		rect_ar=""
 		if [ "$lang_line" = "ar" ]; then
+			# NOTE 11 item C: tuxpaint refuses a second start within 30 s of the
+			# first -- r9's Arabic launch, seconds after the English one, printed
+			# "TuxPaint will not run before 30 seconds have elapsed since it was
+			# last started" (kept by the launcher in /tmp/l3-app-stderr.log) and
+			# never opened. The English start is the lock's reference point, so
+			# the harness waits out the remainder; --nolockfile would change the
+			# product's launch, and this is the product's own lock.
+			if [ "$bin" = tuxpaint ]; then
+				remain=$((eng_start + 36 - SECONDS))
+				if [ "$remain" -gt 0 ]; then
+					say "tuxpaint's own 30-second lock: waiting ${remain}s before the Arabic start (the English start was $SECONDS seconds ago, lock counted from it)"
+					sleep "$remain"
+				fi
+			fi
 			pid_ar="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "LANGUAGE=ar" "$bin_path")"
 			if [ -n "$pid_ar" ]; then
 				rect_ar=$(wait_for_window "$pid_ar" 25)
