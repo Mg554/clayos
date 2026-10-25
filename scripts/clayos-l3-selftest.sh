@@ -937,6 +937,12 @@ else
 	done <"$owned_list"
 	info_after=$(find /var/lib/dpkg/info -maxdepth 1 -name 'clayos-learn-apps.*' 2>/dev/null | wc -l)
 
+	# The marker is the MEASUREMENT note 12 asked for: a package that was
+	# NEVER installed gives the same "0 of 0" numbers as one an earlier phase
+	# purged, so the "already not installed" PASS may only speak of an
+	# earlier purge when this file says one HAPPENED -- with its own boot id,
+	# since a same-disk bootloader always boots "this machine".
+	marker=/var/lib/clayos-l3-purged
 	# before_files > 0 for a purge that HAPPENED on this boot. The third boot
 	# (the plain-VGA boot, also phase 2 on the same disk) finds the package
 	# already purged by the second: dpkg lists 0 owned files and r9's vga
@@ -945,11 +951,27 @@ else
 	# phase, still measured on its own terms: the remnants stay zero.
 	if [ "$purge_rc" -eq 0 ] && [ "$after_files" -eq 0 ] && [ "$info_after" -eq 0 ]; then
 		if [ "$before_files" -gt 0 ]; then
+			printf '%s %s\n' "$before_files" "$(cat /proc/sys/kernel/random/boot_id)" >"$marker"
 			check "purging clayos-learn-apps leaves nothing behind" 0 \
 				"dpkg purge returned 0. the package owned $before_files file(s) (dpkg -L, before), $after_files left; the dpkg info dir had $info_before control file(s), now $info_after"
 		else
-			check "purging clayos-learn-apps leaves nothing behind" 0 \
-				"the package was ALREADY not installed on this boot (an earlier phase's purge on this same disk, still in force): dpkg owns $before_files file(s) of this package and keeps $info_after info file(s) — purge rc $purge_rc, nothing left, nothing returned"
+			marker_boot=$(sed -n 's/^[0-9]* //p' "$marker" 2>/dev/null)
+			this_boot=$(cat /proc/sys/kernel/random/boot_id)
+			# a marker that names THIS boot, said plainly in the FAIL: with the
+			# text inline in ${marker:+...} bash dropped the double-quote
+			# context after the nested $() (measured: "unexpected EOF while
+			# looking for matching ''' at the file's end), so it is built here.
+			marker_note="no marker file at all"
+			if [ -f "$marker" ]; then
+				marker_note="its marker says: $(tr '\n' ' ' <"$marker")"
+			fi
+			if [ -n "$marker_boot" ] && [ "$marker_boot" != "$this_boot" ]; then
+				check "purging clayos-learn-apps leaves nothing behind" 0 \
+					"the package was ALREADY not installed on this boot, and the MARKER measures the earlier purge: $marker says $(tr '\n' ' ' <"$marker"), from boot ${marker_boot:0:8}, while this boot is ${this_boot:0:8} — dpkg owns $before_files file(s) of the package and keeps $info_after info file(s), nothing returned"
+			else
+				check "purging clayos-learn-apps leaves nothing behind" 1 \
+					"nothing to purge (dpkg owns 0 files, 0 info files) and no record of an earlier purge: $marker_note — a broken build or a mutation that drops the package must FAIL here, not pass with the same numbers"
+			fi
 		fi
 	else
 		check "purging clayos-learn-apps leaves nothing behind" 1 \
