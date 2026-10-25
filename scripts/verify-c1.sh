@@ -253,7 +253,14 @@ env_run() {
 # DEPENDS on it, and a dependency that is not built cannot be installed. Inside the CLEAN
 # CLONE, so a .deb from the working tree cannot be picked up even if one exists.
 for p in $OUR_PACKAGES; do
-	if env_run -- bash -c "cd /clayos/packages/$p && dpkg-buildpackage -us -uc -b" >"$tmp/build-$p.log" 2>&1; then
+#	--root --net-admin needed since 92595fe (Oct 23): clayos-family's build-time
+#	unit test test_nft_ruleset.py runs `nft -c`, which needs the NET_ADMIN
+#	capability AND root (a non-root uid holding the same capability still
+#	measures EPERM on the netlink, repro'd here). verify-l3 already granted
+#	both for its own full-package build; C1 must too. --root's own EXIT trap
+#	chowns the build's output back to the host user (C1.6 stays green).
+# shellcheck disable=SC2016
+	if env_run --root --net-admin -- bash -c "cd /clayos/packages/$p && dpkg-buildpackage -us -uc -b" >"$tmp/build-$p.log" 2>&1; then
 		report "C1.1 build $p" 0 "dpkg-buildpackage produced $(find "$clone/packages" -maxdepth 1 -name "${p}_*.deb" | wc -l) .deb"
 	else
 		report "C1.1 build $p" 1 "build failed: $(grep -E '^dpkg-buildpackage: error|error:' "$tmp/build-$p.log" | tail -1 | cut -c1-110)"
