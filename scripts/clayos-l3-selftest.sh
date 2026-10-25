@@ -935,7 +935,7 @@ except OSError:
 					;;
 				*)
 					check "$desktop_id the Arabic proof that its toolkit can give" 1 \
-						"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-140) for pid $pid_ar — framework Arabic is r9's wrong-reason PASS, and an empty tree is a FAIL with its reason, never a pass"
+						"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-140) for pid $pid_ar — framework Arabic is r9's wrong-reason PASS, and an empty tree is a FAIL with its reason, never a pass; the own-catalogue loader itself is measured in DIAG 'glibc gettext in the guest' (dgettext under the image's C locale: ENGLISH, /usr/lib/locale holds only C.utf8)"
 					;;
 				esac
 				;;
@@ -948,17 +948,25 @@ except OSError:
 	# --- WHICH language carrier reaches a KDE app? (DIAG only, not a check) -------------
 	# r7: KBruch under LANGUAGE=ar mirrored its menus (Qt's own Arabic) but every
 	# word stayed English (KI18n loaded no kbruch.mo, although it is installed).
-	# glibc gettext DOES honour LANGUAGE under LC_ALL=C.UTF-8 (measured on the host:
-	# "  Candidate: " -> "  مرشّح: "), so the question is KI18n's. One app, each
-	# carrier, the a11y tree's answer. The project picks the carrier from this.
 	#
 	# NOTE 11 item B, the evidence, not the guess: the .mo's CONTENT is proven
 	# on the host first (msgunfmt inside the build container on the r9 image):
 	# "Learning"->"تعلم", "KBruch"->"الكسور", "Exercise"->"تدريب",
 	# "KBruch modes:"->"أنماط الكسور:". So the fault is LOADING, and the
-	# carriers get kbruch.mo's own read-back (guest python gettext) plus the
-	# first carrier's stderr under kf.i18n logging, which the launcher keeps
-	# in /tmp/l3-app-stderr.log (one file, last launch wins).
+	# carriers get kbruch.mo's own read-back (guest python gettext).
+	#
+	# ROOT CAUSE, measured twice (the r9 host idea "glibc honours LANGUAGE
+	# under LC_ALL=C.UTF-8" is DISPROVEN): glibc's guess_category_value()
+	# returns the locale unchanged for "C" and "C.<encoding>" — "Ignore
+	# LANGUAGE ... also if the locale is set to C.UTF-8 ... by-design
+	# behaviour for glibc" (glibc 2.41, intl/dcigettext.c) — so dgettext
+	# never opens kbruch.mo; an LD_PRELOAD shim in a chroot of the r11
+	# image saw bindtextdomain(kbruch, /usr/share/locale) and
+	# dgettext(kbruch, Learning) return the msgid with ZERO .mo opens;
+	# and /usr/lib/locale in this image holds only C, C.utf8, POSIX. The
+	# same dgettext TRANSLATES when a non-C locale is the process locale
+	# (localedef ar_SA.UTF-8 in the chroot), so the lever is the locale,
+	# not KI18n. The guest measures its OWN copy of this below.
 	mo_readback=$(python3 - <<'MOEOF' 2>&1
 import gettext, json
 with open("/usr/share/locale/ar/LC_MESSAGES/kbruch.mo", "rb") as fh:
@@ -980,19 +988,39 @@ MOEOF
 			cres=$(a11y_arabic "$cpid" "kbruch.mo")
 		fi
 		diag "kbruch with [$carrier]" "$(printf '%s' "$cres" | cut -c1-160)"
-		# The FIRST carrier is the one the product ships; its stderr under
-		# kf.i18n logging is the loading evidence item B asks for.
-		if [ "$carrier" = "LANGUAGE=ar" ]; then
-			cpid2=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_LOGGING_RULES="kf.i18n*=true" "LANGUAGE=ar" "$kbruch_bin")
-			if [ -n "$cpid2" ] && [ -n "$(wait_for_window "$cpid2" 25)" ]; then
-				sleep 3
-				diag "kbruch stderr under kf.i18n logging (LANGUAGE=ar)" "$(head -c 200 /tmp/l3-app-stderr.log 2>/dev/null | tr '\n' ';' | cut -c1-190)"
-			fi
-			[ -n "$cpid2" ] && stop_pid "$cpid2"
-		fi
 		[ -n "$cpid" ] && stop_pid "$cpid"
-	done
+		done
 	fi
+
+	# THE mechanism, measured IN THE GUEST (no compile needed): the same
+	# bindtextdomain+dgettext call KI18n's KCatalog makes, via libc ctypes,
+	# after the setlocale(LC_ALL, "") Qt/GTK apps run at startup. Proven on
+	# the host (a chroot of the r11 image): with the image's own locale set
+	# (LC_ALL=C) it returns ENGLISH; with locaSA.UTF-8 generated and
+	# LC_MESSAGES set it returns "تعلم" — the lever is the generated locale,
+	# which the image (by design) does not ship. The guest measures its OWN
+	# copy below.
+	gettext_measure=$(python3 - <<'GETEOF' 2>&1
+import ctypes, os, json
+libc = ctypes.CDLL("libc.so.6")
+libc.bindtextdomain.argtypes = (ctypes.c_char_p, ctypes.c_char_p)
+libc.bindtextdomain.restype = ctypes.c_char_p
+libc.bind_textdomain_codeset.argtypes = (ctypes.c_char_p, ctypes.c_char_p)
+libc.dgettext.restype = ctypes.c_char_p
+libc.setlocale.restype = ctypes.c_char_p
+sl = libc.setlocale(6, b"")   # LC_ALL = 6: what Qt/GTK apps do at startup
+libc.bindtextdomain(b"kbruch", b"/usr/share/locale")
+libc.bind_textdomain_codeset(b"kbruch", b"UTF-8")
+r = libc.dgettext(b"kbruch", b"Learning")
+val = (r or b"").decode("utf-8", "replace")
+env = {k: os.environ.get(k, "<unset>") for k in ("LANGUAGE", "LANG", "LC_ALL", "LC_MESSAGES")}
+print(json.dumps({"env at launch": env,
+                  "setlocale(LC_ALL,\"\") -> ": (sl or b"").decode("utf-8", "replace"),
+                  "dgettext -> ": val, "verdict": "TRANSLATED" if val != "Learning" else "ENGLISH",
+                  "/usr/lib/locale": sorted(os.listdir("/usr/lib/locale"))}, ensure_ascii=False))
+GETEOF
+	)
+	diag "glibc gettext in the guest" "$(printf '%s' "$gettext_measure" | cut -c1-210)"
 
 	# --- the Kiwix reader: installed, and NO content bundled ----------------------------
 	# The brief: the reader is installed, the content is not (ZIM files are
