@@ -9,10 +9,11 @@
 #
 # THE SUPERVISOR NOTE 2 ITEM D CORRECTIONS, BUILT IN:
 #   1. the Arabic launches use the locale the image REALLY generates
-#      (LANGUAGE=ar, the child's own choice, per app), and the app is
-#      PROVEN to have got it: the gate reads the app's OWN
-#      /proc/<pid>/environ, which the kernel wrote, not anything this
-#      script hopes.
+#      (note 14: LC_MESSAGES=ar_JO.UTF-8 - the locale clayos-base's own
+#      postinst generates - plus LANGUAGE=ar, the child's own choice,
+#      per app; LC_ALL cleared), and the app is PROVEN to have got it:
+#      the gate reads the app's OWN /proc/<pid>/environ, which the
+#      kernel wrote, not anything this script hopes.
 #   2. nothing is launched as root: apps open inside a sway session the way
 #      L1 opens the hub, and the child's language comes from the Family
 #      policy that this boot created through the CLI.
@@ -153,22 +154,37 @@ else
 	exit 1
 fi
 
-# THE LANGUAGE CARRIER, NOT A TEST-ONLY FIXTURE. Note 4 item 5: ar_AE.UTF-8 existed
-# ONLY in the test image, so the gate was measuring a locale the product
-# never delivered. Measured instead: NOTHING is generated behind the user's
-# back (locale -a has no ar_*), the system default stays C.UTF-8, and the
-# apps get Arabic the way L1's own software does — the launcher hands the
-# app the CHILD's language in LANGUAGE=ar, and the app's own environ says
-# so (measured at every launch below). If an app turns out to need a glibc
-# locale after all, that is a FINDING for the report, not a fixture.
-ar_line=$(locale -a 2>/dev/null | grep -i '^ar_' | head -1)
-default_locale=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | head -1)
-if [ -z "$ar_line" ] && [ "${default_locale:-}" = "C.UTF-8" ]; then
-	check "no locale is generated behind the user's back and the default stays C.UTF-8" 0 \
-		"locale -a lists no ar_* locale at all, and /etc/default/locale says $default_locale — the apps' Arabic comes from LANGUAGE=ar in their own environ (measured at each launch), the way a real install delivers it"
+# THE LANGUAGE CARRIER AND THE DECLARED LOCALE. Note 14 (supersedes note 4
+# item 5's "the carrier is LANGUAGE=ar alone"): measured on trixie's glibc
+# 2.41, dcigettext.c ignores LANGUAGE under a C or C.<encoding> process
+# locale, so LANGUAGE=ar alone cannot carry Arabic to the gettext apps. The
+# product ships ONE Arabic locale, the Debian way: clayos-base's postinst
+# enables ar_JO.UTF-8 in /etc/locale.gen and runs locale-gen; the SYSTEM
+# default stays C.UTF-8; an Arabic child gets LC_MESSAGES=ar_JO.UTF-8 and
+# LANGUAGE=ar, LC_ALL cleared (measured at every launch below). What is
+# checked here:
+#   (1) /etc/locale.gen's enabled lines are EXACTLY the product's one
+#       declaration, and locale -a is exactly C, C.utf8, POSIX and
+#       ar_JO.utf8 — nothing else. An extra locale (the mutation
+#       extra-locale-line enables en_US.UTF-8 in the postinst) fails here
+#       by name;
+#   (2) /etc/default/locale still says C.UTF-8.
+gen_expected='ar_JO.UTF-8 UTF-8'
+if [ ! -f /etc/locale.gen ]; then
+	check "the locales the product declares are generated and the default stays C.UTF-8" 1 \
+		"/etc/locale.gen does not exist on this guest: the declared locale never got enabled, so an Arabic child has no carrier"
 else
-	check "no locale is generated behind the user's back and the default stays C.UTF-8" 1 \
-		"locale -a $( [ -n "$ar_line" ] && printf 'lists %s' "$ar_line" || printf 'list empty' ), /etc/default/locale says ${default_locale:-NOTHING} — one of these was set up behind the user's back"
+	gen_enabled=$(grep -vE '^[[:space:]]*(#|$)' /etc/locale.gen | tr -d '\r')
+	locales_got=$(locale -a 2>/dev/null | tr -d '\r' | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+	locales_want='ar_jo.utf8 c c.utf8 posix'
+	default_locale=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | tr -d '"' | head -1)
+	if [ "$gen_enabled" = "$gen_expected" ] && [ "$locales_got" = "$locales_want" ] && [ "${default_locale:-}" = "C.UTF-8" ]; then
+		check "the locales the product declares are generated and the default stays C.UTF-8" 0 \
+			"/etc/locale.gen's enabled line(s): [$gen_enabled] exactly; locale -a: $locales_got exactly; /etc/default/locale says $default_locale — the one locale is shipped by clayos-base's postinst (note 14 item 1), the default is untouched"
+	else
+		check "the locales the product declares are generated and the default stays C.UTF-8" 1 \
+			"plan: enabled [$gen_expected], locales [$locales_want], LANG=C.UTF-8; measured: enabled [$(printf '%s' "$gen_enabled" | tr '\n' '|')], locales [$locales_got], LANG=${default_locale:-NOTHING} — the guest generates a locale the product does not declare (the extra-locale-line mutation shape) or lost the one it does"
+	fi
 fi
 
 # --- 3. log in through greetd and get a sway session (L1's flow) ----------------------
@@ -872,7 +888,11 @@ except OSError:
 					sleep "$remain"
 				fi
 			fi
-			pid_ar="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "LANGUAGE=ar" "$bin_path")"
+			# NOTE 14: the carrier is the GENERATED locale plus the child's
+			# language - LC_MESSAGES=ar_JO.UTF-8 and LANGUAGE=ar, LC_ALL
+			# cleared (the empty assignment). No generated locale in the
+			# image, no app can reach Arabic through glibc's gettext.
+			pid_ar="$(start_in_session "/tmp/l3.pid" "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" "LC_ALL=" "LC_MESSAGES=ar_JO.UTF-8" "LANGUAGE=ar" "$bin_path")"
 			rect_ar=""
 			main_note_ar=""
 			if [ -n "$pid_ar" ]; then
@@ -893,7 +913,7 @@ except OSError:
 				"the Arabic launch was not attempted: ${lang_line:-no language} on the child"
 		elif [ -z "$pid_ar" ]; then
 			check "$desktop_id launches in the language its child set (Arabic)" 1 \
-				"the exec line started nothing under LANGUAGE=ar"
+				"the exec line started nothing under the note-14 carrier (LC_MESSAGES=ar_JO.UTF-8 LANGUAGE=ar, LC_ALL cleared)"
 			check "$desktop_id the Arabic proof that its toolkit can give" 1 \
 				"there was no process to measure: $(tail -c 120 /tmp/l3-swaymsg.out 2>/dev/null | tr '\n' ' ')"
 		elif [ -z "$rect_ar" ]; then
@@ -904,18 +924,23 @@ except OSError:
 		else
 			got_locale=yes
 			if [ -f "/proc/$pid_ar/environ" ]; then
-				tr '\0' '\n' <"/proc/$pid_ar/environ" 2>/dev/null | grep -qx "LANGUAGE=ar" || got_locale=no
+				env_carrier=$(tr '\0' '\n' <"/proc/$pid_ar/environ" 2>/dev/null | grep -E '^(LANGUAGE|LC_MESSAGES|LC_ALL)=' | sort | tr '\n' '|')
+				case "$env_carrier" in
+				"LANGUAGE=ar|LC_ALL=|LC_MESSAGES=ar_JO.UTF-8|"*) got_locale=yes ;;
+				*) got_locale=no ;;
+				esac
 			else
+				env_carrier="<no /proc/$pid_ar/environ>"
 				got_locale=no
 			fi
 			case "$got_locale:$toolkit" in
 			yes:*)
 				check "$desktop_id launches in the language its child set (Arabic)" 0 \
-					"pid $pid_ar in sway's tree at $rect_ar with the window the shot really shows: $main_note_ar — and LANGUAGE=ar is in the app's OWN /proc/$pid_ar/environ (the kernel's record of the language carrier a real install can give: no generated locale behind anyone's back)"
+					"pid $pid_ar in sway's tree at $rect_ar with the window the shot really shows: $main_note_ar — and the app's OWN /proc/$pid_ar/environ carries the note-14 carrier verbatim: $env_carrier (LANGUAGE=ar and LC_MESSAGES=ar_JO.UTF-8, LC_ALL cleared; a real install can give exactly this because the locale itself is shipped by clayos-base)"
 				;;
 			no:*)
 				check "$desktop_id launches in the language its child set (Arabic)" 1 \
-					"the app's /proc/$pid_ar/environ does NOT carry LANGUAGE=ar — $(tr '\0' '\n' <"/proc/$pid_ar/environ" 2>/dev/null | grep -E '^(LANGUAGE|LC_)' | head -2 | tr '\n' ' ')"
+					"the app's /proc/$pid_ar/environ does NOT carry the note-14 carrier (expected LANGUAGE=ar, LC_ALL=, LC_MESSAGES=ar_JO.UTF-8) — measured: $env_carrier"
 				;;
 			esac
 			locked=$(sway_lock_verdict "$(pgrep -u "$USER_NAME" -x swaylock 2>/dev/null)")
@@ -976,7 +1001,7 @@ except OSError:
 					;;
 				*)
 					check "$desktop_id the Arabic proof that its toolkit can give" 1 \
-						"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-140) for pid $pid_ar — framework Arabic is r9's wrong-reason PASS, and an empty tree is a FAIL with its reason, never a pass; the own-catalogue loader itself is measured in DIAG 'glibc gettext in the guest' (dgettext under the image's C locale: ENGLISH, /usr/lib/locale holds only C.utf8)"
+						"the a11y tree gave $(printf '%s' "$a11y_out" | cut -c1-140) for pid $pid_ar — framework Arabic is r9's wrong-reason PASS, and an empty tree is a FAIL with its reason, never a pass; the own-catalogue loader itself is measured in DIAG 'glibc gettext in the guest' (arm 1 quotes the boot's own env; arm 2 is the declared carrier, LC_MESSAGES=ar_JO.UTF-8 with LANGUAGE=ar)"
 					;;
 				esac
 				;;
@@ -1016,12 +1041,16 @@ print(json.dumps({k: cat.get(k) for k in ("Learning", "KBruch modes:", "Exercise
 MOEOF
 	)
 	diag "kbruch.mo's own read-back in the guest" "$(printf '%s' "$mo_readback" | cut -c1-160)"
-	# r10 measured the omission: without this line the DIAG launches started
+	# r10 measured the omission: without this DIAG's launches started
 	# NOTHING ("DIAG kbruch with [LANGUAGE=ar] :: no process", four times) --
-	# the carriers measured an empty launcher, not a carrier.
+	# the carriers measured an empty launcher, not a carrier. NOTE 14: the
+	# productive carrier now includes the generated locale
+	# (LC_MESSAGES=ar_JO.UTF-8); the plain LANGUAGE arm stays for the
+	# record: under the image's C.UTF-8 default it measures glibc 2.41's
+	# dcigettext.c ignoring LANGUAGE.
 	kbruch_bin=$(app_binary org.kde.kbruch.desktop)
 	if [ -n "$kbruch_bin" ]; then
-		for carrier in "LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar LANGUAGE=ar" "LC_ALL= LANG=ar LANGUAGE=ar"; do
+		for carrier in "LC_ALL= LC_MESSAGES=ar_JO.UTF-8 LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar_JO.UTF-8 LANGUAGE=ar" "LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar LANGUAGE=ar"; do
 		cpid=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 $carrier "$kbruch_bin")
 		cres="no process"
 		if [ -n "$cpid" ] && [ -n "$(wait_for_window "$cpid" 25)" ]; then
@@ -1035,12 +1064,14 @@ MOEOF
 
 	# THE mechanism, measured IN THE GUEST (no compile needed): the same
 	# bindtextdomain+dgettext call KI18n's KCatalog makes, via libc ctypes,
-	# after the setlocale(LC_ALL, "") Qt/GTK apps run at startup. Proven on
-	# the host (a chroot of the r11 image): with the image's own locale set
-	# (LC_ALL=C) it returns ENGLISH; with locaSA.UTF-8 generated and
-	# LC_MESSAGES set it returns "تعلم" — the lever is the generated locale,
-	# which the image (by design) does not ship. The guest measures its OWN
-	# copy below.
+	# after the setlocale(LC_ALL, "") Qt/GTK apps run at startup. Since
+	# note 14 the image SHIPS the generated ar_JO.UTF-8 (clayos-base's
+	# postinst), so this probe now measures the product's own claim from
+	# inside: with the declared locale reachable by setlocale(LC_ALL, ""),
+	# dgettext(kbruch, Learning) returns the Arabic msgstr — the DIAG is
+	# the in-guest positive control of the whole item-B mechanism. (Before
+	# note 14 the same probe measured ENGLISH against a C.UTF-8-only
+	# /usr/lib/locale; that history is in 8a6ae4d.)
 	gettext_measure=$(python3 - <<'GETEOF' 2>&1
 import ctypes, os, json
 libc = ctypes.CDLL("libc.so.6")
@@ -1049,19 +1080,31 @@ libc.bindtextdomain.restype = ctypes.c_char_p
 libc.bind_textdomain_codeset.argtypes = (ctypes.c_char_p, ctypes.c_char_p)
 libc.dgettext.restype = ctypes.c_char_p
 libc.setlocale.restype = ctypes.c_char_p
-sl = libc.setlocale(6, b"")   # LC_ALL = 6: what Qt/GTK apps do at startup
-libc.bindtextdomain(b"kbruch", b"/usr/share/locale")
-libc.bind_textdomain_codeset(b"kbruch", b"UTF-8")
-r = libc.dgettext(b"kbruch", b"Learning")
-val = (r or b"").decode("utf-8", "replace")
-env = {k: os.environ.get(k, "<unset>") for k in ("LANGUAGE", "LANG", "LC_ALL", "LC_MESSAGES")}
-print(json.dumps({"env at launch": env,
-                  "setlocale(LC_ALL,\"\") -> ": (sl or b"").decode("utf-8", "replace"),
-                  "dgettext -> ": val, "verdict": "TRANSLATED" if val != "Learning" else "ENGLISH",
-                  "/usr/lib/locale": sorted(os.listdir("/usr/lib/locale"))}, ensure_ascii=False))
+
+def arm(env_changes):
+    for k, v in env_changes.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    sl = libc.setlocale(6, b"")   # LC_ALL = 6: what Qt/GTK apps do at startup
+    libc.bindtextdomain(b"kbruch", b"/usr/share/locale")
+    libc.bind_textdomain_codeset(b"kbruch", b"UTF-8")
+    r = libc.dgettext(b"kbruch", b"Learning")
+    val = (r or b"").decode("utf-8", "replace")
+    env = {k: os.environ.get(k, "<unset>") for k in ("LANGUAGE", "LANG", "LC_ALL", "LC_MESSAGES")}
+    return {"env": env, "setlocale(LC_ALL,\"\") -> ": (sl or b"").decode("utf-8", "replace"),
+            "dgettext -> ": val, "verdict": "TRANSLATED" if val != "Learning" else "ENGLISH"}
+
+boot_arm = arm({})
+carrier_arm = arm({"LC_ALL": None, "LC_MESSAGES": "ar_JO.UTF-8", "LANGUAGE": "ar"})
+print(json.dumps({
+    "arm 1: the boot's own env": boot_arm,
+    "arm 2: the declared carrier (LC_MESSAGES=ar_JO.UTF-8, LANGUAGE=ar, LC_ALL unset)": carrier_arm,
+    "/usr/lib/locale": sorted(os.listdir("/usr/lib/locale"))}, ensure_ascii=False))
 GETEOF
 	)
-	diag "glibc gettext in the guest" "$(printf '%s' "$gettext_measure" | cut -c1-210)"
+	diag "glibc gettext in the guest" "$(printf '%s' "$gettext_measure" | cut -c1-260)"
 
 	# --- the Kiwix reader: installed, and NO content bundled ----------------------------
 	# The brief: the reader is installed, the content is not (ZIM files are

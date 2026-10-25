@@ -19,10 +19,16 @@
 #
 #   default-locale-forced-ar
 #                        the builder pushes an Arabic default -> the
-#                        "default stays C.UTF-8" check says what was set
-#                        up behind the user's back (note 4 item 5: the
-#                        old ar_AE.UTF-8 image fixture is gone; the
-#                        language carrier is LANGUAGE=ar per app)
+#                        default half of "the locales the product
+#                        declares are generated and the default stays
+#                        C.UTF-8" says what was set up behind the
+#                        user's back (note 14: the carrier is the
+#                        GENERATED locale ar_JO.UTF-8 plus LANGUAGE=ar;
+#                        the system default stays C.UTF-8)
+#   extra-locale-line    an undeclared locale line is enabled behind the
+#                        product's one declaration -> the same named
+#                        check fails on the /etc/locale.gen half
+#                        (note 14 item 4a)
 #   catalogue-group-off  an L3 entry moves to a wrong age group -> the hub's
 #                        own module disagrees with the catalogue
 #   desktop-file-gone    a catalogue entry whose app is not there -> the hub
@@ -165,7 +171,32 @@ print("MUTATION: the default is pushed in Arabic in %s" % path, file=sys.stderr)
 PYEOF
 			fi
 		done
-		printf "no locale is generated behind the user's back and the default stays C.UTF-8\n"
+		printf "the locales the product declares are generated and the default stays C.UTF-8\n"
+		;;
+
+	extra-locale-line)
+		#: NOTE 14 item 4a: the product declares EXACTLY ONE locale, so ONE
+		#: undeclared locale line enabled in the image fails the declared-set
+		#: check by name. The mutation appends the line to the staged tree's
+		#: /etc/locale.gen (the file the newer clayos-base postinst owns):
+		#: the check reads the enabled lines, the guest reads the mismatch,
+		#: and nothing about the default is touched.
+		if [ -f "$tree_dir/etc/locale.gen" ] && grep -qE '^[[:space:]]*en_US\.UTF-8[[:space:]]+UTF-8([[:space:]]|$)' "$tree_dir/etc/locale.gen"; then
+			printf 'extra-locale-line: en_US.UTF-8 is already enabled in the tree; the mutation changed nothing\n' >&2
+			return 1
+		fi
+		mkdir -p "$tree_dir/etc"
+		if [ ! -f "$tree_dir/etc/locale.gen" ]; then
+			printf 'extra-locale-line: /etc/locale.gen does not exist in the tree (the product did not declare its locale); the mutation changed nothing\n' >&2
+			return 1
+		fi
+		printf 'en_US.UTF-8 UTF-8  # MUTATION (extra-locale-line): an undeclared locale\n' >>"$tree_dir/etc/locale.gen"
+		if ! grep -qE 'en_US\.UTF-8[[:space:]]+UTF-8' "$tree_dir/etc/locale.gen"; then
+			printf 'extra-locale-line: the append did not land\n' >&2
+			return 1
+		fi
+		printf 'MUTATION: en_US.UTF-8 is enabled next to the declared ar_JO.UTF-8\n' >&2
+		printf "the locales the product declares are generated and the default stays C.UTF-8\n"
 		;;
 
 	catalogue-group-off)
@@ -262,7 +293,7 @@ PYEOF
 	esac
 }
 
-ALL_MUTATIONS="default-locale-forced-ar catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty family-language-dropped zim-bundled"
+ALL_MUTATIONS="default-locale-forced-ar extra-locale-line catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty family-language-dropped zim-bundled"
 mutations=${*:-"$ALL_MUTATIONS"}
 
 rc=0
@@ -283,7 +314,8 @@ for m in $mutations; do
 		usr/share/kiwix/mutation.zim \
 		etc/default/locale \
 		etc/locale.conf \
-		etc/environment; do
+		etc/environment \
+		etc/locale.gen; do
 		if [ -e "$tree/$f" ]; then
 			mkdir -p "$backup/$(dirname "$f")"
 			cp -pR "$tree/$f" "$backup/$f"
