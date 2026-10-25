@@ -370,21 +370,40 @@ from gi.repository import Atspi
 pid = int(sys.argv[1])
 own_files = [f for f in sys.argv[2].split() if f.endswith(".mo")]
 ARABIC = (0x0600, 0x06FF)
-own_strings = {}
-loaded = []
+
+# NOTE 13 §3: a string that is ALSO a msgstr of any OTHER app's .mo in the
+# image's Arabic catalogue (e.g. «مساعدة», which the KF framework catalogues
+# ship too) is not proof of THIS app's catalogue. Proof set = own - everyone else.
+def arabic_msgstrs(path):
+    with open(path, "rb") as fh:
+        catalog = gettext.GNUTranslations(fh)._catalog or {}
+    return {str(t).strip() for t in catalog.values()
+            if isinstance(t, str) and any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in t)}
+
+LOCDIR = "/usr/share/locale/ar/LC_MESSAGES"
+own_all = set()
+own_stats = []
 for mo in own_files:
-    path = os.path.join("/usr/share/locale/ar/LC_MESSAGES", mo)
     try:
-        with open(path, "rb") as fh:
-            catalog = gettext.GNUTranslations(fh)._catalog or {}
-        arabic = {msg for text in catalog.values() if text and isinstance(text, str)
-                  and any(ARABIC[0] <= ord(c) <= ARABIC[1] for c in text)
-                  for msg in [text.strip()]}
-        own_strings[path.rsplit("/", 1)[-1]] = arabic
-        loaded.append("%s: %d Arabic msgstrs" % (mo, len(arabic)))
+        got = arabic_msgstrs(os.path.join(LOCDIR, mo))
+        own_all |= got
+        own_stats.append("%s: %d" % (mo, len(got)))
     except (OSError, ValueError) as e:
-        loaded.append("%s: UNREADABLE %s" % (mo, type(e).__name__))
-own_all = set().union(*own_strings.values()) if own_strings else set()
+        own_stats.append("%s: UNREADABLE %s" % (mo, type(e).__name__))
+others_all = set()
+others_count = 0
+for mo in sorted(os.listdir(LOCDIR)):
+    if not mo.endswith(".mo") or mo in own_files:
+        continue
+    others_count += 1
+    try:
+        others_all |= arabic_msgstrs(os.path.join(LOCDIR, mo))
+    except (OSError, ValueError):
+        pass
+own_all -= others_all
+loaded = ["proof msgs: %s" % ", ".join(own_stats) if own_stats else "-",
+          "after excluding %d shared Arabic strings from %d other .mo files: %d proof strings remain"
+          % (len(others_all), others_count, len(own_all))]
 seen = []
 errors = []
 framework_name = [None]
