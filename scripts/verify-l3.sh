@@ -42,6 +42,15 @@ tmp=$(mktemp -d "$work_root/clayos-l3-gate.XXXXXX") || exit 1
 pass=0
 fail=0
 failed=()
+# NOTE 17 item 2: HUMAN is a third verdict, separate from PASS and FAIL.
+# The gate's exit status is decided by FAIL only; HUMAN is listed last.
+human=0
+human_checks=()
+# The ONLY checks a guest may answer HUMAN for: the two the supervisor signed off
+# by looking at the screenshots (L3-REPORT §2). A HUMAN for any other name is a
+# FAIL, so a guest regression cannot move a measured check out of the FAIL count.
+HUMAN_ALLOWED='org.kde.gcompris.desktop the Arabic proof that its toolkit can give
+tuxpaint.desktop the Arabic proof that its toolkit can give'
 qemu_pid=""
 
 # shellcheck disable=SC2317
@@ -210,7 +219,19 @@ read_checks() { # report-file, check-list — every name the guest owes, in one 
 		case "$verdict" in
 		PASS) report "$c" 0 "$detail" ;;
 		FAIL) report "$c" 1 "$detail" ;;
-		*) report "$c" 1 "the guest never reported this check" ;;
+		HUMAN)
+			if ! grep -qxF -- "$c" <<<"$HUMAN_ALLOWED"; then
+				report "$c" 1 "the guest answered HUMAN, but this check is not in HUMAN_ALLOWED: $detail"
+				continue
+			fi
+			# NOTE 17 item 2: a HUMAN check is not a pass and not a fail -
+			# the Arabic screenshot is for a human to read. The gate's exit
+			# status is decided by FAIL only; HUMAN is listed last.
+			human=$((human + 1))
+			human_checks+=("$c")
+			printf 'HUMAN %-58s %s\n' "$c" "$detail"
+			;;
+		*)   report "$c" 1 "the guest never reported this check" ;;
 		esac
 	done <<EOF
 $list
@@ -445,6 +466,11 @@ rule "L3 gate summary"
 printf 'PASS: %d\nFAIL: %d\n' "$pass" "$fail"
 if [ "$fail" -gt 0 ]; then
 	printf 'failed checks: %s\n' "${failed[*]}"
+fi
+# NOTE 17 item 2: the HUMAN list prints LAST, impossible to miss (note 17
+# item 2). The gate's exit status is decided by FAIL only.
+if [ "$human" -gt 0 ]; then
+	printf '%d for a human: %s\n' "$human" "${human_checks[*]}"
 fi
 printf 'the report files, the screenshots and both boots log in %s\n' "$tmp"
 if [ "$fail" -gt 0 ]; then

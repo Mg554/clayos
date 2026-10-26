@@ -24,7 +24,7 @@
 # usage:
 #   c2-parse-report.sh --names      <report>            one NAME per line, in order
 #   c2-parse-report.sh --duplicates <report>            the names reported more than once
-#   c2-parse-report.sh --result     <report> <name>     PASS | FAIL | MISSING
+#   c2-parse-report.sh --result     <report> <name>     PASS | FAIL | HUMAN | MISSING
 #   c2-parse-report.sh --detail     <report> <name>     the detail of the deciding line
 set -uo pipefail
 export LC_ALL=C
@@ -45,10 +45,11 @@ report=${1:-}
 # counts even if a PASS for the same name is there too - that is the rule.
 parse() {
 	awk -F' :: ' '
-		/^CHECK (PASS|FAIL) / {
+		/^CHECK (PASS|FAIL|HUMAN) / {
 			head = $1
-			verdict = (head ~ /^CHECK FAIL /) ? "FAIL" : "PASS"
-			name = substr(head, 12)
+			verdict = (head ~ /^CHECK FAIL /) ? "FAIL" : (head ~ /^CHECK HUMAN /) ? "HUMAN" : "PASS"
+			# "CHECK " + verdict + " ": PASS/FAIL start the name at 12, HUMAN at 13.
+			name = substr(head, length(verdict) + 8)
 			detail = ""
 			for (i = 2; i <= NF; i++) {
 				detail = (detail == "") ? $i : detail " :: " $i
@@ -68,9 +69,11 @@ case "$mode" in
 --result)
 	name=${2:-}
 	[ -n "$name" ] || die "--result needs a name"
-	# A FAIL WINS. Then a PASS. Then the name was never reported.
+	# A FAIL WINS. Then a HUMAN (never counted as passed). Then a PASS. Then MISSING.
 	if parse | awk -F'\t' -v n="$name" '$1 == n && $2 == "FAIL" { found = 1 } END { exit !found }'; then
 		printf 'FAIL\n'
+	elif parse | awk -F'\t' -v n="$name" '$1 == n && $2 == "HUMAN" { found = 1 } END { exit !found }'; then
+		printf 'HUMAN\n'
 	elif parse | awk -F'\t' -v n="$name" '$1 == n && $2 == "PASS" { found = 1 } END { exit !found }'; then
 		printf 'PASS\n'
 	else
@@ -83,9 +86,10 @@ case "$mode" in
 	parse | awk -F'\t' -v n="$name" '
 		$1 == n {
 			if ($2 == "FAIL") { if (fdetail == "") fdetail = $3 }
-			else if (pdetail == "") { pdetail = $3 }
+			else if ($2 == "HUMAN") { if (hdetail == "") hdetail = $3 }
+			else if ($2 == "PASS") { if (pdetail == "") pdetail = $3 }
 		}
-		END { print (fdetail != "") ? fdetail : pdetail }
+		END { print (fdetail != "") ? fdetail : (hdetail != "") ? hdetail : pdetail }
 	'
 	;;
 *)

@@ -120,6 +120,51 @@ else
 	no "a FAIL wins even when it is reported first (got '$got')"
 fi
 
+# --- a HUMAN check is never counted as passed ----------------------------------------------
+# NOTE 17 item 2: a HUMAN check is a question the guest itself cannot answer -
+# the Arabic screenshot is for a human to read, not a pass and not a fail.
+# Mutation: a parser that reads CHECK HUMAN as PASS (or drops the HUMAN branch
+# in parse()) must fail this test.
+cat >"$tmp/one-human.txt" <<'EOF'
+CHECK PASS greetd active :: greetd.service is active
+CHECK HUMAN org.kde.gcompris.desktop the Arabic proof that its toolkit can give :: not machine-checkable: gcompris-qt's QML surfaces almost nothing to AT-SPI; screenshot org.kde.gcompris.desktop-ar
+EOF
+
+got=$("$parser" --result "$tmp/one-human.txt" "org.kde.gcompris.desktop the Arabic proof that its toolkit can give")
+if [ "$got" = "HUMAN" ]; then
+	ok "a HUMAN check is read as HUMAN, never PASS"
+else
+	no "a HUMAN check is read as HUMAN, never PASS (got '$got')"
+fi
+
+got=$("$parser" --detail "$tmp/one-human.txt" "org.kde.gcompris.desktop the Arabic proof that its toolkit can give")
+if printf '%s' "$got" | grep -q 'not machine-checkable'; then
+	ok "the detail of a HUMAN check is its own line, not a PASS's"
+else
+	no "the detail of a HUMAN check is its own line (got '$got')"
+fi
+
+got=$("$parser" --result "$tmp/one-human.txt" "greetd active")
+if [ "$got" = "PASS" ]; then
+	ok "a PASS beside a HUMAN is still PASS"
+else
+	no "a PASS beside a HUMAN is still PASS (got '$got')"
+fi
+
+got=$("$parser" --duplicates "$tmp/one-human.txt")
+if [ -z "$got" ]; then
+	ok "a HUMAN check alone is not a duplicate"
+else
+	no "a HUMAN check alone is not a duplicate (got '$got')"
+fi
+
+got=$("$parser" --names "$tmp/one-human.txt" | tr '\n' ',')
+if printf '%s' "$got" | grep -q 'org.kde.gcompris.desktop the Arabic proof that its toolkit can give,'; then
+	ok "a HUMAN name is listed by --names"
+else
+	no "a HUMAN name is listed by --names (got '$got')"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

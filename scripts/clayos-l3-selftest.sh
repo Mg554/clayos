@@ -71,13 +71,16 @@ BLOCKED_ID=org.kde.kbruch.desktop
 
 emit() { printf '%s\n' "$1" >>"$report_port" 2>/dev/null; }
 # THE SAME SHAPE THE SHARED PARSER SPEAKS. c2-parse-report.sh's regex is
-# "^CHECK (PASS|FAIL) " and nothing else (measured on the r3 report: L3's
+# "^CHECK (PASS|FAIL|HUMAN) " and nothing else (measured on the r3 report: L3's
 # old "CHECK <name> 0 :: ..." shape made the parser answer MISSING for
 # checks that ARE in the file -- "the guest never reported this check" for
 # a reported PASS, which is a wrong-reason FAIL). The name is what follows
 # the verdict word, and a FAIL for a name wins over a PASS, exactly what
 # L1/L2/C2's guest reports emit.
 check() { if [ "$2" -eq 0 ]; then emit "CHECK PASS $1 :: $3"; else emit "CHECK FAIL $1 :: $3"; fi; }
+# NOTE 17 item 2: a HUMAN check is a question the guest itself cannot answer —
+# the Arabic screenshot is for a human to read, not a pass and not a fail.
+check_human() { emit "CHECK HUMAN $1 :: $2"; }
 diag() { emit "DIAG $1 :: $2"; }
 say() { emit "SAY $1"; }
 
@@ -1054,8 +1057,18 @@ except OSError:
 					fi
 					diag "thonny's own language measure" "$(printf '%s' "$why" | cut -c1-200)"
 				fi
-				check "$desktop_id the Arabic proof that its toolkit can give" 1 \
-					"not machine-checkable: $why; the main window arrived as measured: $main_note_ar — the Arabic screenshot above (shot ${desktop_id}-ar, artifacts/${desktop_id}-ar.png on the host) is for a human, and the L3-REPORT lists this app's Arabic as human-checked"
+				if [ "$desktop_id" = "org.thonny.Thonny.desktop" ]; then
+					# NOTE 17 item 3: Thonny stays a FAIL — it IS English for an
+					# Arabic child ("Language: English", r14).
+					check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+						"not machine-checkable: $why; the main window arrived as measured: $main_note_ar — the Arabic screenshot above (shot ${desktop_id}-ar, artifacts/${desktop_id}-ar.png on the host) is for a human, and the L3-REPORT lists this app's Arabic as human-checked"
+				else
+					# NOTE 17 item 2: GCompris and Tux Paint are a HUMAN category —
+					# a check that can never pass is as wrong as one that cannot
+					# fail. The Arabic screenshot is for a human to read.
+					check_human "$desktop_id the Arabic proof that its toolkit can give" \
+						"not machine-checkable: $why; the main window arrived as measured: $main_note_ar — the Arabic screenshot above (shot ${desktop_id}-ar, artifacts/${desktop_id}-ar.png on the host) is for a human, and the L3-REPORT lists this app's Arabic as human-checked"
+				fi
 				;;
 			*)
 				a11y_out=$(a11y_arabic "$pid_ar" "$domain")
