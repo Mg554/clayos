@@ -1,6 +1,13 @@
 #!/usr/bin/make -f
+# The config_package sequence is config-package-dev's (Sequence/config_package.pm):
+# dh_configpackage reads debian/clayos-learn-apps.displace and generates the
+# preinst/prerm/postinst fragments that divert Debian thonny's desktop file
+# (renamed .clayos-orig) and put ours in its place — the same tool and the same
+# shape clayos-desktop-config uses for greetd's config.toml. Nothing is
+# hand-written in the maintainer scripts: note C2-5 measured that a
+# hand-written undivert can eat another package's file on purge.
 %:
-	dh $@
+	dh $@ --with config_package
 
 override_dh_auto_install:
 	dh_auto_install

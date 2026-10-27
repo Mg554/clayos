@@ -294,6 +294,11 @@ $id the Arabic screenshot
 $id the Arabic proof that its toolkit can give"
 done
 
+# note 17 item 3: the one per-app name the loop above cannot generate — the
+# ENGLISH half of the Thonny check (the wrapper may seed an Arabic child only):
+phase1_checks+="
+org.thonny.Thonny.desktop the English child is untouched"
+
 if [ "$boot_ok" = yes ]; then
 	dupes=$("$project_root/scripts/c2-parse-report.sh" --duplicates "$report_file")
 	if [ -n "$dupes" ]; then

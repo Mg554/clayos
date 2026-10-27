@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Thonny
+GenericName=Python IDE
+Exec=/usr/libexec/clayos-learn-apps/thonny-first-run %F
+Comment=Python IDE for beginners
+Icon=thonny
+StartupWMClass=Thonny
+Terminal=false
+Categories=Development;IDE
+Keywords=programming;education
+MimeType=text/x-python;
+Actions=Edit;
+
+[Desktop Action Edit]
+Exec=/usr/libexec/clayos-learn-apps/thonny-first-run %F
+Name=Edit with Thonny

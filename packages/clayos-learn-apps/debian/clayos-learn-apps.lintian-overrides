@@ -1,0 +1,25 @@
+# lintian overrides for clayos-learn-apps, with the reason for each. No other tag is
+# suppressed, and this file is the only place a lintian tag is silenced.
+#
+# Format: <package>: <tag>
+
+# Reason: this package DISPLACES ANOTHER PACKAGE'S FILE, with config-package-dev
+# (note 17 item 3, the one wrapper supervisor note 2 item B allows). Debian's
+# thonny package ships /usr/share/applications/org.thonny.Thonny.desktop with
+# Exec=/usr/bin/thonny, and the desktop file is the launch path every launcher
+# and the L3 gate themselves read — there is no drop-in file for a desktop
+# entry. The diversion is the documented Debian answer: thonny's file is
+# renamed to org.thonny.Thonny.desktop.clayos-orig and held by dpkg-divert, ours
+# lands as org.thonny.Thonny.desktop.clayos, and the desktop id becomes a
+# symlink to it. Its Exec is the only change, byte for byte otherwise.
+#
+# lintian's diversion-* tags are written for a package diverting a file OF ITS
+# OWN — here the rename target ships in THONNY's package, which is the whole
+# point. What replaces these tags as evidence: the L3 gate's purge (its phase 2)
+# purges clayos-learn-apps inside the guest and asserts thonny's original Exec
+# line is back and no diversion remains; the mutation proof has a mutation for
+# the seed; and the child's config is never written by this package except as
+# the note-17 seed. A diversion that is not proved is a hope.
+clayos-learn-apps: diversion-for-unknown-file
+clayos-learn-apps: orphaned-diversion
+clayos-learn-apps: remove-of-unknown-diversion

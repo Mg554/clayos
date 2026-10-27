@@ -1,3 +1,19 @@
+clayos-learn-apps (3.1) unstable; urgency=medium
+
+  * Note 17 item 3: Thonny speaks Arabic at an Arabic child's FIRST run. The
+    package diverts Debian thonny's desktop file (config-package-dev, the one
+    wrapper note 2 B allows) so the launch goes through
+    /usr/libexec/clayos-learn-apps/thonny-first-run: for a user whose
+    LANGUAGE starts with "ar" and who has no Thonny configuration yet, the
+    wrapper seeds $XDG_CONFIG_HOME/Thonny/configuration.ini with
+    "general.language = ar_AR" — Thonny's own code (languages.py maps ar_AR
+    to "[BETA] عربي", and the built package ships
+    thonny/locale/ar_AR/LC_MESSAGES/thonny.mo) — and then execs the real
+    thonny. An existing configuration is NEVER overwritten, and an English
+    child is untouched.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Mon, 26 Oct 2026 00:00:00 +0000
+
 clayos-learn-apps (3.0) unstable; urgency=medium
 
   * Initial release: curated learning apps for CLAYOS L3

@@ -1,1 +1,3 @@
 usr/share/clayos-learn/catalog.d/*.json usr/share/clayos-learn/catalog.d/
+usr/libexec/clayos-learn-apps/thonny-first-run usr/libexec/clayos-learn-apps/
+usr/share/applications/org.thonny.Thonny.desktop.clayos usr/share/applications/

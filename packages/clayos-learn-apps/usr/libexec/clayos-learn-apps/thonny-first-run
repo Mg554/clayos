@@ -1,0 +1,45 @@
+#!/bin/sh
+# thonny-first-run — the ONLY wrapper the product ships for a launch, per
+# supervisor note 2 item B and note 17 item 3.
+#
+# WHY THIS EXISTS — measured, not a preference. Thonny reads its UI language
+# ONLY from its own configuration file: workbench.py runs
+# languages.set_language(self.get_option("general.language")) (workbench.py,
+# _init_language), the default is languages.BASE_LANGUAGE_CODE = "en_US", and
+# no environment carrier (LANGUAGE, LC_ALL, QT_*) reaches that option —
+# measured in r12 and again in r14. The first-run "Language: English" dialog
+# is shown exactly when the configuration file does not exist
+# (thonny/__init__.py, _check_welcome).
+#
+# WHAT IT DOES. For a user whose process environment says Arabic (LANGUAGE
+# starts with "ar" — the note-14 carrier sets exactly that), and ONLY while
+# no Thonny configuration exists yet, it seeds the configuration with
+# Thonny's OWN Arabic code, then replaces itself with the real thonny.
+#
+# THE VALUE IS THONNY'S, NOT GUESSED. "ar_AR" is the code under which the
+# built thonny package ships the Arabic catalogue: thonny/languages.py maps
+# "ar_AR" to "[BETA] عربي", and thonny/locale/ar_AR/LC_MESSAGES/thonny.mo
+# ships in the same package. The L3 selftest derives the expected value from
+# the installed package at run time, so if a future thonny upgrade renames
+# the code, the gate fails loudly instead of trusting this constant.
+#
+# WHAT IT MUST NEVER DO: overwrite an existing configuration. A user who has
+# ever run Thonny keeps their own settings byte for byte, in any language.
+# An English child (a process environment whose LANGUAGE does not start with
+# ar) is not touched either.
+
+config="${XDG_CONFIG_HOME:-$HOME/.config}/Thonny/configuration.ini"
+
+case "${LANGUAGE:-}" in
+ar*)
+	if [ ! -e "$config" ]; then
+		if mkdir -p "${config%/*}" 2>/dev/null && printf '[general]\nlanguage = ar_AR\n' >"$config" 2>/dev/null; then
+			: # seeded; thonny's own configparser reads [general] language back
+		else
+			printf 'thonny-first-run: could not seed %s; Thonny will start untranslated\n' "$config" >&2
+		fi
+	fi
+	;;
+esac
+
+exec /usr/bin/thonny "$@"

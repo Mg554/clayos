@@ -907,6 +907,19 @@ except OSError:
 		if [ -n "$pid" ] && [ -n "$rect" ]; then
 			check "$desktop_id launches in the session in English" 0 \
 				"pid $pid started in the session and its own window entered sway's tree at $rect"
+			if [ "$desktop_id" = "org.thonny.Thonny.desktop" ]; then
+				# note 17 item 3: an English child is untouched — the wrapper the
+				# product ships for Thonny's launch may seed only a process whose
+				# LANGUAGE starts with ar, and this launch ran the session's own
+				# environment. Measured BEFORE the Arabic launch below exists.
+				if [ -e "/home/$USER_NAME/.config/Thonny/configuration.ini" ]; then
+					check "$desktop_id the English child is untouched" 1 \
+						"/home/$USER_NAME/.config/Thonny/configuration.ini EXISTS after the English first run — the wrapper seeded where note 17 says it must never"
+				else
+					check "$desktop_id the English child is untouched" 0 \
+						"no Thonny configuration exists after the English first run: the wrapper seeds an Arabic child only, and the first-run dialog this launch shows is Thonny's own English default"
+				fi
+			fi
 			locked=$(sway_lock_verdict "$(pgrep -u "$USER_NAME" -x swaylock 2>/dev/null)")
 			if [ -n "$locked" ]; then
 				check "$desktop_id the English screenshot" 1 "$locked: the shot would be the lock screen"
@@ -1048,20 +1061,44 @@ except OSError:
 				# (LANGUAGE/QT_*) is read for the UI language. What Thonny
 				# speaks after this launch is measured here, from its own file.
 				if [ "$desktop_id" = "org.thonny.Thonny.desktop" ]; then
+					# note 13 §2 plus note 17 item 3: the UI language lives ONLY in
+					# [general] language of $XDG_CONFIG_HOME/Thonny/configuration.ini
+					# and no environment carrier reaches it. The wrapper
+					# clayos-learn-apps ships seeds Thonny's OWN Arabic code here at an
+					# Arabic child's FIRST run, so this launch has a machine answer.
 					thonny_cfg=/home/$USER_NAME/.config/Thonny/configuration.ini
+					thonny_locale=$(python3 -c 'import thonny, os; print(os.path.join(os.path.dirname(thonny.__file__), "locale"))' 2>/dev/null)
+					ar_code=$(ls "$thonny_locale" 2>/dev/null | sed -n 's/^\(ar[^/]*\)$/\1/p' | head -1)
+					thonny_lang=""
 					if [ -f "$thonny_cfg" ]; then
 						thonny_lang=$(sed -n 's/^language[ ]*=[ ]*//p' "$thonny_cfg" | head -1)
-						why="Thonny's UI language is its OWN setting [general] language=${thonny_lang:-<blank>} in $thonny_cfg (measured after this Arabic launch; the package defaults it to en_US and reads no LANGUAGE environment)"
+						why="[general] language=${thonny_lang:-<blank>} in $thonny_cfg (measured after this Arabic launch)"
 					else
-						why="Thonny's UI language is its OWN setting, but $thonny_cfg does not exist after this Arabic launch (the first-run 'Language: English' dialog is what this launch shows and it needs a human; the environment's LANGUAGE never reaches Thonny)"
+						why="$thonny_cfg does not exist after this Arabic launch"
 					fi
 					diag "thonny's own language measure" "$(printf '%s' "$why" | cut -c1-200)"
 				fi
 				if [ "$desktop_id" = "org.thonny.Thonny.desktop" ]; then
-					# NOTE 17 item 3: Thonny stays a FAIL — it IS English for an
-					# Arabic child ("Language: English", r14).
-					check "$desktop_id the Arabic proof that its toolkit can give" 1 \
-						"not machine-checkable: $why; the main window arrived as measured: $main_note_ar — the Arabic screenshot above (shot ${desktop_id}-ar, artifacts/${desktop_id}-ar.png on the host) is for a human, and the L3-REPORT lists this app's Arabic as human-checked"
+					# NOTE 17 item 3: the wrapper clayos-learn-apps ships seeds
+					# Thonny's own code at an Arabic first run, so the proof is
+					# MACHINE-checkable now. The expected code is derived from the
+					# INSTALLED package's own locale dir at run time — the gate never
+					# types a code by hand. Thonny reads general.language itself at
+					# startup (workbench.py: set_language(get_option("general.language"))
+					# -> gettext.translation("thonny", locale, [code])).
+					if [ -n "$ar_code" ] && [ "$thonny_lang" = "$ar_code" ]; then
+						check "$desktop_id the Arabic proof that its toolkit can give" 0 \
+							"the seed fired and wrote Thonny's OWN Arabic code: $why; $ar_code is read from the installed package's own locale dir ($thonny_locale), the catalogue workbench.py's set_language loads for exactly that option — the Arabic screenshot above (shot ${desktop_id}-ar, artifacts/${desktop_id}-ar.png on the host) shows the UI this file produces"
+					elif [ -z "$ar_code" ]; then
+						check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+							"the gate cannot derive Thonny's own Arabic code from the installed package (locale dir ${thonny_locale:-UNKNOWN}: no entry starts with ar) — a code is not guessable, so the launch is not proven Arabic; $why"
+					elif [ -f "$thonny_cfg" ]; then
+						check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+							"the seed delivered the WRONG language: $why, expected Thonny's own code $ar_code (read from the installed package's own locale dir $thonny_locale) — the wrapper clayos-learn-apps ships did not seed this first run correctly; the Arabic screenshot above is evidence for the L3-REPORT, not a pass"
+					else
+						check "$desktop_id the Arabic proof that its toolkit can give" 1 \
+							"the seed did not happen: $why — expected the wrapper clayos-learn-apps ships to write Thonny's own code $ar_code (from the installed package's locale dir $thonny_locale) for an Arabic child whose first run has no configuration yet"
+					fi
 				else
 					# NOTE 17 item 2: GCompris and Tux Paint are a HUMAN category —
 					# a check that can never pass is as wrong as one that cannot
@@ -1246,6 +1283,12 @@ else
 		[ -e "$f" ] && after_files=$((after_files + 1))
 	done <"$owned_list"
 	info_after=$(find /var/lib/dpkg/info -maxdepth 1 -name 'clayos-learn-apps.*' 2>/dev/null | wc -l)
+	# note 17 item 3: the desktop file this package displaced is THONNY's, and
+	# its restore is part of "leaves nothing behind": after the purge,
+	# dpkg-divert holds no clayos entry for it and thonny's own Exec line is
+	# the file's content again.
+	thonny_divert_left=$(dpkg-divert --list 2>/dev/null | grep -c 'org.thonny.Thonny.desktop' || true)
+	thonny_exec=$(sed -n 's/^Exec=//p' /usr/share/applications/org.thonny.Thonny.desktop 2>/dev/null | head -1)
 
 	# The marker is the MEASUREMENT note 12 asked for: a package that was
 	# NEVER installed gives the same "0 of 0" numbers as one an earlier phase
@@ -1259,11 +1302,12 @@ else
 	# check FAILED with "purge rc 0 — owned files left 0 of 0, dpkg info
 	# files 0 of 0" — a FAIL for a state that is the SUCCESS of an earlier
 	# phase, still measured on its own terms: the remnants stay zero.
-	if [ "$purge_rc" -eq 0 ] && [ "$after_files" -eq 0 ] && [ "$info_after" -eq 0 ]; then
+	if [ "$purge_rc" -eq 0 ] && [ "$after_files" -eq 0 ] && [ "$info_after" -eq 0 ] \
+		&& [ "$thonny_divert_left" -eq 0 ] && [ "$thonny_exec" = "/usr/bin/thonny %F" ]; then
 		if [ "$before_files" -gt 0 ]; then
 			printf '%s %s\n' "$before_files" "$(cat /proc/sys/kernel/random/boot_id)" >"$marker"
 			check "purging clayos-learn-apps leaves nothing behind" 0 \
-				"dpkg purge returned 0. the package owned $before_files file(s) (dpkg -L, before), $after_files left; the dpkg info dir had $info_before control file(s), now $info_after"
+				"dpkg purge returned 0. the package owned $before_files file(s) (dpkg -L, before), $after_files left; the dpkg info dir had $info_before control file(s), now $info_after; thonny's desktop file is thonny's again (Exec=$thonny_exec, $thonny_divert_left diversions named thonny left)"
 		else
 			marker_boot=$(sed -n 's/^[0-9]* //p' "$marker" 2>/dev/null)
 			this_boot=$(cat /proc/sys/kernel/random/boot_id)
@@ -1277,7 +1321,7 @@ else
 			fi
 			if [ -n "$marker_boot" ] && [ "$marker_boot" != "$this_boot" ]; then
 				check "purging clayos-learn-apps leaves nothing behind" 0 \
-					"the package was ALREADY not installed on this boot, and the MARKER measures the earlier purge: $marker says $(tr '\n' ' ' <"$marker"), from boot ${marker_boot:0:8}, while this boot is ${this_boot:0:8} — dpkg owns $before_files file(s) of the package and keeps $info_after info file(s), nothing returned"
+					"the package was ALREADY not installed on this boot, and the MARKER measures the earlier purge: $marker says $(tr '\n' ' ' <"$marker"), from boot ${marker_boot:0:8}, while this boot is ${this_boot:0:8} — dpkg owns $before_files file(s) of the package and keeps $info_after info file(s), nothing returned; thonny's desktop file is thonny's again (Exec=$thonny_exec, $thonny_divert_left diversions named thonny left)"
 			else
 				check "purging clayos-learn-apps leaves nothing behind" 1 \
 					"nothing to purge (dpkg owns 0 files, 0 info files) and no record of an earlier purge: $marker_note — a broken build or a mutation that drops the package must FAIL here, not pass with the same numbers"
@@ -1285,7 +1329,7 @@ else
 		fi
 	else
 		check "purging clayos-learn-apps leaves nothing behind" 1 \
-			"purge rc $purge_rc — owned files left $after_files of $before_files, dpkg info files $info_after of $info_before: $(tail -c 120 "$PURGE_LOG" | tr '\n' ' ')"
+			"purge rc $purge_rc — owned files left $after_files of $before_files, dpkg info files $info_after of $info_before; diversions naming thonny left: $thonny_divert_left, thonny's desktop Exec line now '${thonny_exec:-NONE}': $(tail -c 120 "$PURGE_LOG" | tr '\n' ' ')"
 	fi
 
 	# The hub must STILL open with the catalogue gone (L1's contract, extended).

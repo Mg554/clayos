@@ -42,6 +42,11 @@
 #                        `add --language ar` is ignored -> every Arabic launch
 #                        refuses to guess and fails with the child's language
 #   zim-bundled          a .zim file is in the image -> the Kiwix check says so
+#   thonny-seed-english  the first-run seed writes the base language -> the
+#                        Arabic child's Thonny is English again and the proof
+#                        fails by name (note 17 item 3; the expected code is
+#                        derived from the installed package, so a constant
+#                        can drift without anyone deciding to)
 #
 # A mutation is PROVEN only when EVERY check it names fails by name. A check
 # that never reported is not a bite: nothing was measured.
@@ -286,6 +291,38 @@ PYEOF
 		printf 'the Kiwix reader is installed with no content bundled\n'
 		;;
 
+	thonny-seed-english)
+		#: note 17 item 3: the wrapper clayos-learn-apps ships seeds Thonny's own
+		#: Arabic code ("ar_AR" — its languages.py mapping and the
+		#: thonny/locale/ar_AR catalogue in the built package) into an Arabic
+		#: child's first configuration, and the L3 proof derives the expected code
+		#: from the INSTALLED package at run time, never a constant. When the seed
+		#: writes the base language instead, the Arabic child's Thonny is English
+		#: again ("Language: English", r14) and the proof fails BY NAME. The
+		#: English child is untouched by either: the wrapper seeds only under
+		#: LANGUAGE starting with ar.
+		w="$tree_dir/usr/libexec/clayos-learn-apps/thonny-first-run"
+		if [ ! -f "$w" ]; then
+			printf 'thonny-seed-english: the wrapper is not in the tree; the mutation changed nothing\n' >&2
+			return 2
+		fi
+		python3 - "$w" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+seed = "printf '[general]\\nlanguage = ar_AR\\n'"
+if seed not in text:
+    sys.exit("the seed line is not in %s where the wrapper ships it" % path)
+open(path, "w", encoding="utf-8").write(text.replace(seed, "printf '[general]\\nlanguage = en_US\\n'", 1))
+print("MUTATION: the first-run seed writes the base language for an Arabic child", file=sys.stderr)
+PYEOF
+		if ! grep -q "language = en_US" "$w"; then
+			printf 'thonny-seed-english: the replace did not land\n' >&2
+			return 2
+		fi
+		printf '%s the Arabic proof that its toolkit can give\n' org.thonny.Thonny.desktop
+		;;
+
 	*)
 		printf 'unknown mutation %s\n' "$name" >&2
 		return 2
@@ -293,7 +330,7 @@ PYEOF
 	esac
 }
 
-ALL_MUTATIONS="default-locale-forced-ar extra-locale-line catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty family-language-dropped zim-bundled"
+ALL_MUTATIONS="default-locale-forced-ar extra-locale-line catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty family-language-dropped zim-bundled thonny-seed-english"
 mutations=${*:-"$ALL_MUTATIONS"}
 
 rc=0
@@ -311,6 +348,7 @@ for m in $mutations; do
 		usr/libexec/clayos-family/helper \
 		usr/share/clayos-learn/catalog.d/ktouch.json \
 		usr/share/applications/org.kde.gcompris.desktop \
+		usr/libexec/clayos-learn-apps/thonny-first-run \
 		usr/share/kiwix/mutation.zim \
 		etc/default/locale \
 		etc/locale.conf \

@@ -2,20 +2,26 @@ Source: clayos-learn-apps
 Section: metapackages
 Priority: optional
 Maintainer: CLAYOS contributors <clayos@clayos.example>
-Build-Depends: debhelper-compat (= 13)
+Build-Depends: debhelper-compat (= 13),
+               config-package-dev
 Standards-Version: 4.7.0
 Homepage: https://github.com/Mg554/clayos
 
 Package: clayos-learn-apps
 Architecture: all
+# thonny is a Depends and, not a Recommends: this package DIVERTS thonny's
+# desktop file (note 17 item 3) in its postinst, and Depends is what makes
+# dpkg's configure order put thonny's files in place before ours run. A
+# divert of a file that is not there fails, and a wrapper Exec that dangles
+# is worse.
 Depends: gcompris-qt, gcompris-qt-data,
          tuxpaint, tuxpaint-data,
          ktouch, ktouch-data,
          kturtle,
          kbruch,
-         kgeography, kgeography-data
-Recommends: thonny,
-            marble, marble-data,
+         kgeography, kgeography-data,
+         thonny
+Recommends: marble, marble-data,
             kiwix
 Description: Curated learning apps for CLAYOS, age-grouped with Arabic support
  This meta-package pulls in the best existing learning applications from
