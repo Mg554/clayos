@@ -9,7 +9,10 @@ Exec=/usr/libexec/clayos-learn-apps/thonny-first-run %F
 # with --no-install-recommends keeps a usable desktop file and no dangling
 # wrapper. TryExec is what hides such an entry from the desktop launchers:
 # the desktop-entry spec says an entry whose TryExec program is missing is
-# not shown. /usr/bin/thonny is the real binary's path in the product.
+# not shown. TryExec is a key of the [Desktop Entry] group ONLY (note 19:
+# in a [Desktop Action] group it is an unknown key, and desktop-file-validate
+# reports it as an error); the action is hidden with its entry anyway.
+# /usr/bin/thonny is the real binary's path in the product.
 TryExec=/usr/bin/thonny
 Comment=Python IDE for beginners
 Icon=thonny
@@ -22,5 +25,4 @@ Actions=Edit;
 
 [Desktop Action Edit]
 Exec=/usr/libexec/clayos-learn-apps/thonny-first-run %F
-TryExec=/usr/bin/thonny
 Name=Edit with Thonny

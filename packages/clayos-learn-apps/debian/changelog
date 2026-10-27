@@ -1,3 +1,17 @@
+clayos-learn-apps (3.3) unstable; urgency=medium
+
+  * Note 19 item 1: TryExec belongs only to the [Desktop Entry] group.
+    The [Desktop Action Edit] block carried a TryExec too (note 18 put it
+    in "both Exec blocks" for safety); the desktop-entry spec lists
+    TryExec as a key of [Desktop Entry], in a [Desktop Action] group it
+    is an UNKNOWN key and desktop-file-validate reports it as an error,
+    and the action is hidden with its entry anyway, so the extra key hid
+    nothing but broke the file's own validation. TryExec stays in
+    [Desktop Entry]. desktop-file-validate on the displaced file in the
+    build env container is silent.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Tue, 27 Oct 2026 00:00:00 +0000
+
 clayos-learn-apps (3.2) unstable; urgency=medium
 
   * Note 18: thonny goes back to Recommends (Depends silently broke the
