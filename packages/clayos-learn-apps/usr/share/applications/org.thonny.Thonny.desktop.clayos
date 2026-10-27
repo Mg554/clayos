@@ -3,6 +3,14 @@ Type=Application
 Name=Thonny
 GenericName=Python IDE
 Exec=/usr/libexec/clayos-learn-apps/thonny-first-run %F
+# note 18: thonny is a Recommends. dpkg-divert does NOT need the diverted file
+# to exist (it is registered by name; when thonny is unpacked LATER, dpkg
+# writes its file straight to the diverted name), so a small PC installed
+# with --no-install-recommends keeps a usable desktop file and no dangling
+# wrapper. TryExec is what hides such an entry from the desktop launchers:
+# the desktop-entry spec says an entry whose TryExec program is missing is
+# not shown. /usr/bin/thonny is the real binary's path in the product.
+TryExec=/usr/bin/thonny
 Comment=Python IDE for beginners
 Icon=thonny
 StartupWMClass=Thonny
@@ -14,4 +22,5 @@ Actions=Edit;
 
 [Desktop Action Edit]
 Exec=/usr/libexec/clayos-learn-apps/thonny-first-run %F
+TryExec=/usr/bin/thonny
 Name=Edit with Thonny

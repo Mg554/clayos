@@ -1,3 +1,22 @@
+clayos-learn-apps (3.2) unstable; urgency=medium
+
+  * Note 18: thonny goes back to Recommends (Depends silently broke the
+    report's small-PC promise: thonny alone pulls in 408 MB, l3/size-table.md).
+    A dpkg diversion does not need the diverted file to exist — it is
+    registered by name, and when thonny is unpacked later dpkg writes its
+    file straight to the diverted name (.clayos-orig). The real risk of
+    Recommends is a visible menu entry whose wrapper execs a missing
+    /usr/bin/thonny; the desktop-entry spec's TryExec key answers that: both
+    Exec blocks of the displaced desktop file carry
+    TryExec=/usr/bin/thonny, so a launcher hides the entry on a PC without
+    thonny. The hub's catalogue module would still LIST the entry (its
+    _desktop_is_installed checks the FILE, not the binary, and the file is
+    ours); said plainly, not papered over. Proven host-side in
+    scripts/l3-no-recommends-proof.sh (three arms: no-recommends install,
+    later thonny unpack, purge) before any boot.
+
+ -- CLAYOS contributors <clayos@clayos.example>  Tue, 27 Oct 2026 00:00:00 +0000
+
 clayos-learn-apps (3.1) unstable; urgency=medium
 
   * Note 17 item 3: Thonny speaks Arabic at an Arabic child's FIRST run. The
