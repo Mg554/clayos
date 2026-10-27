@@ -129,9 +129,13 @@ qemu_before=$(pgrep -c -x qemu-system-x86_64 2>/dev/null || echo 0)
 # optional " or ' before the path, and then ANY absolute path matches. And a chroot matches
 # as a WORD, not as a first command (supervisor note 21: the note-20 commit had given this
 # clause the sudo clause's command anchor, which let `arm 'chroot / true'` and
-# `bash -c "chroot / sh"` through; the word rule `(^|[^[:alnum:]_./-])` catches a chroot
-# hidden in a command string, while `mon chroot` and `./chroot` -- one word, or a local
-# script -- do not trip it). The /clayos
+# `bash -c "chroot / sh"` through; the word rule `(^|[^[:alnum:]_.-])` catches a chroot
+# hidden in a command string AND the program's full path `/usr/sbin/chroot` (note 22:
+# note 21's first rule excluded "/" and let the full path slip, and the OLD check
+# caught it; the supervisor searched the tree -- no non-comment line has a "/" or a
+# "." right before the tool and a space, so the "/" exclusion was unwarranted and
+# is gone, while "." stays excluded so `foo.chroot` stays a different word; only the
+# one-word form like `mon-chroot` does not trip it). The /clayos
 # allowance is decided AFTER the match, in the awk: a chroot under /clayos runs against
 # the bind mount in-build-env.sh creates INSIDE the container, and /clayos does not exist
 # on the host (measured: `ls -d /clayos` -> No such file or directory), so a host chroot
@@ -141,7 +145,7 @@ qemu_before=$(pgrep -c -x qemu-system-x86_64 2>/dev/null || echo 0)
 # dropped by the awk, never by silence.
 rule "L1.0"
 host_privilege=$(
-	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?/' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?/' \
 		--include='*.sh' "$project_root/scripts" 2>/dev/null |
 		awk '
 		{
@@ -154,7 +158,7 @@ host_privilege=$(
 			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
 			rest = line
 			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
-			if (rest ~ /(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?\//) print
+			if (rest ~ /(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?\//) print
 		}'
 )
 if [ -n "$host_privilege" ]; then

@@ -21,7 +21,10 @@
 # THIS SCRIPT MUST NOT CONTAIN ITS OWN MATCHES. It is scanned by the very check it tests, so
 # an unquoted `chroot<space>` adjacency spelled literally in a demo printf would be read as a
 # call. Every demo line is therefore written via a placeholder (___WORD___) and glued by sed at
-# run time; the glue line spells chroot between two slashes, which the word rule excludes.
+# run time; the glue line spells chroot between delimiters (a sed command ends with "/" or
+# "|", never with a space), so no matchable `chroot<space>` adjacency ever exists in this
+# file -- under note 22's rule the char BEFORE the tool no longer protects, only the lack
+# of a space after does.
 set -uo pipefail
 export LC_ALL=C
 
@@ -43,7 +46,7 @@ no() { fail=$((fail + 1)); printf 'FAIL  %-58s %s\n' "$1" "$2"; }
 # /clayos allowance is decided in the awk, after the match. The sudo/mount clauses keep the
 # command anchor. The same change is in verify-l1.sh's L1.0.)
 gate_host_privilege() { # tree
-	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?/' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?/' \
 		--include='*.sh' "$1/scripts" 2>/dev/null |
 		awk '
 		{
@@ -53,7 +56,7 @@ gate_host_privilege() { # tree
 			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
 			rest = line
 			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
-			if (rest ~ /(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?\//) print
+			if (rest ~ /(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?\//) print
 		}'
 }
 
@@ -61,7 +64,7 @@ gate_host_privilege() { # tree
 # filter only). THIS is what proves the /clayos case was matched first and then allowed:
 # if this finds nothing, the allowance test proves nothing.
 gate_chroot_grep() { # tree
-	grep -rnE '(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?/' \
+	grep -rnE '(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?/' \
 		--include='*.sh' "$1/scripts" 2>/dev/null |
 		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
 }
@@ -135,17 +138,21 @@ else
 	no "chroot allowance (a quoted /clayos path is allowed)" "the allowance did not survive the quote"
 fi
 
-# --- C2.0's chroot clause as a WORD (note 21) ---------------------------------------
+# --- C2.0's chroot clause as a WORD (notes 21 and 22) -------------------------------
 # The note-20 commit had given the clause the sudo clause's COMMAND anchor, which let a
 # chroot hidden in a command STRING through (arm '...', bash -c "..."), and one that a
-# first-line-command wrapper (timeout, env) hid. These five must be CAUGHT; the allowance
-# case must be shown MATCHED first and then dropped.
-for i in 1 2 3 4; do
+# first-line-command wrapper (timeout, env) hid. Note 22 closed the other side: the first
+# word rule excluded "/" before the tool, which let the program's FULL PATH through, and
+# the old check caught it. These six must be CAUGHT; the allowance case must be shown
+# MATCHED first and then dropped.
+for i in 1 2 3 4 5 6; do
 	case $i in
 	1) body="arm [SQ]___WORD___ / true[SQ]" ;   sed2=$'s/\\[SQ\\]/\x27/g; s/___WORD___/chroot/' ;;
 	2) body="bash -c \"___WORD___ / sh\"" ;     sed2=$'s/___WORD___/chroot/' ;;
 	3) body="timeout 5 ___WORD___ \"/\" true" ; sed2=$'s/___WORD___/chroot/' ;;
 	4) body="env A=1 ___WORD___ / true" ;       sed2=$'s/___WORD___/chroot/' ;;
+	5) body="/usr/sbin/___WORD___ / true" ;     sed2=$'s|___WORD___|chroot|' ;;
+	6) body="bash -c \"/usr/sbin/___WORD___ / sh\"" ; sed2=$'s|___WORD___|chroot|' ;;
 	esac
 	cp -a "$project_root" "$tmp/tree-s$i"
 	demo_line "$tmp/tree-s$i/scripts/c2-mutation-demo.sh" "$body" "$sed2"
