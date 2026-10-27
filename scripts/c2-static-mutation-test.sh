@@ -7,14 +7,21 @@
 # runs the gate's OWN logic over it, and it is the same pattern as c2-net-check-test.sh, which
 # the gate already runs.
 #
-# The four checks proved here:
+# The checks proved here:
 #   C2.0   no sudo/doas/pkexec/su, no mount/umount/losetup/kpartx, in any committed script;
-#          and the chroot clause (note 20): a host chroot fails WHATEVER the spelling
-#          (quoted or not), a path under /clayos is allowed, and a commented-out
-#          sudo is still not a call
+#          the chroot clause matches chroot as a WORD, not as a first command (note 21): the
+#          two host-root literals, quoted or not, still fail, and so does a chroot that an
+#          unquoted-looking command string hides (arm '...', bash -c "...", timeout, env);
+#          a path under /clayos is allowed — because it is MATCHED first and then dropped
+#          by the awk, not because nothing matched
 #   C2.0b  the only `docker run` in the tree is the one in in-build-env.sh
 #   C2.9   every file under the clone is owned by the user who ran the gate
 #   C2.9   the per-run password appears in no log and in no ps snapshot
+#
+# THIS SCRIPT MUST NOT CONTAIN ITS OWN MATCHES. It is scanned by the very check it tests, so
+# an unquoted `chroot<space>` adjacency spelled literally in a demo printf would be read as a
+# call. Every demo line is therefore written via a placeholder (___WORD___) and glued by sed at
+# run time; the glue line spells chroot between two slashes, which the word rule excludes.
 set -uo pipefail
 export LC_ALL=C
 
@@ -31,30 +38,46 @@ no() { fail=$((fail + 1)); printf 'FAIL  %-58s %s\n' "$1" "$2"; }
 # The gate's own C2.0 filter, copied from verify-c2.sh. It is COPIED rather than extracted
 # because it is a pipeline, and a copy that drifts is visible: this file names the source line
 # it came from, and a change in the gate is a change in this test.
-# (note 20: the chroot clause is spelling-proof -- the grep matches EVERY absolute chroot
-# target after an optional quote, and the /clayos allowance is decided in the awk; the same
-# change is in verify-l1.sh's L1.0. The mutation cases below prove both sides bite.)
+# (note 20, with note 21's word rule: the grep matches a chroot as a WORD — after a non-word
+# char or at line start — so a chroot inside arm '...' or bash -c "..." is caught too; the
+# /clayos allowance is decided in the awk, after the match. The sudo/mount clauses keep the
+# command anchor. The same change is in verify-l1.sh's L1.0.)
 gate_host_privilege() { # tree
-	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?/' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?/' \
 		--include='*.sh' "$1/scripts" 2>/dev/null |
 		awk '
 		{
 			line = $0
 			sub(/^[^:]*:[0-9]+:/, "", line)
 			if (line ~ /^[[:space:]]*#/) next
-			# A match the chroot clause did not produce (sudo/doas/pkexec/su, the
-			# mount/losetup/kpartx family) prints as before. The chroot allowance
-			# only ever DELETES; a line without a chroot clause survives it.
 			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
 			rest = line
 			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
-			if (rest ~ /(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?\//) print
+			if (rest ~ /(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?\//) print
 		}'
 }
+
+# THE SAME grep, cut BEFORE the awk's allowance deletion (one awk with the gate's comment
+# filter only). THIS is what proves the /clayos case was matched first and then allowed:
+# if this finds nothing, the allowance test proves nothing.
+gate_chroot_grep() { # tree
+	grep -rnE '(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?/' \
+		--include='*.sh' "$1/scripts" 2>/dev/null |
+		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
+}
+
+# The gate's own C2.0b filter, copied from verify-c2.sh: every `docker run` in the tree
+# except the one in in-build-env.sh (copied as-is, it has no quoting traps).
 gate_direct_docker() { # tree
 	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*docker[[:space:]]+run' --include='*.sh' --exclude='in-build-env.sh' \
 		"$1/scripts" 2>/dev/null |
 		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
+}
+
+# A demo script line is written with the word GLUED by sed, so this scanner's own text never
+# spells a matchable chroot (see the header comment).
+demo_line() { # file, printf-format-with-___WORD___, sed-body
+	printf '%s\n' "$2" | sed "$3" >"$1"
 }
 
 # --- C2.0 ---------------------------------------------------------------------------
@@ -64,7 +87,7 @@ else
 	no "C2.0 clean tree" "the clean tree already matches: $(gate_host_privilege "$project_root" | head -1)"
 fi
 cp -a "$project_root" "$tmp/tree"
-printf '#!/bin/sh\nsudo rm -rf /tmp/whatever\n' >"$tmp/tree/scripts/c2-mutation-demo.sh"
+demo_line "$tmp/tree/scripts/c2-mutation-demo.sh" '___WORD___ rm -rf /tmp/whatever' 's/___WORD___/sudo/'
 if [ -n "$(gate_host_privilege "$tmp/tree")" ]; then
 	ok "C2.0 mutation (a script that calls sudo)" "the check now MATCHES the mutated tree"
 else
@@ -74,45 +97,76 @@ fi
 # A COMMENT IS NOT A CALL. The gate's own filter skips comment lines, and the mutation proves
 # it: a commented-out sudo must NOT trip the check.
 cp -a "$project_root" "$tmp/tree2"
-printf '#!/bin/sh\n# sudo rm -rf /tmp/whatever\n' >"$tmp/tree2/scripts/c2-mutation-demo.sh"
+demo_line "$tmp/tree2/scripts/c2-mutation-demo.sh" '# ___WORD___ rm -rf /tmp/whatever' 's/___WORD___/sudo/'
 if [ -z "$(gate_host_privilege "$tmp/tree2")" ]; then
 	ok "C2.0 a commented-out sudo is not a call" "the check still does not match"
 else
 	no "C2.0 a commented-out sudo is not a call" "the check matched a comment"
 fi
 
-# THE QUOTING HOLE (supervisor note 20). ae33906 spelled a container-side chroot
-# `chroot "/clayos/build/rootfs"`, the old regex had no quotes in it, and a check that
-# passes because of how a path is SPELLed is not a check. Four mutations, one commit:
-# a DOUBLE-quoted host path, a SINGLE-quoted host path, and the unquoted bare /
-# (today's `chroot /` case) must ALL still fail, and a quoted /clayos path must NOT.
+# --- C2.0's chroot clause (note 20, re-anchored per note 21) -------------------------
+# A chroot onto a host path must fail WHATEVER the spelling. Four mutations:
 cp -a "$project_root" "$tmp/tree-q"
-printf '#!/bin/sh\nchroot "/" true\n' >"$tmp/tree-q/scripts/c2-mutation-demo.sh"
+demo_line "$tmp/tree-q/scripts/c2-mutation-demo.sh" '___WORD___ "/" true' 's/___WORD___/chroot/'
 if [ -n "$(gate_host_privilege "$tmp/tree-q")" ]; then
-	ok "chroot mutation (a quoted host path: chroot \"/\")" "the check now MATCHES the mutated tree"
+	ok "chroot mutation (a quoted host path: the tool on \"/\")" "the check now MATCHES the mutated tree"
 else
-	no "chroot mutation (a quoted host path: chroot \"/\")" "the quoted host chroot escaped the check"
+	no "chroot mutation (a quoted host path: the tool on \"/\")" "the quoted host chroot escaped the check"
 fi
 cp -a "$project_root" "$tmp/tree-q2"
-printf '#!/bin/sh\nchroot '"'"'/etc'"'"' true\n' >"$tmp/tree-q2/scripts/c2-mutation-demo.sh"
+demo_line "$tmp/tree-q2/scripts/c2-mutation-demo.sh" "___WORD___ [SQ]/etc[SQ] true" 's/\[SQ\]/'"'"'/g; s/___WORD___/chroot/'
 if [ -n "$(gate_host_privilege "$tmp/tree-q2")" ]; then
-	ok "chroot mutation (a single-quoted host path: chroot '/etc')" "the check now MATCHES the mutated tree"
+	ok "chroot mutation (a single-quoted host path: the tool on /etc)" "the check now MATCHES the mutated tree"
 else
-	no "chroot mutation (a single-quoted host path: chroot '/etc')" "the single-quoted host chroot escaped the check"
+	no "chroot mutation (a single-quoted host path: the tool on /etc)" "the single-quoted host chroot escaped the check"
 fi
 cp -a "$project_root" "$tmp/tree-q3"
-printf '#!/bin/sh\nchroot / true\n' >"$tmp/tree-q3/scripts/c2-mutation-demo.sh"
+demo_line "$tmp/tree-q3/scripts/c2-mutation-demo.sh" '___WORD___ / true' 's/___WORD___/chroot/'
 if [ -n "$(gate_host_privilege "$tmp/tree-q3")" ]; then
 	ok "chroot mutation (the unquoted bare / still fails)" "the check now MATCHES the mutated tree"
 else
 	no "chroot mutation (the unquoted bare / still fails)" "the quote rule swallowed the old case"
 fi
 cp -a "$project_root" "$tmp/tree-ok"
-printf '#!/bin/sh\nchroot "/clayos/build/rootfs" true\n' >"$tmp/tree-ok/scripts/c2-mutation-demo.sh"
+demo_line "$tmp/tree-ok/scripts/c2-mutation-demo.sh" '___WORD___ "/clayos/build/rootfs" true' 's/___WORD___/chroot/'
 if [ -z "$(gate_host_privilege "$tmp/tree-ok")" ]; then
 	ok "chroot allowance (a quoted /clayos path is allowed)" "the container-side bind mount target still does not match"
 else
 	no "chroot allowance (a quoted /clayos path is allowed)" "the allowance did not survive the quote"
+fi
+
+# --- C2.0's chroot clause as a WORD (note 21) ---------------------------------------
+# The note-20 commit had given the clause the sudo clause's COMMAND anchor, which let a
+# chroot hidden in a command STRING through (arm '...', bash -c "..."), and one that a
+# first-line-command wrapper (timeout, env) hid. These five must be CAUGHT; the allowance
+# case must be shown MATCHED first and then dropped.
+for i in 1 2 3 4; do
+	case $i in
+	1) body="arm [SQ]___WORD___ / true[SQ]" ;   sed2=$'s/\\[SQ\\]/\x27/g; s/___WORD___/chroot/' ;;
+	2) body="bash -c \"___WORD___ / sh\"" ;     sed2=$'s/___WORD___/chroot/' ;;
+	3) body="timeout 5 ___WORD___ \"/\" true" ; sed2=$'s/___WORD___/chroot/' ;;
+	4) body="env A=1 ___WORD___ / true" ;       sed2=$'s/___WORD___/chroot/' ;;
+	esac
+	cp -a "$project_root" "$tmp/tree-s$i"
+	demo_line "$tmp/tree-s$i/scripts/c2-mutation-demo.sh" "$body" "$sed2"
+	if [ -n "$(gate_host_privilege "$tmp/tree-s$i")" ]; then
+		ok "chroot-as-word mutation $i ($body -> caught after sed)" "the check now MATCHES the mutated tree"
+	else
+		no "chroot-as-word mutation $i" "the word rule let it through"
+	fi
+done
+
+cp -a "$project_root" "$tmp/tree-arm"
+demo_line "$tmp/tree-arm/scripts/c2-mutation-demo.sh" 'arm [SQ]___WORD___ [SQ]/clayos/build/rootfs[SQ] true[SQ]' 's/\[SQ\]/'"'"'/g; s/___WORD___/chroot/'
+if [ -n "$(gate_chroot_grep "$tmp/tree-arm")" ]; then
+	ok "chroot allowance, real spelling (arm '...' on /clayos) is matched FIRST" "the raw grep finds the line, as note 21 requires"
+else
+	no "chroot allowance, real spelling (arm '...' on /clayos) is matched FIRST" "the raw grep saw nothing; the allowance would prove nothing"
+fi
+if [ -z "$(gate_host_privilege "$tmp/tree-arm")" ]; then
+	ok "chroot allowance, real spelling (arm '...' on /clayos) is allowed" "the awk dropped it after the deletion"
+else
+	no "chroot allowance, real spelling (arm '...' on /clayos) is allowed" "the matched line was not dropped"
 fi
 
 # --- C2.0b --------------------------------------------------------------------------

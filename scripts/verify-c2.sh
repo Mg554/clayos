@@ -160,9 +160,15 @@ rule "C2.0"
 # in-build-env.sh creates INSIDE the container, and /clayos does not exist on the host
 # (measured: `ls -d /clayos` -> No such file or directory), so a host chroot cannot name
 # it. `chroot /` and `chroot /etc` -- the two literals that would mean the host's own
-# root -- still fail, quoted or not, as does any other absolute path.
+# root -- still fail, quoted or not, as does any other absolute path. And a chroot
+# matches as a WORD, not as a first command (supervisor note 21: the note-20 commit
+# borrowed the sudo clause's command anchor, which let `arm 'chroot / true'` and
+# `bash -c "chroot / sh"` through; the word rule `(^|[^[:alnum:]_./-])` catches a
+# chroot inside a command string, while `mon chroot` or `./chroot` -- one word, or a
+# local script -- do not trip it). The sudo/mount clauses keep their anchor; only the
+# chroot clause changed.
 host_privilege=$(
-	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?/' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?/' \
 		--include='*.sh' "$project_root/scripts" 2>/dev/null |
 		awk '
 		{
@@ -175,7 +181,7 @@ host_privilege=$(
 			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
 			rest = line
 			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
-			if (rest ~ /(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?\//) print
+			if (rest ~ /(^|[^[:alnum:]_./-])chroot[[:space:]]+["'\'']?\//) print
 		}'
 )
 if [ -n "$host_privilege" ]; then
