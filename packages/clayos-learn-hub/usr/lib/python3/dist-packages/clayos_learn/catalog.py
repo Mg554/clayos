@@ -20,6 +20,12 @@ Three rules, and each of them exists because the alternative is worse:
     that lists an app it cannot start is a hub that shows broken things,
     and a child cannot tell the difference between "not for me" and
     "broken".
+  * **So is an entry whose TryExec program is not installed.** The rule
+    a desktop launcher applies (note 19): if the desktop file names a
+    TryExec program and that program is neither a file at its absolute
+    path nor a name on PATH, the entry is hidden with the reason, and
+    the hub does not offer a tap that goes nowhere. No TryExec key, no
+    change in behaviour.
   * **A malformed file is reported and skipped.** One bad file must not
     stop the hub from opening, or a single typo takes the whole learning
     track away from the machine.
@@ -32,6 +38,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -260,6 +267,57 @@ def _desktop_is_installed(desktop_id: str, applications_dir: Path) -> bool:
     return any(candidate.exists() for candidate in candidates)
 
 
+def _desktop_tryexec(desktop_id: str, applications_dir: Path) -> Optional[str]:
+    """The TryExec program the entry's desktop file names, or None.
+
+    TryExec is a key of the ``[Desktop Entry]`` group (note 19: a TryExec
+    in a ``[Desktop Action ...]`` group is an unknown key, and
+    desktop-file-validate reports it as an error, so the launcher rule
+    here only reads the first group). A key that is not there -- or an
+    empty one, which is the same thing to a launcher -- gives None, and
+    None means unchanged behaviour: the entry is judged by the desktop
+    file's presence alone.
+    """
+    for path in [
+        applications_dir / desktop_id,
+        Path.home() / ".local" / "share" / "applications" / desktop_id,
+    ]:
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if line.startswith("[") and line.endswith("]"):
+                        # [Desktop Entry] is always the FIRST group; the
+                        # moment a DIFFERENT group starts, the entry group
+                        # is done with its keys, and TryExec was already
+                        # seen if it was there.
+                        if line != "[Desktop Entry]":
+                            return None
+                        continue
+                    key = line[0:line.find("=")] if "=" in line else ""
+                    if key != "TryExec":
+                        continue
+                    return line[len("TryExec="):].strip() or None
+        except OSError:
+            continue
+    return None
+
+
+def _tryexec_program_installed(program: str) -> bool:
+    """Whether a TryExec program is really on this machine.
+
+    THE LAUNCHER'S RULE, not a new one: desktop-file-validate's own
+    --no-key-names doc, and every launcher (fuzzel, GNOME Shell, KDE)
+    hide an entry whose TryExec program does not exist. An absolute
+    path is looked for as a file; a bare name is looked up on PATH.
+    """
+    if os.path.isabs(program):
+        return os.path.exists(program)
+    return shutil.which(program) is not None
+
+
 def load_catalogue(
     directory: os.PathLike = CATALOG_DIR,
     applications_dir: os.PathLike = APPLICATIONS_DIR,
@@ -320,6 +378,17 @@ def load_catalogue(
         if not _desktop_is_installed(entry.desktop_id, applications_dir):
             catalogue.hidden.append(
                 (entry, "its desktop file %s is not installed" % entry.desktop_id)
+            )
+            continue
+        # Note 19, the same rule a desktop launcher applies: an entry whose
+        # TryExec program is not on the machine is hidden, not listed. A
+        # hub that lists an app it cannot start is a hub that shows broken
+        # things, and a --no-install-recommends install (thonny absent,
+        # our displaced desktop file present) is exactly that case.
+        tryexec = _desktop_tryexec(entry.desktop_id, applications_dir)
+        if tryexec is not None and not _tryexec_program_installed(tryexec):
+            catalogue.hidden.append(
+                (entry, "its program %s is not installed" % tryexec)
             )
             continue
         catalogue.entries.append(entry)

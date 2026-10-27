@@ -107,8 +107,12 @@ class CatalogueTest(unittest.TestCase):
             json.dumps(data, ensure_ascii=False), encoding="utf-8"
         )
 
-    def install_desktop(self, desktop_id):
-        (self.applications / desktop_id).write_text("[Desktop Entry]\n", encoding="utf-8")
+    def install_desktop(self, desktop_id, tryexec=None):
+        # No TryExec argument: the plain desktop file, as before.
+        text = "[Desktop Entry]\n"
+        if tryexec is not None:
+            text = "[Desktop Entry]\nTryExec=%s\n" % tryexec
+        (self.applications / desktop_id).write_text(text, encoding="utf-8")
 
     # -- loading ----------------------------------------------------------------
 
@@ -127,6 +131,43 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(catalogue.entries, [])
         self.assertEqual(len(catalogue.hidden), 1)
         self.assertIn("not installed", catalogue.hidden[0][1])
+
+    # -- the TryExec rule (note 19) -------------------------------------------------
+
+    def test_an_entry_whose_tryexec_program_is_installed_is_listed(self):
+        # A bare name that resolves on PATH: python3 is guaranteed for
+        # any interpreter that is running these tests.
+        self.install_desktop("org.example.App.desktop", tryexec="python3")
+        self.write_entry("10-app.json", an_entry())
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(len(catalogue.entries), 1)
+        self.assertEqual(catalogue.hidden, [])
+
+    def test_an_entry_whose_tryexec_program_is_not_installed_is_hidden(self):
+        # The hub's rule is the launcher's rule: an entry whose TryExec
+        # program is neither a file at its absolute path nor a name on
+        # PATH is hidden, with the reason, and not shown as something
+        # to tap.
+        self.install_desktop(
+            "org.example.App.desktop", tryexec="/usr/bin/clayos-a-program-no-package-installs"
+        )
+        self.write_entry("10-app.json", an_entry())
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(catalogue.entries, [])
+        self.assertEqual(len(catalogue.hidden), 1)
+        self.assertEqual(
+            catalogue.hidden[0][1],
+            "its program /usr/bin/clayos-a-program-no-package-installs is not installed",
+        )
+
+    def test_an_entry_without_a_tryexec_key_is_listed(self):
+        # No TryExec key: behaviour unchanged, the desktop file's
+        # presence alone decides.
+        self.install_desktop("org.example.App.desktop")
+        self.write_entry("10-app.json", an_entry())
+        catalogue = load_catalogue(self.catalog, self.applications)
+        self.assertEqual(len(catalogue.entries), 1)
+        self.assertEqual(catalogue.hidden, [])
 
     def test_a_malformed_file_is_reported_and_skipped(self):
         self.install_desktop("org.example.App.desktop")

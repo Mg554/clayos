@@ -150,6 +150,31 @@ print("MUTATION: an entry for an uninstalled app is shown", file=sys.stderr)
 PYEOF
 		echo "an entry for an uninstalled app is hidden"
 		;;
+	hub-tryexec-branch-dropped)
+		# The hub LISTS an entry whose TryExec program is not installed: the
+		# desktop file is ours (the diverted id) even when thonny is absent on
+		# a --no-install-recommends PC, so the branch dropped leaves a tappable
+		# app that cannot start. The unit tests carry the branch: the case
+		# test_an_entry_whose_tryexec_program_is_not_installed_is_hidden fails
+		# by name (note 19 item 2).
+		python3 - "$catalog" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = """        tryexec = _desktop_tryexec(entry.desktop_id, applications_dir)
+        if tryexec is not None and not _tryexec_program_installed(tryexec):
+            catalogue.hidden.append(
+                (entry, "its program %s is not installed" % tryexec)
+            )
+            continue
+"""
+new = "        # MUTATION: the TryExec branch is dropped\n"
+assert text.count(old) == 1, "the mutation's anchor is not in the file"
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+print("MUTATION: the hub ignores TryExec", file=sys.stderr)
+PYEOF
+		echo "the progress unit tests pass in the guest"
+		;;
 	store-in-tmp)
 		# The progress store lives in the session's RUNTIME directory, which is a
 		# memory filesystem: the progress is gone after the reboot.
