@@ -152,12 +152,31 @@ rule "C2.0"
 # c2-make-rootfs.sh DOES chroot, four times, to the staging tree inside the build container,
 # which is how a rootfs is built at all. What must never happen is root on the HOST, and the
 # things that mean that are sudo/doas/pkexec/su, the mount family, losetup/kpartx, and a
-# privileged container. `chroot /` and `chroot /etc` — the two literals that would mean the
-# host's own root — are still flagged, because no build script needs them.
+# privileged container. A chroot ON THE HOST is what must never happen, and so every chroot
+# line in the tree is MATCHED -- the target after an optional quote (" or '; supervisor
+# note 20: the old regex knew no quotes and ae33906's `chroot "/clayos/build/rootfs"` made
+# it miss) is matched by the grep, whatever it is -- and the /clayos allowance is decided
+# AFTER the match, in the awk: a chroot under /clayos runs against the bind mount
+# in-build-env.sh creates INSIDE the container, and /clayos does not exist on the host
+# (measured: `ls -d /clayos` -> No such file or directory), so a host chroot cannot name
+# it. `chroot /` and `chroot /etc` -- the two literals that would mean the host's own
+# root -- still fail, quoted or not, as does any other absolute path.
 host_privilege=$(
-	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|chroot[[:space:]]+(/|/etc|/home|/mnt|/mnt/WD)' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?/' \
 		--include='*.sh' "$project_root/scripts" 2>/dev/null |
-		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
+		awk '
+		{
+			line = $0
+			sub(/^[^:]*:[0-9]+:/, "", line)
+			if (line ~ /^[[:space:]]*#/) next
+			# A match the chroot clause did not produce (sudo/doas/pkexec/su, the
+			# mount/losetup/kpartx family) prints as before. The chroot allowance
+			# only ever DELETES; a line without a chroot clause survives it.
+			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
+			rest = line
+			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
+			if (rest ~ /(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?\//) print
+		}'
 )
 if [ -n "$host_privilege" ]; then
 	printf '%s\n' "$host_privilege"
@@ -183,7 +202,7 @@ direct_docker=$(
 	# a check that cannot name its own exception is a check that fires on the handover it is
 	# protecting. Measured on the first run of this check: it failed with
 	#   in-build-env.sh:146:docker run --rm \
-	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*docker[[:space:]]+run' --include='*.sh' --exclude='in-build-env.sh' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*docker[[:space:]]+run' --include='*.sh' --exclude='in-build-env.sh' \
 		"$project_root/scripts" 2>/dev/null |
 		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
 )

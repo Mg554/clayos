@@ -8,7 +8,10 @@
 # the gate already runs.
 #
 # The four checks proved here:
-#   C2.0   no sudo/doas/pkexec/su, no mount/umount/losetup/kpartx, in any committed script
+#   C2.0   no sudo/doas/pkexec/su, no mount/umount/losetup/kpartx, in any committed script;
+#          and the chroot clause (note 20): a host chroot fails WHATEVER the spelling
+#          (quoted or not), a path under /clayos is allowed, and a commented-out
+#          sudo is still not a call
 #   C2.0b  the only `docker run` in the tree is the one in in-build-env.sh
 #   C2.9   every file under the clone is owned by the user who ran the gate
 #   C2.9   the per-run password appears in no log and in no ps snapshot
@@ -28,13 +31,28 @@ no() { fail=$((fail + 1)); printf 'FAIL  %-58s %s\n' "$1" "$2"; }
 # The gate's own C2.0 filter, copied from verify-c2.sh. It is COPIED rather than extracted
 # because it is a pipeline, and a copy that drifts is visible: this file names the source line
 # it came from, and a change in the gate is a change in this test.
+# (note 20: the chroot clause is spelling-proof -- the grep matches EVERY absolute chroot
+# target after an optional quote, and the /clayos allowance is decided in the awk; the same
+# change is in verify-l1.sh's L1.0. The mutation cases below prove both sides bite.)
 gate_host_privilege() { # tree
-	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|chroot[[:space:]]+(/|/etc|/home|/mnt|/mnt/WD)' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?/' \
 		--include='*.sh' "$1/scripts" 2>/dev/null |
-		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
+		awk '
+		{
+			line = $0
+			sub(/^[^:]*:[0-9]+:/, "", line)
+			if (line ~ /^[[:space:]]*#/) next
+			# A match the chroot clause did not produce (sudo/doas/pkexec/su, the
+			# mount/losetup/kpartx family) prints as before. The chroot allowance
+			# only ever DELETES; a line without a chroot clause survives it.
+			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
+			rest = line
+			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
+			if (rest ~ /(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?\//) print
+		}'
 }
 gate_direct_docker() { # tree
-	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*docker[[:space:]]+run' --include='*.sh' --exclude='in-build-env.sh' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*docker[[:space:]]+run' --include='*.sh' --exclude='in-build-env.sh' \
 		"$1/scripts" 2>/dev/null |
 		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
 }
@@ -61,6 +79,40 @@ if [ -z "$(gate_host_privilege "$tmp/tree2")" ]; then
 	ok "C2.0 a commented-out sudo is not a call" "the check still does not match"
 else
 	no "C2.0 a commented-out sudo is not a call" "the check matched a comment"
+fi
+
+# THE QUOTING HOLE (supervisor note 20). ae33906 spelled a container-side chroot
+# `chroot "/clayos/build/rootfs"`, the old regex had no quotes in it, and a check that
+# passes because of how a path is SPELLed is not a check. Four mutations, one commit:
+# a DOUBLE-quoted host path, a SINGLE-quoted host path, and the unquoted bare /
+# (today's `chroot /` case) must ALL still fail, and a quoted /clayos path must NOT.
+cp -a "$project_root" "$tmp/tree-q"
+printf '#!/bin/sh\nchroot "/" true\n' >"$tmp/tree-q/scripts/c2-mutation-demo.sh"
+if [ -n "$(gate_host_privilege "$tmp/tree-q")" ]; then
+	ok "chroot mutation (a quoted host path: chroot \"/\")" "the check now MATCHES the mutated tree"
+else
+	no "chroot mutation (a quoted host path: chroot \"/\")" "the quoted host chroot escaped the check"
+fi
+cp -a "$project_root" "$tmp/tree-q2"
+printf '#!/bin/sh\nchroot '"'"'/etc'"'"' true\n' >"$tmp/tree-q2/scripts/c2-mutation-demo.sh"
+if [ -n "$(gate_host_privilege "$tmp/tree-q2")" ]; then
+	ok "chroot mutation (a single-quoted host path: chroot '/etc')" "the check now MATCHES the mutated tree"
+else
+	no "chroot mutation (a single-quoted host path: chroot '/etc')" "the single-quoted host chroot escaped the check"
+fi
+cp -a "$project_root" "$tmp/tree-q3"
+printf '#!/bin/sh\nchroot / true\n' >"$tmp/tree-q3/scripts/c2-mutation-demo.sh"
+if [ -n "$(gate_host_privilege "$tmp/tree-q3")" ]; then
+	ok "chroot mutation (the unquoted bare / still fails)" "the check now MATCHES the mutated tree"
+else
+	no "chroot mutation (the unquoted bare / still fails)" "the quote rule swallowed the old case"
+fi
+cp -a "$project_root" "$tmp/tree-ok"
+printf '#!/bin/sh\nchroot "/clayos/build/rootfs" true\n' >"$tmp/tree-ok/scripts/c2-mutation-demo.sh"
+if [ -z "$(gate_host_privilege "$tmp/tree-ok")" ]; then
+	ok "chroot allowance (a quoted /clayos path is allowed)" "the container-side bind mount target still does not match"
+else
+	no "chroot allowance (a quoted /clayos path is allowed)" "the allowance did not survive the quote"
 fi
 
 # --- C2.0b --------------------------------------------------------------------------

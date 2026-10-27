@@ -124,11 +124,31 @@ qemu_before=$(pgrep -c -x qemu-system-x86_64 2>/dev/null || echo 0)
 # The rule this check exists for, from supervisor note C2-1: the host is not ours, and
 # root on it is not ours either. The filter tests the COMMAND, never the whole grep line,
 # and a comment line is not a call.
+# The chroot clause reads the TARGET, never the SPELLING (supervisor note 20: aa33906's
+# `chroot "/clayos/build/rootfs"` slipped past the old regex, which knew no quotes): an
+# optional " or ' before the path, and then ANY absolute path matches. The /clayos
+# allowance is decided AFTER the match, in the awk: a chroot under /clayos runs against
+# the bind mount in-build-env.sh creates INSIDE the container, and /clayos does not exist
+# on the host (measured: `ls -d /clayos` -> No such file or directory), so a host chroot
+# cannot name it. `chroot /`, `chroot /etc`, a quoted or unquoted path that is not a
+# /clayos word -- including ae33906's own siblings like /clayos2 -- all still fail.
 rule "L1.0"
 host_privilege=$(
-	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|chroot[[:space:]]+(/|/etc|/home|/mnt|/mnt/WD)' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?/' \
 		--include='*.sh' "$project_root/scripts" 2>/dev/null |
-		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
+		awk '
+		{
+			line = $0
+			sub(/^[^:]*:[0-9]+:/, "", line)
+			if (line ~ /^[[:space:]]*#/) next
+			# A match the chroot clause did not produce (sudo/doas/pkexec/su, the
+			# mount/losetup/kpartx family) prints as before. The chroot allowance
+			# only ever DELETES; a line without a chroot clause survives it.
+			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
+			rest = line
+			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
+			if (rest ~ /(^|[;|&()]|[$][(])[[:space:]]*chroot[[:space:]]+["'\'']?\//) print
+		}'
 )
 if [ -n "$host_privilege" ]; then
 	printf '%s\n' "$host_privilege"
@@ -138,7 +158,7 @@ else
 fi
 
 direct_docker=$(
-	grep -rnE '(^|[;|&()]|\$\()[[:space:]]*docker[[:space:]]+run' --include='*.sh' --exclude='in-build-env.sh' \
+	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*docker[[:space:]]+run' --include='*.sh' --exclude='in-build-env.sh' \
 		"$project_root/scripts" 2>/dev/null |
 		awk '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line); if (line !~ /^[[:space:]]*#/) print }'
 )
