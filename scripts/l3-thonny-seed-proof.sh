@@ -58,7 +58,7 @@ proof() { # name, rc
 # The wrapper and the arms run INSIDE the guest's rootfs; the container mounts
 # the repo at /clayos, so the copy is the only crossing between the two.
 clean() { "$bench/scripts/in-build-env.sh" --root --image "$build_image" --repo "$bench" -- \
-	bash -c 'chroot /clayos/build/rootfs /bin/sh -c "rm -rf /tmp/seed-ar /tmp/seed-en /tmp/seed-ex /tmp/thonny-first-run-proof /tmp/proof-*.log"' \
+	bash -c 'chroot "/clayos/build/rootfs" /bin/sh -c "rm -rf /tmp/seed-ar /tmp/seed-en /tmp/seed-ex /tmp/thonny-first-run-proof /tmp/proof-*.log"' \
 	>/dev/null 2>&1
 }
 clean
@@ -75,21 +75,21 @@ arm() { # cmd
 }
 
 # --- arm A: the Arabic first run seeds Thonny's own code, by Thonny's reader --
-arm 'chroot /clayos/build/rootfs /usr/bin/timeout 90 /usr/bin/env DISPLAY=:99 HOME=/tmp/seed-ar LANG=C LANGUAGE=ar /tmp/thonny-first-run-proof >/dev/null 2>"/clayos/build/rootfs/tmp/proof-arm-a.log"; test -f /clayos/build/rootfs/tmp/seed-ar/.config/Thonny/configuration.ini'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/timeout 90 /usr/bin/env DISPLAY=:99 HOME=/tmp/seed-ar LANG=C LANGUAGE=ar /tmp/thonny-first-run-proof >/dev/null 2>"/clayos/build/rootfs/tmp/proof-arm-a.log"; test -f /clayos/build/rootfs/tmp/seed-ar/.config/Thonny/configuration.ini'
 proof "arm A: the Arabic first run leaves a configuration file" $?
-arm 'test -s /clayos/build/rootfs/tmp/seed-ar/.config/Thonny/configuration.ini && chroot /clayos/build/rootfs /usr/bin/timeout 60 /usr/bin/env HOME=/tmp/seed-ar python3 -c "from thonny import CONFIGURATION_FILE; from thonny.config import ConfigurationManager; value = ConfigurationManager(CONFIGURATION_FILE).get_option(\"general.language\"); raise SystemExit((value != \"ar_AR\") and (print(\"read back: %r\" % value) or 1))"
+arm 'test -s /clayos/build/rootfs/tmp/seed-ar/.config/Thonny/configuration.ini && chroot "/clayos/build/rootfs" /usr/bin/timeout 60 /usr/bin/env HOME=/tmp/seed-ar python3 -c "from thonny import CONFIGURATION_FILE; from thonny.config import ConfigurationManager; value = ConfigurationManager(CONFIGURATION_FILE).get_option(\"general.language\"); raise SystemExit((value != \"ar_AR\") and (print(\"read back: %r\" % value) or 1))"
 '
 proof "arm A: Thonny's own reader reads general.language == ar_AR" $?
-arm 'chroot /clayos/build/rootfs /bin/grep -q "language = ar_AR" /tmp/seed-ar/.config/Thonny/configuration.ini'
+arm 'chroot "/clayos/build/rootfs" /bin/grep -q "language = ar_AR" /tmp/seed-ar/.config/Thonny/configuration.ini'
 proof "arm A: the file's own text names the value the seed wrote" $?
 
 # --- arm B: an English child is untouched ------------------------------------
-arm 'chroot /clayos/build/rootfs /usr/bin/timeout 90 /usr/bin/env DISPLAY=:99 HOME=/tmp/seed-en LANG=C LANGUAGE=en_US /tmp/thonny-first-run-proof >/dev/null 2>"/clayos/build/rootfs/tmp/proof-arm-b.log"; test ! -e /clayos/build/rootfs/tmp/seed-en/.config/Thonny/configuration.ini'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/timeout 90 /usr/bin/env DISPLAY=:99 HOME=/tmp/seed-en LANG=C LANGUAGE=en_US /tmp/thonny-first-run-proof >/dev/null 2>"/clayos/build/rootfs/tmp/proof-arm-b.log"; test ! -e /clayos/build/rootfs/tmp/seed-en/.config/Thonny/configuration.ini'
 proof "arm B: an English first run leaves no configuration behind" $?
 
 # --- arm C: an existing configuration is never overwritten -------------------
-arm 'chroot /clayos/build/rootfs /bin/sh -c "mkdir -p /tmp/seed-ex/.config/Thonny && printf '"'"'[general]\nlanguage = de_DE\n'"'"' >/tmp/seed-ex/.config/Thonny/configuration.ini"'
-arm 'sha_before=$(chroot /clayos/build/rootfs sha256sum /tmp/seed-ex/.config/Thonny/configuration.ini | cut -d" " -f1); chroot /clayos/build/rootfs /usr/bin/timeout 90 /usr/bin/env DISPLAY=:99 HOME=/tmp/seed-ex LANG=C LANGUAGE=ar /tmp/thonny-first-run-proof >/dev/null 2>"/clayos/build/rootfs/tmp/proof-arm-c.log"; sha_after=$(chroot /clayos/build/rootfs sha256sum /tmp/seed-ex/.config/Thonny/configuration.ini | cut -d" " -f1); test "$sha_before" = "$sha_after"'
+arm 'chroot "/clayos/build/rootfs" /bin/sh -c "mkdir -p /tmp/seed-ex/.config/Thonny && printf '"'"'[general]\nlanguage = de_DE\n'"'"' >/tmp/seed-ex/.config/Thonny/configuration.ini"'
+arm 'sha_before=$(chroot "/clayos/build/rootfs" sha256sum /tmp/seed-ex/.config/Thonny/configuration.ini | cut -d" " -f1); chroot "/clayos/build/rootfs" /usr/bin/timeout 90 /usr/bin/env DISPLAY=:99 HOME=/tmp/seed-ex LANG=C LANGUAGE=ar /tmp/thonny-first-run-proof >/dev/null 2>"/clayos/build/rootfs/tmp/proof-arm-c.log"; sha_after=$(chroot "/clayos/build/rootfs" sha256sum /tmp/seed-ex/.config/Thonny/configuration.ini | cut -d" " -f1); test "$sha_before" = "$sha_after"'
 proof "arm C: an existing configuration is byte for byte what it was" $?
 
 clean

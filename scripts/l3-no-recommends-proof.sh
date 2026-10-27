@@ -59,45 +59,45 @@ arm 'ls -l /clayos/build/rootfs/tmp/clayos-learn-apps.deb'
 proof "the built .deb is staged in the rootfs" $?
 
 # --- reset: purge the package and thonny, so the arms start on nothing -------
-arm 'chroot /clayos/build/rootfs /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get update >/tmp/apt-update.log 2>&1; test $? -eq 0'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get update >/tmp/apt-update.log 2>&1; test $? -eq 0'
 proof "reset: the rootfs's apt lists are current" $?
 # (three attempts: a purge straight after the previous container's apt can
 # trip dpkg's lock, and the proof's own evidence quotes this run)
-arm 'rc=9; for i in 1 2 3; do chroot /clayos/build/rootfs /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get purge -y -q -q clayos-learn-apps thonny >/tmp/purge-reset.log 2>&1 && rc=0 && break; sleep 5; done; test $rc -eq 0 || tail -6 /tmp/purge-reset.log'
+arm 'rc=9; for i in 1 2 3; do chroot "/clayos/build/rootfs" /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get purge -y -q -q clayos-learn-apps thonny >/tmp/purge-reset.log 2>&1 && rc=0 && break; sleep 5; done; test $rc -eq 0 || tail -6 /tmp/purge-reset.log'
 proof "reset: clayos-learn-apps and thonny purged" $?
-arm 'chroot /clayos/build/rootfs /bin/sh -c "test ! -e /usr/share/applications/org.thonny.Thonny.desktop && test ! -e /usr/bin/thonny && test ! -e /usr/share/applications/org.thonny.Thonny.desktop.clayos-orig"'
+arm 'chroot "/clayos/build/rootfs" /bin/sh -c "test ! -e /usr/share/applications/org.thonny.Thonny.desktop && test ! -e /usr/bin/thonny && test ! -e /usr/share/applications/org.thonny.Thonny.desktop.clayos-orig"'
 proof "reset: no thonny, no desktop id, no .clayos-orig left" $?
 
 # --- arm A: the no-recommends install ---------------------------------------
-arm 'chroot /clayos/build/rootfs /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -q -q --no-install-recommends /tmp/clayos-learn-apps.deb >/tmp/arm-a.log 2>&1; rc=$?; test $rc -eq 0 || tail -6 /tmp/arm-a.log'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -q -q --no-install-recommends /tmp/clayos-learn-apps.deb >/tmp/arm-a.log 2>&1; rc=$?; test $rc -eq 0 || tail -6 /tmp/arm-a.log'
 proof "arm A: clayos-learn-apps installs with --no-install-recommends" $?
-arm 'chroot /clayos/build/rootfs /bin/sh -c "dpkg -s clayos-learn-apps >/dev/null 2>&1 && ! dpkg -s thonny >/dev/null 2>&1"'
+arm 'chroot "/clayos/build/rootfs" /bin/sh -c "dpkg -s clayos-learn-apps >/dev/null 2>&1 && ! dpkg -s thonny >/dev/null 2>&1"'
 proof "arm A: the package is installed (dpkg -s rc0), thonny is not (dpkg -s rc1)" $?
-arm 'chroot /clayos/build/rootfs /usr/bin/env LC_ALL=C /usr/bin/dpkg-divert --list | grep -Fxq "diversion of /usr/share/applications/org.thonny.Thonny.desktop to /usr/share/applications/org.thonny.Thonny.desktop.clayos-orig by clayos-learn-apps"'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/env LC_ALL=C /usr/bin/dpkg-divert --list | grep -Fxq "diversion of /usr/share/applications/org.thonny.Thonny.desktop to /usr/share/applications/org.thonny.Thonny.desktop.clayos-orig by clayos-learn-apps"'
 proof "arm A: dpkg-divert registered the diversion, file absent or not" $?
-arm 'chroot /clayos/build/rootfs /bin/grep -q "^TryExec=/usr/bin/thonny$" /usr/share/applications/org.thonny.Thonny.desktop && chroot /clayos/build/rootfs /bin/readlink /usr/share/applications/org.thonny.Thonny.desktop | grep -qx "org.thonny.Thonny.desktop.clayos"'
+arm 'chroot "/clayos/build/rootfs" /bin/grep -q "^TryExec=/usr/bin/thonny$" /usr/share/applications/org.thonny.Thonny.desktop && chroot "/clayos/build/rootfs" /bin/readlink /usr/share/applications/org.thonny.Thonny.desktop | grep -qx "org.thonny.Thonny.desktop.clayos"'
 proof "arm A: the desktop id is ours (a symlink) with TryExec=/usr/bin/thonny" $?
 
 # --- arm B: thonny installs afterwards --------------------------------------
-arm 'chroot /clayos/build/rootfs /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -q -q thonny >/tmp/arm-b.log 2>&1; rc=$?; test $rc -eq 0 || tail -6 /tmp/arm-b.log'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -q -q thonny >/tmp/arm-b.log 2>&1; rc=$?; test $rc -eq 0 || tail -6 /tmp/arm-b.log'
 proof "arm B: thonny installs into the diverted tree" $?
-arm 'chroot /clayos/build/rootfs /usr/bin/grep -q "^Exec=/usr/bin/thonny %F$" /usr/share/applications/org.thonny.Thonny.desktop.clayos-orig && chroot /clayos/build/rootfs /bin/readlink /usr/share/applications/org.thonny.Thonny.desktop | grep -qx "org.thonny.Thonny.desktop.clayos"'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/grep -q "^Exec=/usr/bin/thonny %F$" /usr/share/applications/org.thonny.Thonny.desktop.clayos-orig && chroot "/clayos/build/rootfs" /bin/readlink /usr/share/applications/org.thonny.Thonny.desktop | grep -qx "org.thonny.Thonny.desktop.clayos"'
 proof "arm B: thonny's OWN desktop file landed at the diverted name; ours is still the desktop id" $?
-arm 'chroot /clayos/build/rootfs /bin/ls -l /usr/share/applications/ | grep "org.thonny.Thonny.desktop" | tr -s " "'
+arm 'chroot "/clayos/build/rootfs" /bin/ls -l /usr/share/applications/ | grep "org.thonny.Thonny.desktop" | tr -s " "'
 proof "arm B: the two names, as ls reports them" $?
 
 # --- arm C: the purge --------------------------------------------------------
-arm 'chroot /clayos/build/rootfs /usr/bin/dpkg --purge --force-depends clayos-learn-apps >/tmp/arm-c.log 2>&1; test $? -eq 0'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/dpkg --purge --force-depends clayos-learn-apps >/tmp/arm-c.log 2>&1; test $? -eq 0'
 proof "arm C: clayos-learn-apps purges" $?
-arm 'chroot /clayos/build/rootfs /bin/sh -c "test ! -L /usr/share/applications/org.thonny.Thonny.desktop && grep -q \"^Exec=/usr/bin/thonny %F\$\" /usr/share/applications/org.thonny.Thonny.desktop"'
+arm 'chroot "/clayos/build/rootfs" /bin/sh -c "test ! -L /usr/share/applications/org.thonny.Thonny.desktop && grep -q \"^Exec=/usr/bin/thonny %F\$\" /usr/share/applications/org.thonny.Thonny.desktop"'
 proof "arm C: thonny's original desktop file is back at its own name (not a symlink), Exec=/usr/bin/thonny %F" $?
-arm 'chroot /clayos/build/rootfs /bin/sh -c "test ! -e /usr/share/applications/org.thonny.Thonny.desktop.clayos-orig && ! LC_ALL=C /usr/bin/dpkg-divert --list | grep -q \"org.thonny.Thonny.desktop\""'
+arm 'chroot "/clayos/build/rootfs" /bin/sh -c "test ! -e /usr/share/applications/org.thonny.Thonny.desktop.clayos-orig && ! LC_ALL=C /usr/bin/dpkg-divert --list | grep -q \"org.thonny.Thonny.desktop\""'
 proof "arm C: no diversion named thonny remains" $?
 
 # --- restore the bench to product state -------------------------------------
-arm 'chroot /clayos/build/rootfs /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -q -q /tmp/clayos-learn-apps.deb >/tmp/restore.log 2>&1; rc=$?; test $rc -eq 0 || tail -6 /tmp/restore.log'
+arm 'chroot "/clayos/build/rootfs" /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y -q -q /tmp/clayos-learn-apps.deb >/tmp/restore.log 2>&1; rc=$?; test $rc -eq 0 || tail -6 /tmp/restore.log'
 proof "restore: clayos-learn-apps installed again (thonny comes with Recommends)" $?
-arm 'chroot /clayos/build/rootfs /bin/sh -c "test -e /usr/bin/thonny && readlink /usr/share/applications/org.thonny.Thonny.desktop | grep -qx org.thonny.Thonny.desktop.clayos"'
+arm 'chroot "/clayos/build/rootfs" /bin/sh -c "test -e /usr/bin/thonny && readlink /usr/share/applications/org.thonny.Thonny.desktop | grep -qx org.thonny.Thonny.desktop.clayos"'
 proof "restore: the bench is product-shaped again (thonny in, diversion in)" $?
 arm 'rm -f /clayos/build/rootfs/tmp/clayos-learn-apps.deb'
 proof "the staged .deb copy is removed" $?
