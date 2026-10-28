@@ -344,6 +344,7 @@ the children are on the right in Arabic
 the family app's layout dump is private"
 
 phase2_checks="the screen time count survived the reboot
+the strict child is still offline after the reboot
 purging the family app leaves no file behind
 the family app is not installed after the purge
 the family's rules are in force before the purge

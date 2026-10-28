@@ -10,7 +10,7 @@ clayos-learn-apps (3.3) unstable; urgency=medium
     [Desktop Entry]. desktop-file-validate on the displaced file in the
     build env container is silent.
 
- -- CLAYOS contributors <clayos@clayos.example>  Tue, 27 Oct 2026 00:00:00 +0000
+ -- CLAYOS contributors <clayos@clayos.example>  Tue, 27 Oct 2026 18:17:52 +0200
 
 clayos-learn-apps (3.2) unstable; urgency=medium
 
