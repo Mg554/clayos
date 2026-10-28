@@ -178,7 +178,7 @@ if [ ! -f /etc/locale.gen ]; then
 		"/etc/locale.gen does not exist on this guest: the declared locale never got enabled, so an Arabic child has no carrier"
 else
 	gen_enabled=$(grep -vE '^[[:space:]]*(#|$)' /etc/locale.gen | tr -d '\r')
-	locales_got=$(locale -a 2>/dev/null | tr -d '\r' | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+	locales_got=$(locale -a 2>/dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]*$//')
 	locales_want='ar_jo.utf8 c c.utf8 posix'
 	default_locale=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | tr -d '"' | head -1)
 	if [ "$gen_enabled" = "$gen_expected" ] && [ "$locales_got" = "$locales_want" ] && [ "${default_locale:-}" = "C.UTF-8" ]; then
@@ -1068,7 +1068,7 @@ except OSError:
 					# Arabic child's FIRST run, so this launch has a machine answer.
 					thonny_cfg=/home/$USER_NAME/.config/Thonny/configuration.ini
 					thonny_locale=$(python3 -c 'import thonny, os; print(os.path.join(os.path.dirname(thonny.__file__), "locale"))' 2>/dev/null)
-					ar_code=$(ls "$thonny_locale" 2>/dev/null | sed -n 's/^\(ar[^/]*\)$/\1/p' | head -1)
+					ar_code=$(find "$thonny_locale" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort | sed -n 's/^\(ar[^/]*\)$/\1/p' | head -1)
 					thonny_lang=""
 					if [ -f "$thonny_cfg" ]; then
 						thonny_lang=$(sed -n 's/^language[ ]*=[ ]*//p' "$thonny_cfg" | head -1)
@@ -1191,7 +1191,8 @@ MOEOF
 	kbruch_bin=$(app_binary org.kde.kbruch.desktop)
 	if [ -n "$kbruch_bin" ]; then
 		for carrier in "LC_ALL= LC_MESSAGES=ar_JO.UTF-8 LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar_JO.UTF-8 LANGUAGE=ar" "LANGUAGE=ar" "LC_ALL= LANG=C.UTF-8 LC_MESSAGES=ar LANGUAGE=ar"; do
-		cpid=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 $carrier "$kbruch_bin")
+		read -ra carr <<< "$carrier"
+		cpid=$(start_in_session /tmp/l3.pid QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 "${carr[@]}" "$kbruch_bin")
 		cres="no process"
 		if [ -n "$cpid" ] && [ -n "$(wait_for_window "$cpid" 25)" ]; then
 			sleep 2

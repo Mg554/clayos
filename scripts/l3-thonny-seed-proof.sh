@@ -89,6 +89,8 @@ proof "arm B: an English first run leaves no configuration behind" $?
 
 # --- arm C: an existing configuration is never overwritten -------------------
 arm 'chroot "/clayos/build/rootfs" /bin/sh -c "mkdir -p /tmp/seed-ex/.config/Thonny && printf '"'"'[general]\nlanguage = de_DE\n'"'"' >/tmp/seed-ex/.config/Thonny/configuration.ini"'
+# shellcheck disable=SC2016
+# reason: runs inside the build container, so "$..." must NOT expand on the host - deliberate (supervisor note 23)
 arm 'sha_before=$(chroot "/clayos/build/rootfs" sha256sum /tmp/seed-ex/.config/Thonny/configuration.ini | cut -d" " -f1); chroot "/clayos/build/rootfs" /usr/bin/timeout 90 /usr/bin/env DISPLAY=:99 HOME=/tmp/seed-ex LANG=C LANGUAGE=ar /tmp/thonny-first-run-proof >/dev/null 2>"/clayos/build/rootfs/tmp/proof-arm-c.log"; sha_after=$(chroot "/clayos/build/rootfs" sha256sum /tmp/seed-ex/.config/Thonny/configuration.ini | cut -d" " -f1); test "$sha_before" = "$sha_after"'
 proof "arm C: an existing configuration is byte for byte what it was" $?
 

@@ -402,7 +402,7 @@ fi
 # UTF-8 locale that the C library knows.
 default_lang=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | tr -d '"' | head -1)
 default_charmap=""
-[ -n "$default_lang" ] && default_charmap=$(LANG= LC_ALL="$default_lang" locale charmap 2>/dev/null | tr -d '\r\n')
+[ -n "$default_lang" ] && default_charmap=$(LANG='' LC_ALL="$default_lang" locale charmap 2>/dev/null | tr -d '\r\n')
 if [ "$default_charmap" = "UTF-8" ]; then
 	check "system default locale is UTF-8" 0 "/etc/default/locale says LANG=$default_lang and locale charmap for it is UTF-8"
 elif [ ! -e /etc/default/locale ]; then
