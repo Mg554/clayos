@@ -50,3 +50,10 @@ cat /proc/self/comm            # the short name the kernel keeps
 pgrep -x qemu-system-x86_64    # warns and matches nothing
 pgrep -af '^qemu-system'       # matches on the full command line
 ```
+
+## And once more, with pkill (my slip, 2026-10-23 01:05)
+I wanted to stop a small helper script of mine, `l3-session.sh`, and typed `pkill -f 'tmp/l3-session.sh'`
+in the same command line as other work. `-f` searches every process's *full command line*, and my own
+shell's command line contained that same text, so **pkill killed the shell that ran it** (exit 144).
+No harm was done beyond my own command, but it broke a rule I had written for the workers: *stop
+processes by exact PID or pidfile, never `pkill -f`*. Rules apply to the supervisor too.

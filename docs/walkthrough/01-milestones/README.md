@@ -9,4 +9,4 @@ One chapter per milestone, in order. Each has: the goal, the story, the exact co
 | [C2: the desktop](C2.md) | pushed 2026-10-21 (written afterwards) |
 | [L1: the Learn hub](L1.md) | pushed 2026-10-22 (written afterwards) |
 | [L2: the Family app](L2.md) | pushed 2026-10-23, written as it happened |
-| L3: the best existing apps | next |
+| [L3: the best existing apps](L3.md) | pushed 2026-10-28, written as it happened |
