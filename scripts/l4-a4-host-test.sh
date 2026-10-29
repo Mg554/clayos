@@ -99,6 +99,14 @@ run_postinst "# ar_JO.UTF-8 UTF-8
 [ "$(exact)" = 1 ] && ok "P8 two declarations: exactly one enabled line" "$(tr '\n' '|' <"$tmp/locale.gen")" ||
 	no "P8 two declarations: exactly one enabled line" "[$(tr '\n' '|' <"$tmp/locale.gen")]"
 
+# P9 (A4 rework, the judge's A4-4b): an admin's /etc/locale.gen whose last line has NO final
+# newline. A bare `printf ... >>` glues the declaration onto it: "en_US.UTF-8 UTF-8ar_JO.UTF-8
+# UTF-8" -- the admin's line is destroyed and ar_JO is not enabled either.
+run_postinst "en_US.UTF-8 UTF-8"
+grep -qx 'en_US.UTF-8 UTF-8' "$tmp/locale.gen" && [ "$(exact)" = 1 ] &&
+	ok "P9 no final newline: the admin's last line stays, ar_JO is its own line" "$(tr '\n' '|' <"$tmp/locale.gen")" ||
+	no "P9 no final newline: the admin's last line stays, ar_JO is its own line" "[$(tr '\n' '|' <"$tmp/locale.gen")]"
+
 # --- W1: the wrapper and a dangling symlink ---------------------------------------------------
 sed 's|^exec /usr/bin/thonny "\$@"$|exit 0|' "$wrapper" >"$tmp/wrapper"
 if ! grep -qx 'exit 0' "$tmp/wrapper"; then

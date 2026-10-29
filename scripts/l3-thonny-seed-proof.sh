@@ -29,7 +29,13 @@
 #          and it reads ./Thonny/configuration.ini (relative); the wrapper must
 #          seed the same file, read back by Thonny in the same directory.
 #
-# Arms D-F run from a small script staged into the rootfs (their quoting is
+#   arms G-J (L4 A4 rework) the rest of "exactly as Thonny computes it", from
+#          its source (THONNY_USER_DIR: os.environ.get(.., "") then expanduser;
+#          XDG_CONFIG_HOME: os.environ.get, NO expanduser): ~/ in
+#          THONNY_USER_DIR, ~/ in XDG_CONFIG_HOME (relative, unexpanded), an
+#          empty THONNY_USER_DIR, and ~name/ in THONNY_USER_DIR.
+#
+# Arms D-J run from a small script staged into the rootfs (their quoting is
 # too deep for one arm line); it is written below and removed by clean().
 #
 # The wrapper's last act is `exec /usr/bin/thonny`; in a headless chroot that
@@ -72,7 +78,7 @@ proof() { # name, rc
 # The wrapper and the arms run INSIDE the guest's rootfs; the container mounts
 # the repo at /clayos, so the copy is the only crossing between the two.
 clean() { "$bench/scripts/in-build-env.sh" --root --image "$build_image" --repo "$bench" -- \
-	bash -c 'chroot "/clayos/build/rootfs" /bin/sh -c "rm -rf /tmp/seed-ar /tmp/seed-en /tmp/seed-ex /tmp/seed-dl /tmp/seed-dl-target.ini /tmp/seed-e /tmp/seed-tud /tmp/seed-f /tmp/seed-fh /tmp/thonny-first-run-proof /tmp/a4-arms.sh /tmp/proof-*.log"' \
+	bash -c 'chroot "/clayos/build/rootfs" /bin/sh -c "rm -rf /tmp/seed-ar /tmp/seed-en /tmp/seed-ex /tmp/seed-dl /tmp/seed-dl-target.ini /tmp/seed-e /tmp/seed-tud /tmp/seed-f /tmp/seed-fh /tmp/seed-g /tmp/seed-h /tmp/seed-hh /tmp/seed-i /tmp/seed-j /root/seed-j-tud /tmp/thonny-first-run-proof /tmp/a4-arms.sh /tmp/proof-*.log"' \
 	>/dev/null 2>&1
 }
 clean
@@ -136,6 +142,31 @@ F)
 	env -u THONNY_USER_DIR XDG_CONFIG_HOME= DISPLAY=:99 HOME=/tmp/seed-fh LANG=C LANGUAGE=ar timeout 90 "$w" >/dev/null 2>&1
 	env -u THONNY_USER_DIR XDG_CONFIG_HOME= HOME=/tmp/seed-fh timeout 60 python3 -c "$readback"
 	;;
+G)
+	# THONNY_USER_DIR with "~/": Thonny expanduser()s it, so the seed must too.
+	mkdir -p /tmp/seed-g
+	env -u XDG_CONFIG_HOME DISPLAY=:99 HOME=/tmp/seed-g THONNY_USER_DIR='~/tud' LANG=C LANGUAGE=ar timeout 90 "$w" >/dev/null 2>&1
+	env -u XDG_CONFIG_HOME HOME=/tmp/seed-g THONNY_USER_DIR='~/tud' timeout 60 python3 -c "$readback"
+	;;
+H)
+	# XDG_CONFIG_HOME with "~/": Thonny does NOT expand it (os.environ.get, no
+	# expanduser), so it reads the RELATIVE ./~/cfg/Thonny -- the seed must agree.
+	mkdir -p /tmp/seed-h /tmp/seed-hh && cd /tmp/seed-h || exit 1
+	env -u THONNY_USER_DIR XDG_CONFIG_HOME='~/cfg' DISPLAY=:99 HOME=/tmp/seed-hh LANG=C LANGUAGE=ar timeout 90 "$w" >/dev/null 2>&1
+	env -u THONNY_USER_DIR XDG_CONFIG_HOME='~/cfg' HOME=/tmp/seed-hh timeout 60 python3 -c "$readback"
+	;;
+I)
+	# THONNY_USER_DIR set but EMPTY: Thonny's test is os.environ.get(..., "") -- unset.
+	mkdir -p /tmp/seed-i
+	env -u XDG_CONFIG_HOME DISPLAY=:99 HOME=/tmp/seed-i THONNY_USER_DIR= LANG=C LANGUAGE=ar timeout 90 "$w" >/dev/null 2>&1
+	env -u XDG_CONFIG_HOME HOME=/tmp/seed-i THONNY_USER_DIR= timeout 60 python3 -c "$readback"
+	;;
+J)
+	# THONNY_USER_DIR with "~name/": expanduser() looks the user up, not $HOME.
+	mkdir -p /tmp/seed-j
+	env -u XDG_CONFIG_HOME DISPLAY=:99 HOME=/tmp/seed-j THONNY_USER_DIR='~root/seed-j-tud' LANG=C LANGUAGE=ar timeout 90 "$w" >/dev/null 2>&1
+	env -u XDG_CONFIG_HOME HOME=/tmp/seed-j THONNY_USER_DIR='~root/seed-j-tud' timeout 60 python3 -c "$readback"
+	;;
 esac
 ARMS
 "$bench/scripts/in-build-env.sh" --root --image "$build_image" --repo "$bench" -- \
@@ -147,6 +178,14 @@ arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh E'
 proof "arm E: THONNY_USER_DIR -- the seed is where Thonny's own reader looks" $?
 arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh F'
 proof "arm F: an empty XDG_CONFIG_HOME -- the seed is where Thonny's own reader looks" $?
+arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh G'
+proof "arm G: THONNY_USER_DIR=~/tud -- expanded, as Thonny expands it" $?
+arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh H'
+proof "arm H: XDG_CONFIG_HOME=~/cfg -- NOT expanded, as Thonny does not" $?
+arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh I'
+proof "arm I: an empty THONNY_USER_DIR counts as unset, as in Thonny" $?
+arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh J'
+proof "arm J: THONNY_USER_DIR=~root/... -- that user's home, as expanduser" $?
 
 clean
 printf 'proof summary: %d check(s), %d failed\n' "$checks" "$fails"
