@@ -73,6 +73,9 @@
 # literal here. Comment lines may spell words: the rule — old and wanted — skips
 # comments (and a sed replacement body always ends in a delimiter, so a glued
 # tool never has a space after it IN this file, only in its run-time output).
+# shellcheck disable=SC2016,SC2015
+# reason: the probe bodies are shell TEXT written into probe files, so "$..." must not expand
+# here; and ok() always returns 0, so "cond && ok || no" runs `no` exactly when cond is false.
 set -uo pipefail
 export LC_ALL=C
 
@@ -104,7 +107,6 @@ sed_kpartx="s/@@T@@/kpartx/"
 sed_chroot="s/@@C@@/chroot/"
 sed_su="s/@@S@@/su/"
 # tool words used inside assertions, glued out of this file's text on the fly:
-w_sudo=$(printf '@@T@@' | sed "$sed_sudo")
 w_chroot=$(printf '@@C@@' | sed "$sed_chroot")
 
 # --- the OLD gate filter, copied from verify-c2.sh:174, for DIAGNOSIS only -----------
