@@ -16,6 +16,9 @@
 #
 # Items 2 (THONNY_USER_DIR, an empty XDG_CONFIG_HOME) need Thonny's own reader, so they are
 # arms D-F of l3-thonny-seed-proof.sh, in the staged rootfs.
+# shellcheck disable=SC2015
+# reason: every "cond && ok ... || no ..." below is deliberate: ok() always returns 0 (it only
+# counts and prints), so `no` runs exactly when the condition is false.
 set -uo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
@@ -118,7 +121,7 @@ env -u XDG_CONFIG_HOME -u THONNY_USER_DIR HOME="$tmp/home" LANGUAGE=ar sh "$tmp/
 if [ ! -e "$tmp/elsewhere/target.ini" ]; then
 	ok "W1 a dangling configuration.ini symlink is not followed" "the link's target was not created"
 else
-	no "W1 a dangling configuration.ini symlink is not followed" "the wrapper created the link's target: $(cat "$tmp/elsewhere/target.ini" | tr '\n' ' ')"
+	no "W1 a dangling configuration.ini symlink is not followed" "the wrapper created the link's target: $(tr '\n' ' ' <"$tmp/elsewhere/target.ini")"
 fi
 
 # --- G1: the gate runs the two pre-boot proofs ---------------------------------------------

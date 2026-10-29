@@ -41,11 +41,14 @@ HOST="l4-a4-host-test.sh passes on the host"
 
 # The gate's own reporter, shaped like verify-l3's: it records the verdict per check name.
 declare -A verdict
+# shellcheck disable=SC2317
+# reason: report is called by gate_proof, from the sourced l3-gate-proofs.sh
 report() { # name, rc, detail
 	verdict[$1]=$([ "$2" -eq 0 ] && echo PASS || echo FAIL)
 	printf '    %s  %s  %s\n' "${verdict[$1]}" "$1" "$(printf '%s' "$3" | cut -c1-90)"
 }
-# shellcheck source=l3-gate-proofs.sh
+# shellcheck source=scripts/l3-gate-proofs.sh disable=SC1091
+# reason: shellcheck runs on one file at a time in C0.4; the file is in this directory
 . "$root/scripts/l3-gate-proofs.sh"
 
 mutate() { # name, copy
@@ -58,6 +61,8 @@ mutate() { # name, copy
 	tryexec-dropped) sed -i '/^TryExec=/d' "$d" && ! grep -q '^TryExec=' "$d" ;;
 	postinst-append-dropped)
 		# only the line that appends the declaration, so the postinst still parses
+		# shellcheck disable=SC2016
+		# reason: "$LINE" is the postinst's text being matched, not a variable of this script
 		grep -q '^[[:space:]]*printf .*"\$LINE" >>' "$p" && sed -i '/^[[:space:]]*printf .*"\$LINE" >>/d' "$p" &&
 			sh -n "$p" ;;
 	*) printf 'unknown mutation %s\n' "$1"; return 2 ;;
@@ -73,7 +78,8 @@ expected() { # mutation -> the one check that must fail ("" for the control)
 }
 
 rc=0
-for m in ${*:-control seed-english tryexec-dropped postinst-append-dropped}; do
+[ $# -gt 0 ] || set -- control seed-english tryexec-dropped postinst-append-dropped
+for m in "$@"; do
 	printf '\n=== %s ===\n' "$m"
 	copy=$tmp/$m
 	mkdir -p "$copy"
