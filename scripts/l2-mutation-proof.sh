@@ -696,6 +696,59 @@ PYEOF
 		printf 'MUTATION: the boot re-apply unit is gone\n' >&2
 		echo "the strict child is still offline after the reboot"
 		;;
+	family-tryexec-dropped)
+		# The helper takes the FIRST Exec word and NOTHING ELSE: the L3
+		# defect (Freebuff review #1), restored in full. Thonny's entry has
+		# Exec=/usr/libexec/clayos-learn-apps/thonny-first-run and
+		# TryExec=/usr/bin/thonny, so the deny ACL lands on the wrapper and
+		# the real program stays executable for a blocked child. The whole
+		# function is put back to the first-Exec-word version, which is what
+		# "dropped" means; a mutation that only edited one line of the fix
+		# would prove one line and not the TryExec half. The anchor is the
+		# function itself, so the mutation is not tied to how the fix is
+		# written inside it.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+start = text.index("def app_executables(")
+end = text.index("\ndef ", start + 1)
+body = text[start:end]
+if "TryExec" not in body:
+    sys.exit("the mutation's target no longer mentions TryExec; nothing to drop")
+replacement = '''def app_executables(desktop_id: str) -> List[str]:
+    """MUTATION: the L3 defect -- only the first Exec word is returned.
+
+    The TryExec half of the fix is gone, so the real program a wrapper
+    launches is never locked down.
+    """
+    path = os.path.join("/usr/share/applications", desktop_id)
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line.startswith("Exec="):
+                    continue
+                command = line[len("Exec="):].strip()
+                if not command:
+                    return []
+                parts = command.split()
+                if not parts:
+                    return []
+                program = parts[0]
+                if program.startswith("/"):
+                    return [program] if os.path.exists(program) else []
+                found = shutil.which(program)
+                return [found] if found else []
+    except OSError:
+        return []
+    return []
+'''
+open(path, "w", encoding="utf-8").write(text[:start] + replacement + text[end:])
+print("MUTATION: app_executables returns only the first Exec word (TryExec dropped)", file=sys.stderr)
+PYEOF
+		echo "the family app's unit tests pass"
+		;;
 	*)
 		printf 'unknown mutation: %s\n' "$name" >&2
 		return 1
@@ -802,7 +855,7 @@ rc=0
 for m in "$@"; do
 	printf '\n=== mutation: %s ===\n' "$m"
 	case "$m" in
-	unknown-value-allowed|screen-time-counted-twice|nft-ruleset-syntax) host_only=1 ;;
+	unknown-value-allowed|screen-time-counted-twice|nft-ruleset-syntax|family-tryexec-dropped) host_only=1 ;;
 	*) host_only=0 ;;
 	esac
 

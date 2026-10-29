@@ -747,6 +747,42 @@ PYEOF
 			"$BLOCKED_ID's Exec line names ${BLOCKED_BIN:-NOTHING} and it is not on this machine"
 	fi
 
+	# --- the wrapper AND the real program (Freebuff L3 review #1) ---------------------------
+	# org.thonny.Thonny.desktop's Exec is the wrapper clayos-learn-apps ships
+	# (/usr/libexec/clayos-learn-apps/thonny-first-run, L3's divert); the real
+	# program is the entry's TryExec (/usr/bin/thonny). A parent who blocks
+	# Thonny blocks BOTH: taking the permission away from the wrapper alone
+	# leaves the real program executable, and a child who names it runs the
+	# app the parent blocked. The measurement is the KERNEL's: the named ACL
+	# entry getfacl prints for this child, and the exit code of exec'ing the
+	# real program as that child (126 + "Permission denied" is the kernel,
+	# before any of Thonny's code runs).
+	THONNY_ID=org.thonny.Thonny.desktop
+	THONNY_REAL=/usr/bin/thonny
+	if [ -x "$THONNY_REAL" ]; then
+		set_for "$STRICT" "app" "$THONNY_ID=blocked"
+		thonny_acl=$(getfacl -cp "$THONNY_REAL" 2>/dev/null)
+		# getfacl names the entry by account when the name resolves and by uid
+		# when it does not; both are the same entry.
+		thonny_entry=$(printf '%s\n' "$thonny_acl" |
+			grep -E "^user:(${STRICT}|${strict_uid}):" | head -1)
+		thonny_out=$(setpriv --reuid="$strict_uid" --regid="$strict_uid" --init-groups \
+			timeout 6 /bin/sh -c "exec $THONNY_REAL" 2>&1)
+		thonny_rc=$?
+		if [ -n "$strict_uid" ] && printf '%s' "$thonny_entry" | grep -qE ':---$' \
+			&& [ "$thonny_rc" -eq 126 ] \
+			&& printf '%s' "$thonny_out" | grep -q 'Permission denied'; then
+			check "a blocked Thonny leaves /usr/bin/thonny without execute for the strict child" 0 \
+				"$THONNY_ID blocked for $STRICT: getfacl on $THONNY_REAL says '${thonny_entry}', and exec as $STRICT returned 126 ($(printf '%s' "$thonny_out" | tail -1 | cut -c1-60)) — the KERNEL refused the real program, not only the wrapper"
+		else
+			check "a blocked Thonny leaves /usr/bin/thonny without execute for the strict child" 1 \
+				"$THONNY_ID blocked for $STRICT, but getfacl on $THONNY_REAL has '${thonny_entry:-NO ENTRY FOR $STRICT}' (whole ACL: $(printf '%s' "$thonny_acl" | tr '\n' ' ' | cut -c1-150)) and exec as $STRICT returned $thonny_rc: $(printf '%s' "$thonny_out" | tail -1 | cut -c1-70)"
+		fi
+	else
+		check "a blocked Thonny leaves /usr/bin/thonny without execute for the strict child" 1 \
+			"$THONNY_REAL is not on this machine, so the program $THONNY_ID's TryExec names cannot be locked down"
+	fi
+
 	# --- the network rule, L2's way (D.5) ---------------------------------------------------
 	# The test host INSIDE the guest; the permissive child (internet on)
 	# reaches it FIRST — otherwise "refused" would mean nothing — and the

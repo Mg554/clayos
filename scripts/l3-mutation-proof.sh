@@ -246,6 +246,52 @@ PYEOF
 		printf 'the strict child cannot run the blocked app\n'
 		;;
 
+	family-tryexec-dropped)
+		#: The helper takes the FIRST Exec word and NOTHING ELSE -- the L3
+		#: defect (Freebuff review #1). Thonny's entry has Exec=the wrapper
+		#: and TryExec=/usr/bin/thonny, so the deny ACL lands on the wrapper
+		#: and the real program stays executable for the strict child: the
+		#: new check reads getfacl on /usr/bin/thonny and the exit code of
+		#: exec'ing it as that child, and must fail by name.
+		python3 - "$helper" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+start = text.index("def app_executables(")
+end = text.index("\ndef ", start + 1)
+body = text[start:end]
+if "TryExec" not in body:
+    sys.exit("the mutation's target no longer mentions TryExec; nothing to drop")
+replacement = '''def app_executables(desktop_id: str) -> List[str]:
+    """MUTATION: the L3 defect -- only the first Exec word is returned."""
+    path = os.path.join("/usr/share/applications", desktop_id)
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line.startswith("Exec="):
+                    continue
+                command = line[len("Exec="):].strip()
+                if not command:
+                    return []
+                parts = command.split()
+                if not parts:
+                    return []
+                program = parts[0]
+                if program.startswith("/"):
+                    return [program] if os.path.exists(program) else []
+                found = shutil.which(program)
+                return [found] if found else []
+    except OSError:
+        return []
+    return []
+'''
+open(path, "w", encoding="utf-8").write(text[:start] + replacement + text[end:])
+print("MUTATION: app_executables returns only the first Exec word (TryExec dropped)", file=sys.stderr)
+PYEOF
+		printf 'a blocked Thonny leaves /usr/bin/thonny without execute for the strict child\n'
+		;;
+
 	firewall-table-empty)
 		#: The helper applies an EMPTY rule set: the table is deleted and nothing
 		#: is in it, so the off-internet child's connection is not refused by
@@ -330,7 +376,7 @@ PYEOF
 	esac
 }
 
-ALL_MUTATIONS="default-locale-forced-ar extra-locale-line catalogue-group-off desktop-file-gone family-allows-all firewall-table-empty family-language-dropped zim-bundled thonny-seed-english"
+ALL_MUTATIONS="default-locale-forced-ar extra-locale-line catalogue-group-off desktop-file-gone family-allows-all family-tryexec-dropped firewall-table-empty family-language-dropped zim-bundled thonny-seed-english"
 mutations=${*:-"$ALL_MUTATIONS"}
 
 rc=0

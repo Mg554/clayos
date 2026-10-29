@@ -279,6 +279,7 @@ the hub shows every L3 entry under its group
 the two children exist with their own languages
 the strict child cannot run the blocked app
 the permissive child can run the same app
+a blocked Thonny leaves /usr/bin/thonny without execute for the strict child
 the test host is running inside the guest
 the off-internet child cannot reach the test host
 the Kiwix reader is installed with no content bundled"
