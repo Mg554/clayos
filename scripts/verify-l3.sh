@@ -427,6 +427,32 @@ else
 	report "L3.8 plain-VGA boot" 1 "skipped: no image"
 fi
 
+# --- the pre-boot proofs, run by the gate (L4 mission A4) ------------------------------
+# They ran once by hand in L3. They run AFTER the guest, against this run's own staged rootfs
+# ($clone/build/rootfs): the no-Recommends proof installs and purges in it (and restores it),
+# which must not happen before the image is booted.
+rule "the pre-boot proofs"
+run_proof() { # the proof's path in the clone; its name is the check's name
+	local proof=$1 name
+	name=$(basename "$proof")
+	if [ ! -d "$clone/build/rootfs/usr/bin" ]; then
+		report "$name passes in this run's staged rootfs" 1 "skipped: no staged rootfs"
+	elif timeout 1800 "$proof" "$clone" "$clone" >"$tmp/$name.log" 2>&1; then
+		report "$name passes in this run's staged rootfs" 0 "$(grep 'proof summary' "$tmp/$name.log" | tail -1)"
+	else
+		grep -E 'FAIL|summary' "$tmp/$name.log" | tail -6
+		report "$name passes in this run's staged rootfs" 1 "$(grep -E 'FAIL|summary' "$tmp/$name.log" | head -1 | cut -c1-100)"
+	fi
+}
+run_proof "$clone/scripts/l3-thonny-seed-proof.sh"
+run_proof "$clone/scripts/l3-no-recommends-proof.sh"
+if host_test_out=$("$clone/scripts/l4-a4-host-test.sh" 2>&1); then
+	report "the A4 host proofs pass (postinst locale step, the wrapper's symlink rule)" 0 "$(printf '%s' "$host_test_out" | tail -1)"
+else
+	printf '%s\n' "$host_test_out" | grep FAIL
+	report "the A4 host proofs pass (postinst locale step, the wrapper's symlink rule)" 1 "$(printf '%s' "$host_test_out" | tail -1)"
+fi
+
 # --- L3.9 safety -------------------------------------------------------------------------
 rule "L3.9 safety"
 if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
