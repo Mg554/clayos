@@ -28,11 +28,29 @@
 # An English child (a process environment whose LANGUAGE does not start with
 # ar) is not touched either.
 
-config="${XDG_CONFIG_HOME:-$HOME/.config}/Thonny/configuration.ini"
+# WHERE: exactly the file Thonny itself reads (thonny/__init__.py
+# _compute_thonny_user_dir, L4 mission A4). THONNY_USER_DIR comes first
+# (with ~ expanded); otherwise Thonny takes os.environ.get("XDG_CONFIG_HOME",
+# "~/.config") -- so an XDG_CONFIG_HOME that is SET BUT EMPTY means the
+# relative directory "Thonny", not ~/.config/Thonny.
+if [ -n "${THONNY_USER_DIR:-}" ]; then
+	case "$THONNY_USER_DIR" in
+	"~") user_dir=$HOME ;;
+	"~/"*) user_dir=$HOME/${THONNY_USER_DIR#"~/"} ;;
+	*) user_dir=$THONNY_USER_DIR ;;
+	esac
+elif [ "${XDG_CONFIG_HOME+set}" = set ]; then
+	user_dir=${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/}Thonny
+else
+	user_dir=$HOME/.config/Thonny
+fi
+config=$user_dir/configuration.ini
 
 case "${LANGUAGE:-}" in
 ar*)
-	if [ ! -e "$config" ]; then
+	# A symlink -- even a DANGLING one, for which `[ -e ]` is false -- is
+	# somebody's existing configuration: never written through (L4 A4).
+	if [ ! -e "$config" ] && [ ! -L "$config" ]; then
 		if mkdir -p "${config%/*}" 2>/dev/null && printf '[general]\nlanguage = ar_AR\n' >"$config" 2>/dev/null; then
 			: # seeded; thonny's own configparser reads [general] language back
 		else
