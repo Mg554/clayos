@@ -85,6 +85,20 @@ run_postinst "# ar_JO.UTF-8 UTF-8 # note
 [ -s "$tmp/locale-gen.ran" ] && ok "P6 locale-gen runs after the declaration is enabled" "the stub recorded a run" ||
 	no "P6 locale-gen runs after the declaration is enabled" "locale-gen did not run: $(tail -2 "$tmp/postinst.out" | tr '\n' ' ')"
 
+# P7/P8 (supervisor follow-up): trixie's locale-gen reads `read -r locale charset`, so an ACTIVE
+# "ar_JO.UTF-8 UTF-8 # note" gives the charset "UTF-8 # note" and localedef fails silently. Only a
+# line of exactly two fields is enabled, and the product's declaration ends up there exactly once.
+exact() { grep -cxE '[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8[[:space:]]*' "$tmp/locale.gen"; }
+run_postinst "ar_JO.UTF-8 UTF-8 # an active line with a note
+"
+[ "$(exact)" = 1 ] && ok "P7 an ACTIVE declaration with a note becomes two fields" "$(grep ar_JO "$tmp/locale.gen")" ||
+	no "P7 an ACTIVE declaration with a note becomes two fields" "[$(tr '\n' '|' <"$tmp/locale.gen")] -- locale-gen reads the charset 'UTF-8 # ...'"
+run_postinst "# ar_JO.UTF-8 UTF-8
+# ar_JO.UTF-8 UTF-8 # a second, older declaration
+"
+[ "$(exact)" = 1 ] && ok "P8 two declarations: exactly one enabled line" "$(tr '\n' '|' <"$tmp/locale.gen")" ||
+	no "P8 two declarations: exactly one enabled line" "[$(tr '\n' '|' <"$tmp/locale.gen")]"
+
 # --- W1: the wrapper and a dangling symlink ---------------------------------------------------
 sed 's|^exec /usr/bin/thonny "\$@"$|exit 0|' "$wrapper" >"$tmp/wrapper"
 if ! grep -qx 'exit 0' "$tmp/wrapper"; then
