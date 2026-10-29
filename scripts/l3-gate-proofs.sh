@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # l3-gate-proofs.sh -- sourced, not run: the ONE way verify-l3.sh runs a proof script as a named,
 # counted check (L4 mission A4 item 4). scripts/l4-gate-proof-mutation.sh sources this same file
 # to show each check FAILING by name when its proof fails.

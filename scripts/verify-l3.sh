@@ -432,7 +432,8 @@ fi
 # ($clone/build/rootfs): the no-Recommends proof installs and purges in it (and restores it),
 # which must not happen before the image is booted.
 rule "the pre-boot proofs"
-# shellcheck source=l3-gate-proofs.sh
+# shellcheck source=scripts/l3-gate-proofs.sh disable=SC1091
+# reason: shellcheck runs on one file at a time in C0.4; the file is in this directory
 . "$clone/scripts/l3-gate-proofs.sh"
 gate_proof "l3-thonny-seed-proof.sh passes in this run's staged rootfs" "$clone/scripts/l3-thonny-seed-proof.sh" "$clone" "$clone"
 gate_proof "l3-no-recommends-proof.sh passes in this run's staged rootfs" "$clone/scripts/l3-no-recommends-proof.sh" "$clone" "$clone"
