@@ -29,15 +29,24 @@
 # ar) is not touched either.
 
 # WHERE: exactly the file Thonny itself reads (thonny/__init__.py
-# _compute_thonny_user_dir, L4 mission A4). THONNY_USER_DIR comes first
-# (with ~ expanded); otherwise Thonny takes os.environ.get("XDG_CONFIG_HOME",
-# "~/.config") -- so an XDG_CONFIG_HOME that is SET BUT EMPTY means the
-# relative directory "Thonny", not ~/.config/Thonny.
+# _compute_thonny_user_dir, L4 mission A4). A non-empty THONNY_USER_DIR comes
+# first, through os.path.expanduser: ~ and ~/ are $HOME, ~name and ~name/ are
+# that user's home from the password database (an unknown name stays literal).
+# Otherwise Thonny takes os.environ.get("XDG_CONFIG_HOME", "~/.config"
+# expanded) and does NOT expand the variable's own value -- so an
+# XDG_CONFIG_HOME of "~/cfg" is the relative ./~/cfg, and one that is SET BUT
+# EMPTY is the relative directory "Thonny", not ~/.config/Thonny.
 if [ -n "${THONNY_USER_DIR:-}" ]; then
-	case "$THONNY_USER_DIR" in
-	"~") user_dir=$HOME ;;
-	"~/"*) user_dir=$HOME/${THONNY_USER_DIR#"~/"} ;;
-	*) user_dir=$THONNY_USER_DIR ;;
+	user_dir=$THONNY_USER_DIR
+	case "$user_dir" in
+	"~" | "~/"*) user_dir=$HOME${user_dir#"~"} ;;
+	"~"*)
+		name=${user_dir#"~"}
+		name=${name%%/*}
+		rest=${user_dir#"~$name"}
+		home=$(getent passwd "$name" 2>/dev/null | cut -d: -f6)
+		[ -n "$home" ] && user_dir=$home$rest
+		;;
 	esac
 elif [ "${XDG_CONFIG_HOME+set}" = set ]; then
 	user_dir=${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/}Thonny

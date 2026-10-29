@@ -54,6 +54,10 @@ if [ "$1" = configure ]; then
 	elif grep -qE '^#?[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8([[:space:]].*)?$' "$GENFILE"; then
 		sed -E -i '0,/^#?[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8([[:space:]].*)?$/s||ar_JO.UTF-8 UTF-8|' "$GENFILE"
 	else
+		# A last line without its newline would be glued to ours (L4 A4 rework).
+		if [ -s "$GENFILE" ] && [ -n "$(tail -c 1 "$GENFILE")" ]; then
+			echo >> "$GENFILE"
+		fi
 		printf '%s\n' "$LINE" >> "$GENFILE"
 	fi
 	# Generate. locale-gen is idempotent: an installed locale regenerates in

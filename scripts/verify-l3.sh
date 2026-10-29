@@ -432,26 +432,12 @@ fi
 # ($clone/build/rootfs): the no-Recommends proof installs and purges in it (and restores it),
 # which must not happen before the image is booted.
 rule "the pre-boot proofs"
-run_proof() { # the proof's path in the clone; its name is the check's name
-	local proof=$1 name
-	name=$(basename "$proof")
-	if [ ! -d "$clone/build/rootfs/usr/bin" ]; then
-		report "$name passes in this run's staged rootfs" 1 "skipped: no staged rootfs"
-	elif timeout 1800 "$proof" "$clone" "$clone" >"$tmp/$name.log" 2>&1; then
-		report "$name passes in this run's staged rootfs" 0 "$(grep 'proof summary' "$tmp/$name.log" | tail -1)"
-	else
-		grep -E 'FAIL|summary' "$tmp/$name.log" | tail -6
-		report "$name passes in this run's staged rootfs" 1 "$(grep -E 'FAIL|summary' "$tmp/$name.log" | head -1 | cut -c1-100)"
-	fi
-}
-run_proof "$clone/scripts/l3-thonny-seed-proof.sh"
-run_proof "$clone/scripts/l3-no-recommends-proof.sh"
-if host_test_out=$("$clone/scripts/l4-a4-host-test.sh" 2>&1); then
-	report "the A4 host proofs pass (postinst locale step, the wrapper's symlink rule)" 0 "$(printf '%s' "$host_test_out" | tail -1)"
-else
-	printf '%s\n' "$host_test_out" | grep FAIL
-	report "the A4 host proofs pass (postinst locale step, the wrapper's symlink rule)" 1 "$(printf '%s' "$host_test_out" | tail -1)"
-fi
+# shellcheck source=l3-gate-proofs.sh
+. "$clone/scripts/l3-gate-proofs.sh"
+gate_proof "l3-thonny-seed-proof.sh passes in this run's staged rootfs" "$clone/scripts/l3-thonny-seed-proof.sh" "$clone" "$clone"
+gate_proof "l3-no-recommends-proof.sh passes in this run's staged rootfs" "$clone/scripts/l3-no-recommends-proof.sh" "$clone" "$clone"
+gate_proof "l4-a4-host-test.sh passes on the host" "$clone/scripts/l4-a4-host-test.sh"
+# Each of the three is seen to FAIL by name under a mutation: scripts/l4-gate-proof-mutation.sh.
 
 # --- L3.9 safety -------------------------------------------------------------------------
 rule "L3.9 safety"
