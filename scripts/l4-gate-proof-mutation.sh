@@ -57,7 +57,9 @@ mutate() { # name, copy
 	seed-english) sed -i 's/language = ar_AR/language = en_US/' "$w" && grep -q 'language = en_US' "$w" ;;
 	tryexec-dropped) sed -i '/^TryExec=/d' "$d" && ! grep -q '^TryExec=' "$d" ;;
 	postinst-append-dropped)
-		grep -q '>>[[:space:]]*"\$GENFILE"' "$p" && sed -i '/>>[[:space:]]*"\$GENFILE"/d' "$p" ;;
+		# only the line that appends the declaration, so the postinst still parses
+		grep -q '^[[:space:]]*printf .*"\$LINE" >>' "$p" && sed -i '/^[[:space:]]*printf .*"\$LINE" >>/d' "$p" &&
+			sh -n "$p" ;;
 	*) printf 'unknown mutation %s\n' "$1"; return 2 ;;
 	esac
 }
