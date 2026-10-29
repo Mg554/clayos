@@ -228,6 +228,71 @@ PYEOF
 		printf 'the hub shows every L3 entry under its group\norg.kde.gcompris.desktop launches in the session in English\norg.kde.gcompris.desktop launches in the language its child set (Arabic)\norg.kde.gcompris.desktop the Arabic proof that its toolkit can give\n'
 		;;
 
+	hub-row-activation-dropped)
+		#: L3 review C3: the hub's rows were labels and no package launched
+		#: anything. This mutation drops the row-activated connection, so the
+		#: child's AT-SPI do_action on the row does nothing, the app the hub
+		#: should have started never appears, and the guest check fails by name
+		#: on its own measurement (not on a missing report).
+		hub="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/hub.py"
+		if [ ! -f "$hub" ]; then
+			printf 'hub-row-activation-dropped: %s is not in the tree\n' "$hub" >&2
+			return 2
+		fi
+		python3 - "$hub" <<'PYEOF'
+import sys
+path = sys.argv[1]
+lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
+start = None
+for i, line in enumerate(lines):
+    if '"row-activated"' in line or "'row-activated'" in line:
+        start = i
+        break
+if start is None:
+    sys.exit("the row-activated connection is not in %s; there is no row "
+             "activation to drop" % path)
+depth = 0
+end = start
+for j in range(start, len(lines)):
+    depth += lines[j].count("(") - lines[j].count(")")
+    end = j
+    if depth <= 0:
+        break
+indent = lines[start][:len(lines[start]) - len(lines[start].lstrip())]
+lines[start:end + 1] = [indent + "pass  # MUTATION: the row activation is dropped\n"]
+open(path, "w", encoding="utf-8").writelines(lines)
+print("MUTATION: the hub's row-activated connection is dropped", file=sys.stderr)
+PYEOF
+		printf 'activating a hub row opens the app in Arabic\n'
+		;;
+
+	hub-carrier-dropped)
+		#: The Arabic carrier is the one note 14 measured: LC_ALL removed,
+		#: LC_MESSAGES=ar_JO.UTF-8, LANGUAGE=ar. This mutation changes the
+		#: locale to C.UTF-8, so the app the hub starts is not Arabic. The
+		#: guest check reads the child's /proc/<pid>/environ and fails on the
+		#: LC_MESSAGES line it finds.
+		launch_file="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/launch.py"
+		hub="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/hub.py"
+		python3 - "$launch_file" "$hub" <<'PYEOF'
+import os, sys
+hits = 0
+for path in sys.argv[1:]:
+    if not os.path.exists(path):
+        continue
+    text = open(path, encoding="utf-8").read()
+    if "ar_JO.UTF-8" not in text:
+        continue
+    open(path, "w", encoding="utf-8").write(text.replace("ar_JO.UTF-8", "C.UTF-8"))
+    hits += 1
+if hits == 0:
+    sys.exit("ar_JO.UTF-8 is in neither launch.py nor hub.py; the Arabic "
+             "carrier is not where the tests contract says it is")
+print("MUTATION: the Arabic carrier's locale is C.UTF-8", file=sys.stderr)
+PYEOF
+		printf 'activating a hub row opens the app in Arabic\n'
+		;;
+
 	family-allows-all)
 		#: The ACL's deny branch is neutered, so a blocked app is set to
 		#: r-x like an allowed one: exec as the STRICT child must then
@@ -376,7 +441,7 @@ PYEOF
 	esac
 }
 
-ALL_MUTATIONS="default-locale-forced-ar extra-locale-line catalogue-group-off desktop-file-gone family-allows-all family-tryexec-dropped firewall-table-empty family-language-dropped zim-bundled thonny-seed-english"
+ALL_MUTATIONS="default-locale-forced-ar extra-locale-line catalogue-group-off desktop-file-gone hub-row-activation-dropped hub-carrier-dropped family-allows-all family-tryexec-dropped firewall-table-empty family-language-dropped zim-bundled thonny-seed-english"
 mutations=${*:-"$ALL_MUTATIONS"}
 
 rc=0
@@ -395,6 +460,8 @@ for m in $mutations; do
 		usr/share/clayos-learn/catalog.d/ktouch.json \
 		usr/share/applications/org.kde.gcompris.desktop \
 		usr/libexec/clayos-learn-apps/thonny-first-run \
+		usr/lib/python3/dist-packages/clayos_learn/hub.py \
+		usr/lib/python3/dist-packages/clayos_learn/launch.py \
 		usr/share/kiwix/mutation.zim \
 		etc/default/locale \
 		etc/locale.conf \

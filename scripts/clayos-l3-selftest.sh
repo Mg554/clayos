@@ -631,6 +631,7 @@ PYEOF
 		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" WAYLAND_DISPLAY="${wl_display##*/}" \
 		CLAYOS_LEARN_TEST_DUMP="$DUMP_BASE" clayos-learn \
 		>/tmp/l3-hub.log 2>&1 &
+	dump_hub_pid=$!
 	hub_waited=0
 	while [ "$hub_waited" -lt 40 ]; do
 		[ -s "$DUMP_BASE.en.json" ] && { hub_dump_ok=yes; break; }
@@ -663,6 +664,229 @@ PYEOF
 		check "the hub shows every L3 entry under its group" 1 \
 			"the hub wrote no layout dump in 40s: $(tail -c 180 /tmp/l3-hub.log 2>/dev/null | tr '\n' ' ')"
 	fi
+	# The dump hub is a measurement tool, not a window for the child: it is
+	# stopped by PID before the activation check starts its own Arabic hub.
+	stop_pid "$dump_hub_pid"
+
+	# --- activating a hub row opens the app in Arabic (AT-SPI, NOT start_in_session) ---
+	# THE DEFECT THIS CHECK EXISTS FOR (L3 review C3): the hub's rows were two
+	# Gtk.Labels and NO package had any launch code. This check does what a child
+	# does -- it ACTIVATES the row in the accessibility tree -- and then reads the
+	# kernel's own /proc/<pid>/environ of the app the HUB started. It never calls
+	# start_in_session: that would start the app itself and prove nothing about
+	# the hub.
+	ACTIVATION_ID=org.kde.kbruch.desktop
+	ACTIVATION_GROUP=explorers
+	ACTIVATION_TITLE=$(jq -r --arg id "$ACTIVATION_ID" \
+		'select(.desktop_id == $id) | .title.ar' \
+		/usr/share/clayos-learn/catalog.d/*.json 2>/dev/null | head -1)
+	ACTIVATION_BIN=$(app_binary "$ACTIVATION_ID")
+	ACTIVATION_BIN_PATH=$(command -v "$ACTIVATION_BIN" 2>/dev/null || true)
+
+	# The a11y probe: find the row by its Arabic title, then call do_action on
+	# the row (or the nearest ancestor that exposes an action). It prints one
+	# line: ACTIVATED <name> action=<n>, NO-ACTION-FOR-ROW ..., HUB-NOT-IN-TREE
+	# ..., or NO-A11Y-BUS.
+	cat >/tmp/l3-hub-activate.py <<'PYEOF'
+import sys
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi
+
+pid = int(sys.argv[1])
+wanted = sys.argv[2]
+budget = [8000]
+seen = []
+
+
+def text_of(node):
+    try:
+        return (node.get_name() or "").strip()
+    except Exception:
+        return ""
+
+
+def role_of(node):
+    try:
+        return node.get_role_name() or "?"
+    except Exception:
+        return "?"
+
+
+def action_of(node):
+    try:
+        count = node.get_action_count()
+    except Exception:
+        return None
+    for index in range(count):
+        try:
+            if node.do_action(index):
+                return index
+        except Exception:
+            pass
+    return None
+
+
+def activate(node):
+    # A label has no action; its row does. Walk UP, never sideways: the row
+    # under the title is the one the child tapped, not the first row on the
+    # screen.
+    current = node
+    for _ in range(10):
+        if current is None:
+            break
+        index = action_of(current)
+        if index is not None:
+            return text_of(current) or text_of(node), index
+        try:
+            current = current.get_parent()
+        except Exception:
+            break
+    return None
+
+
+def walk(node, depth):
+    if depth > 16 or budget[0] <= 0:
+        return None
+    budget[0] -= 1
+    name = text_of(node)
+    if name and len(seen) < 16 and name not in seen:
+        seen.append("%s[%s]" % (name[:28], role_of(node)))
+    if name == wanted or (wanted and wanted in name):
+        got = activate(node)
+        if got is not None:
+            return got
+    try:
+        count = node.get_child_count()
+    except Exception:
+        count = 0
+    for index in range(count):
+        try:
+            child = node.get_child_at_index(index)
+        except Exception:
+            continue
+        if child is not None:
+            got = walk(child, depth + 1)
+            if got is not None:
+                return got
+    return None
+
+
+try:
+    desktop = Atspi.get_desktop(0)
+except Exception as error:
+    print("NO-A11Y-BUS %s" % type(error).__name__)
+    sys.exit(0)
+
+pids = []
+for index in range(desktop.get_child_count()):
+    app = desktop.get_child_at_index(index)
+    try:
+        app_pid = app.get_process_id()
+    except Exception:
+        app_pid = -1
+    pids.append(str(app_pid))
+    if app_pid != pid:
+        continue
+    got = walk(app, 0)
+    if got is not None:
+        print("ACTIVATED %s action=%d" % (got[0][:60], got[1]))
+    else:
+        print("NO-ACTION-FOR-ROW %s saw: %s" % (wanted, " | ".join(seen)))
+    sys.exit(0)
+print("HUB-NOT-IN-TREE pid=%d pids=%s" % (pid, ",".join(pids[:8])))
+PYEOF
+
+	activate_hub_row() { # hub-pid, row-title
+		local pid=$1 title=$2 out="" i=0
+		while [ "$i" -lt 15 ]; do
+			out="$(as_user python3 /tmp/l3-hub-activate.py "$pid" "$title" 2>&1 | tail -1)"
+			case "$out" in
+			HUB-NOT-IN-TREE*)
+				sleep 2
+				i=$((i + 1))
+				;;
+			*)
+				printf '%s\n' "$out"
+				return 0
+				;;
+			esac
+		done
+		printf '%s\n' "$out"
+	}
+
+	pids_with_exe() { # program-path -> pids whose /proc/<pid>/exe is that program
+		local want=$1 p exe
+		for p in /proc/[0-9]*; do
+			exe=$(readlink "$p/exe" 2>/dev/null) || continue
+			[ -n "$exe" ] || continue
+			if [ "$exe" = "$want" ] || [ "${exe##*/}" = "${want##*/}" ]; then
+				printf '%s\n' "${p##*/}"
+			fi
+		done
+	}
+
+	ACTIVATION_DUMP=/tmp/clayos-learn-hub-activation
+	rm -f "$ACTIVATION_DUMP".*.json
+	setpriv --reuid="$USER_UID" --regid="$USER_UID" --init-groups \
+		env HOME="/home/$USER_NAME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
+		XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK="$swaysock" \
+		WAYLAND_DISPLAY="${wl_display##*/}" \
+		DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
+		CLAYOS_LEARN_TEST_DUMP="$ACTIVATION_DUMP" \
+		clayos-learn --language ar --group "$ACTIVATION_GROUP" \
+		>/tmp/l3-hub-activation.log 2>&1 &
+	activation_hub_pid=$!
+	activation_hub_rect=$(wait_for_window "$activation_hub_pid" 40)
+	activation_out=""
+	activation_app_pid=""
+	activation_language=""
+	activation_lc_messages=""
+	activation_lc_all=""
+	activation_app_rect=""
+	if [ -z "$activation_hub_rect" ]; then
+		check "activating a hub row opens the app in Arabic" 1 \
+			"the Arabic hub did not put a window in sway's tree in 40s: $(tail -c 180 /tmp/l3-hub-activation.log 2>/dev/null | tr '\n' ' ')"
+	else
+		if [ -z "$ACTIVATION_TITLE" ]; then
+			activation_out="NO-ARABIC-TITLE-IN-THE-CATALOGUE-FOR-$ACTIVATION_ID"
+		elif [ -z "$ACTIVATION_BIN_PATH" ]; then
+			activation_out="NO-BINARY-NAMED-BY-$ACTIVATION_ID"
+		else
+			activation_out=$(activate_hub_row "$activation_hub_pid" "$ACTIVATION_TITLE")
+		fi
+		case "$activation_out" in
+		ACTIVATED*)
+			activation_waited=0
+			while [ "$activation_waited" -lt 30 ]; do
+				activation_app_pid=$(pids_with_exe "$ACTIVATION_BIN_PATH" | head -1)
+				[ -n "$activation_app_pid" ] && break
+				sleep 1
+				activation_waited=$((activation_waited + 1))
+			done
+			if [ -n "$activation_app_pid" ]; then
+				activation_env=$(tr '\0' '\n' <"/proc/$activation_app_pid/environ" 2>/dev/null)
+				activation_language=$(printf '%s\n' "$activation_env" | grep -m1 '^LANGUAGE=' || true)
+				activation_lc_messages=$(printf '%s\n' "$activation_env" | grep -m1 '^LC_MESSAGES=' || true)
+				activation_lc_all=$(printf '%s\n' "$activation_env" | grep -m1 '^LC_ALL=' || true)
+				activation_app_rect=$(wait_for_window "$activation_app_pid" 20)
+			fi
+			;;
+		esac
+		if [ -n "$activation_app_pid" ] \
+			&& [ "$activation_language" = "LANGUAGE=ar" ] \
+			&& [ "$activation_lc_messages" = "LC_MESSAGES=ar_JO.UTF-8" ] \
+			&& [ -z "$activation_lc_all" ] \
+			&& [ -n "$activation_app_rect" ]; then
+			check "activating a hub row opens the app in Arabic" 0 \
+				"AT-SPI said [$activation_out]; the hub started $ACTIVATION_ID as pid $activation_app_pid with $activation_language $activation_lc_messages and NO LC_ALL (the kernel's /proc/$activation_app_pid/environ), and its window is $activation_app_rect"
+		else
+			check "activating a hub row opens the app in Arabic" 1 \
+				"AT-SPI said [$activation_out]; app pid=${activation_app_pid:-none} ${activation_language:-LANGUAGE=ABSENT} ${activation_lc_messages:-LC_MESSAGES=ABSENT} ${activation_lc_all:+$activation_lc_all (LC_ALL MUST BE ABSENT)} window=${activation_app_rect:-none} — activating the hub row did not start $ACTIVATION_ID with the Arabic carrier"
+		fi
+	fi
+	stop_pid "$activation_app_pid"
+	stop_pid "$activation_hub_pid"
 
 	# --- the children, through the Family CLI (L2's way) ----------------------------------
 	as_parent() { # command... — runs as root in the guest, which the helper needs

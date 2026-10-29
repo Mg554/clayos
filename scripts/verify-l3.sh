@@ -276,6 +276,7 @@ the locales the product declares are generated and the default stays C.UTF-8
 the session has its own IPC sockets
 every L3 catalogue entry is valid in the right age groups
 the hub shows every L3 entry under its group
+activating a hub row opens the app in Arabic
 the two children exist with their own languages
 the strict child cannot run the blocked app
 the permissive child can run the same app

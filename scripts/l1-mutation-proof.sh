@@ -70,6 +70,7 @@ apply_mutation() { # name, tree-dir
 	local hub="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/hub.py"
 	local catalog="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/catalog.py"
 	local progress="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/progress.py"
+	local launch="$tree_dir/usr/lib/python3/dist-packages/clayos_learn/launch.py"
 	local selftest="$tree_dir/usr/local/sbin/clayos-l1-selftest"
 	local postrm="$tree_dir/var/lib/dpkg/info/clayos-learn-hub.postrm"
 	case "$name" in
@@ -172,6 +173,30 @@ new = "        # MUTATION: the TryExec branch is dropped\n"
 assert text.count(old) == 1, "the mutation's anchor is not in the file"
 open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
 print("MUTATION: the hub ignores TryExec", file=sys.stderr)
+PYEOF
+		echo "the progress unit tests pass in the guest"
+		;;
+	hub-carrier-dropped)
+		# The Arabic carrier is LC_ALL removed, LC_MESSAGES=ar_JO.UTF-8,
+		# LANGUAGE=ar (note 14). This mutation makes the locale C.UTF-8, so
+		# the app the hub starts is not Arabic. The launch unit tests carry
+		# the carrier: test_arabic_launch_gets_the_desktop_id_and_the_arabic_carrier
+		# fails by name in the guest (the same test file the build runs).
+		python3 - "$launch" "$hub" <<'PYEOF'
+import os, sys
+hits = 0
+for path in sys.argv[1:]:
+    if not os.path.exists(path):
+        continue
+    text = open(path, encoding="utf-8").read()
+    if "ar_JO.UTF-8" not in text:
+        continue
+    open(path, "w", encoding="utf-8").write(text.replace("ar_JO.UTF-8", "C.UTF-8"))
+    hits += 1
+if hits == 0:
+    sys.exit("ar_JO.UTF-8 is in neither launch.py nor hub.py; the Arabic "
+             "carrier is not where the launch tests look for it")
+print("MUTATION: the Arabic carrier's locale is C.UTF-8", file=sys.stderr)
 PYEOF
 		echo "the progress unit tests pass in the guest"
 		;;
@@ -588,6 +613,7 @@ for m in "$@"; do
 		usr/lib/python3/dist-packages/clayos_learn/hub.py \
 		usr/lib/python3/dist-packages/clayos_learn/catalog.py \
 		usr/lib/python3/dist-packages/clayos_learn/progress.py \
+		usr/lib/python3/dist-packages/clayos_learn/launch.py \
 		usr/lib/python3/dist-packages/clayos_learn/dump.py \
 		usr/local/sbin/clayos-l1-selftest \
 		var/lib/dpkg/info/clayos-learn-hub.postrm; do
