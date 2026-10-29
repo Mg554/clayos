@@ -41,12 +41,18 @@ if [ "$1" = configure ]; then
 		echo "# clayos-base: the locales this product declares (see this package's postinst)" > "$GENFILE"
 	fi
 	# Enable the declared line: uncomment it if the admin had it commented,
-	# append it never existed. NOTHING ELSE in the file is touched: a line
-	# the admin wrote or disabled stays as it is.
-	if grep -qE '^[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8([[:space:]]*$| #)' "$GENFILE"; then
+	# append it if it never existed. NOTHING ELSE in the file is touched: a
+	# line the admin wrote or disabled for another locale stays as it is.
+	# ENABLED means exactly two fields. trixie's locale-gen reads each line
+	# with `read -r locale charset`, so "ar_JO.UTF-8 UTF-8 # a note" gives the
+	# charset "UTF-8 # a note" and localedef fails SILENTLY (`|| :`). Such a
+	# line -- commented or not, with or without a trailing note -- is the
+	# product's own declaration written badly: its FIRST occurrence becomes
+	# exactly "ar_JO.UTF-8 UTF-8" (L4 mission A4).
+	if grep -qE '^[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8[[:space:]]*$' "$GENFILE"; then
 		: # already enabled, nothing to do
-	elif grep -qE '^#[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8' "$GENFILE"; then
-		sed -E -i 's|^#[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8[[:space:]]*$|ar_JO.UTF-8 UTF-8|' "$GENFILE"
+	elif grep -qE '^#?[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8([[:space:]].*)?$' "$GENFILE"; then
+		sed -E -i '0,/^#?[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8([[:space:]].*)?$/s||ar_JO.UTF-8 UTF-8|' "$GENFILE"
 	else
 		printf '%s\n' "$LINE" >> "$GENFILE"
 	fi
