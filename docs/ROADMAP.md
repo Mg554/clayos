@@ -33,8 +33,8 @@ build agent, and neither may be designed around for convenience.
 | C2 | desktop profile (sway, waybar, foot, greetd, PipeWire, NetworkManager; Wi-Fi tested in QEMU with `mac80211_hwsim` + `hostapd`) | `scripts/verify-c2.sh` | **done — 58/58 at `1a97c5d`, accepted by the supervisor 2026-10-21** |
 | L1 | Learn hub: bilingual launcher by age group, Arabic fonts, RTL, per-user progress store | `scripts/verify-l1.sh` | **done — 64/64 at `eafeb06`, accepted by the supervisor 2026-10-21** |
 | L2 | Family app (GUI+CLI, TUI still open): kid accounts, per-child toggles | `scripts/verify-l2.sh` | **done** — all five gates green at HEAD `bdbec4f` (L2: 61 checks, 61/0), 22/22 mutations bite; supervisor runs pending |
-| L3 | Best existing apps, age-grouped, Arabic/RTL gaps fixed | `TBD` — planned `scripts/verify-l3.sh` | **in progress** (2026-10-22, brief `/mnt/WD/clayos-supervision/prompt-l3.md`) |
-| L4 | Linux Quest (story) + Linux lessons (course) | `TBD` — planned `scripts/verify-l4.sh` | not started |
+| L3 | Best existing apps, age-grouped, Arabic/RTL gaps fixed | `scripts/verify-l3.sh` | **done — 91/0 + 2 human-signed at `0d19db0`, accepted by the supervisor 2026-10-28** (pushed at `7395699`) |
+| L4 | Linux Quest (story) + Linux lessons (course) | `TBD` — planned `scripts/verify-l4.sh` | **in progress** (2026-10-29; first the L3 review fixes, missions A1–A4) |
 | L5 | Islamic suite: Quran, prayer times, Hijri, kids' games | `TBD` — planned `scripts/verify-l5.sh` | not started |
 | L6 | AI tutor + AI games, **local backend obligatory** | `TBD` — planned `scripts/verify-l6.sh` | not started |
 | C3 | server profile (Immich compose under systemd, restic backup **and a restore test**, monitoring, nftables, unattended-upgrades, SSH hardening) | `TBD` — planned `scripts/verify-c3.sh` | not started |
