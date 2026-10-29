@@ -170,23 +170,13 @@ rule "C2.0"
 # searched -- while "." stays excluded so `foo.chroot` stays a different word; only
 # the one-word form like `mon-chroot` does not trip it). The sudo/mount clauses keep
 # their anchor; only the chroot clause changed.
-host_privilege=$(
-	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?/' \
-		--include='*.sh' "$project_root/scripts" 2>/dev/null |
-		awk '
-		{
-			line = $0
-			sub(/^[^:]*:[0-9]+:/, "", line)
-			if (line ~ /^[[:space:]]*#/) next
-			# A match the chroot clause did not produce (sudo/doas/pkexec/su, the
-			# mount/losetup/kpartx family) prints as before. The chroot allowance
-			# only ever DELETES; a line without a chroot clause survives it.
-			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
-			rest = line
-			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
-			if (rest ~ /(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?\//) print
-		}'
-)
+# L4 mission A3: the rule above is now ONE script that both C2.0 and L1.0 call, so the two
+# gates cannot drift. It reads each line as the shell would RUN it (a quoted message is data,
+# unless arm/eval/-c runs it), catches the privilege tools as a WORD (/usr/bin/X, env X, exec X,
+# x=1 X, if X, ! X), keeps su anchored, and catches a chroot with ANY target ("$ROOT", ${root},
+# ../etc). Allowances only delete: a /clayos target, and three per-file allowances, each scoped to
+# ONE tool with its reason (`scripts/clayos-host-privilege-rule.sh --allowances`).
+host_privilege=$("$project_root/scripts/clayos-host-privilege-rule.sh" --tree "$project_root" 2>&1)
 if [ -n "$host_privilege" ]; then
 	printf '%s\n' "$host_privilege"
 	report "C2.0 no host privilege" 1 "a committed script escalates to host root or mounts on the host: $(printf '%s' "$host_privilege" | head -1 | cut -c1-90)"
@@ -640,6 +630,15 @@ if static_test_out=$("$project_root/scripts/c2-static-mutation-test.sh" 2>&1); t
 else
 	printf '%s\n' "$static_test_out"
 	report "C2.0/C2.9 checks can fail" 1 "a mutation of the tree was NOT detected"
+fi
+
+# The shared host-privilege rule's own proof (L4 mission A3): every spelling the reviews found is
+# caught, a message that only mentions a tool is not, the tree is clean, allowances only delete.
+if rule_test_out=$("$project_root/scripts/clayos-host-privilege-rule-test.sh" 2>&1); then
+	report "C2.0 host-privilege rule catches every spelling" 0 "$(printf '%s' "$rule_test_out" | tail -1)"
+else
+	printf '%s\n' "$rule_test_out" | grep -v '^PASS'
+	report "C2.0 host-privilege rule catches every spelling" 1 "$(printf '%s' "$rule_test_out" | tail -1)"
 fi
 
 # The test user's password must not be in the gate's own log, nor in a ps snapshot taken

@@ -45,19 +45,8 @@ no() { fail=$((fail + 1)); printf 'FAIL  %-58s %s\n' "$1" "$2"; }
 # char or at line start — so a chroot inside arm '...' or bash -c "..." is caught too; the
 # /clayos allowance is decided in the awk, after the match. The sudo/mount clauses keep the
 # command anchor. The same change is in verify-l1.sh's L1.0.)
-gate_host_privilege() { # tree
-	grep -rnE '(^|[;|&()]|[$][(])[[:space:]]*(sudo|doas|pkexec|su|losetup|kpartx|mount|umount)[[:space:]]|(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?/' \
-		--include='*.sh' "$1/scripts" 2>/dev/null |
-		awk '
-		{
-			line = $0
-			sub(/^[^:]*:[0-9]+:/, "", line)
-			if (line ~ /^[[:space:]]*#/) next
-			if (line !~ /chroot[[:space:]]+["'\'']?\//) print
-			rest = line
-			gsub(/chroot[[:space:]]+["'\'']?\/clayos(\/|["'\'']|[[:space:]])/, "", rest)
-			if (rest ~ /(^|[^[:alnum:]_.-])chroot[[:space:]]+["'\'']?\//) print
-		}'
+gate_host_privilege() { # tree -- since L4 mission A3 the gates call ONE shared rule; this is that call
+	"$project_root/scripts/clayos-host-privilege-rule.sh" --tree "$1" 2>/dev/null
 }
 
 # THE SAME grep, cut BEFORE the awk's allowance deletion (one awk with the gate's comment
