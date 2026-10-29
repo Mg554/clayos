@@ -18,6 +18,20 @@
 #   arm C  an EXISTING configuration is never overwritten: the wrapper runs,
 #          the configuration stays byte for byte what it was.
 #
+#   arm D  (L4 mission A4) a DANGLING configuration.ini symlink is not followed:
+#          the link's target is not created.
+#
+#   arm E  (L4 A4) THONNY_USER_DIR is honoured exactly as Thonny honours it
+#          (thonny/__init__.py _compute_thonny_user_dir: it comes FIRST): the
+#          seed is where THONNY'S OWN reader looks, read back as ar_AR.
+#
+#   arm F  (L4 A4) an EMPTY XDG_CONFIG_HOME: Thonny's os.environ.get returns ""
+#          and it reads ./Thonny/configuration.ini (relative); the wrapper must
+#          seed the same file, read back by Thonny in the same directory.
+#
+# Arms D-F run from a small script staged into the rootfs (their quoting is
+# too deep for one arm line); it is written below and removed by clean().
+#
 # The wrapper's last act is `exec /usr/bin/thonny`; in a headless chroot that
 # exec ends in Tk's "no display" error after the seed, which is why the arms
 # measure what the wrapper left on disk, not its exit status.
@@ -58,7 +72,7 @@ proof() { # name, rc
 # The wrapper and the arms run INSIDE the guest's rootfs; the container mounts
 # the repo at /clayos, so the copy is the only crossing between the two.
 clean() { "$bench/scripts/in-build-env.sh" --root --image "$build_image" --repo "$bench" -- \
-	bash -c 'chroot "/clayos/build/rootfs" /bin/sh -c "rm -rf /tmp/seed-ar /tmp/seed-en /tmp/seed-ex /tmp/thonny-first-run-proof /tmp/proof-*.log"' \
+	bash -c 'chroot "/clayos/build/rootfs" /bin/sh -c "rm -rf /tmp/seed-ar /tmp/seed-en /tmp/seed-ex /tmp/seed-dl /tmp/seed-dl-target.ini /tmp/seed-e /tmp/seed-tud /tmp/seed-f /tmp/seed-fh /tmp/thonny-first-run-proof /tmp/a4-arms.sh /tmp/proof-*.log"' \
 	>/dev/null 2>&1
 }
 clean
@@ -93,6 +107,46 @@ arm 'chroot "/clayos/build/rootfs" /bin/sh -c "mkdir -p /tmp/seed-ex/.config/Tho
 # reason: runs inside the build container, so "$..." must NOT expand on the host - deliberate (supervisor note 23)
 arm 'sha_before=$(chroot "/clayos/build/rootfs" sha256sum /tmp/seed-ex/.config/Thonny/configuration.ini | cut -d" " -f1); chroot "/clayos/build/rootfs" /usr/bin/timeout 90 /usr/bin/env DISPLAY=:99 HOME=/tmp/seed-ex LANG=C LANGUAGE=ar /tmp/thonny-first-run-proof >/dev/null 2>"/clayos/build/rootfs/tmp/proof-arm-c.log"; sha_after=$(chroot "/clayos/build/rootfs" sha256sum /tmp/seed-ex/.config/Thonny/configuration.ini | cut -d" " -f1); test "$sha_before" = "$sha_after"'
 proof "arm C: an existing configuration is byte for byte what it was" $?
+
+# --- arms D-F (L4 mission A4): staged as one script, run in the rootfs ------
+cat >"$bench/.a4-arms.sh" <<'ARMS'
+#!/bin/sh
+# Runs INSIDE the staged rootfs (chroot). $1 = the arm. Thonny's own reader decides
+# where the configuration is: the same environment and directory as the wrapper.
+w=/tmp/thonny-first-run-proof
+readback='from thonny import CONFIGURATION_FILE
+from thonny.config import ConfigurationManager
+v = ConfigurationManager(CONFIGURATION_FILE).get_option("general.language")
+print("Thonny reads %s -> general.language = %r" % (CONFIGURATION_FILE, v))
+raise SystemExit(v != "ar_AR")'
+case "$1" in
+D)
+	mkdir -p /tmp/seed-dl/.config/Thonny
+	ln -s /tmp/seed-dl-target.ini /tmp/seed-dl/.config/Thonny/configuration.ini
+	env -u XDG_CONFIG_HOME -u THONNY_USER_DIR DISPLAY=:99 HOME=/tmp/seed-dl LANG=C LANGUAGE=ar timeout 90 "$w" >/dev/null 2>&1
+	test ! -e /tmp/seed-dl-target.ini
+	;;
+E)
+	mkdir -p /tmp/seed-e
+	env -u XDG_CONFIG_HOME DISPLAY=:99 HOME=/tmp/seed-e THONNY_USER_DIR=/tmp/seed-tud LANG=C LANGUAGE=ar timeout 90 "$w" >/dev/null 2>&1
+	env -u XDG_CONFIG_HOME HOME=/tmp/seed-e THONNY_USER_DIR=/tmp/seed-tud timeout 60 python3 -c "$readback"
+	;;
+F)
+	mkdir -p /tmp/seed-f /tmp/seed-fh && cd /tmp/seed-f || exit 1
+	env -u THONNY_USER_DIR XDG_CONFIG_HOME= DISPLAY=:99 HOME=/tmp/seed-fh LANG=C LANGUAGE=ar timeout 90 "$w" >/dev/null 2>&1
+	env -u THONNY_USER_DIR XDG_CONFIG_HOME= HOME=/tmp/seed-fh timeout 60 python3 -c "$readback"
+	;;
+esac
+ARMS
+"$bench/scripts/in-build-env.sh" --root --image "$build_image" --repo "$bench" -- \
+	bash -c "cp /clayos/.a4-arms.sh /clayos/build/rootfs/tmp/a4-arms.sh && chmod 755 /clayos/build/rootfs/tmp/a4-arms.sh" >/dev/null
+rm -f "$bench/.a4-arms.sh"
+arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh D'
+proof "arm D: a dangling configuration.ini symlink is not followed" $?
+arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh E'
+proof "arm E: THONNY_USER_DIR -- the seed is where Thonny's own reader looks" $?
+arm 'chroot "/clayos/build/rootfs" /tmp/a4-arms.sh F'
+proof "arm F: an empty XDG_CONFIG_HOME -- the seed is where Thonny's own reader looks" $?
 
 clean
 printf 'proof summary: %d check(s), %d failed\n' "$checks" "$fails"

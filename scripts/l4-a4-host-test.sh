@@ -1,0 +1,112 @@
+#!/bin/bash
+# l4-a4-host-test.sh -- mission A4's host-side proofs (no boot, no container).
+#
+#   P1..P6  clayos-base's postinst locale step, run on a COPY whose GENFILE is a temp file and
+#           with a stub locale-gen first on PATH (the stub records that it ran). The cases are the
+#           admin's /etc/locale.gen as the review found it: a commented declaration WITH a trailing
+#           note ("# ar_JO.UTF-8 UTF-8 # note") must end up enabled -- the review's LOW item 3,
+#           which stays commented today because the elif's grep matches and its sed does not.
+#   W1      thonny-first-run must not follow a DANGLING configuration.ini symlink: `[ ! -e ]` is
+#           true for one, so today the redirect creates the link's target (review LOW item 1).
+#           The wrapper runs from a copy whose last line `exec /usr/bin/thonny "$@"` is replaced
+#           by `exit 0` (Thonny is not on the host; the seeding happens before that line).
+#   G1      verify-l3.sh runs the two pre-boot proofs (l3-thonny-seed-proof.sh and
+#           l3-no-recommends-proof.sh) as named, counted checks (review LOW item 4: they ran
+#           once by hand).
+#
+# Items 2 (THONNY_USER_DIR, an empty XDG_CONFIG_HOME) need Thonny's own reader, so they are
+# arms D-F of l3-thonny-seed-proof.sh, in the staged rootfs.
+set -uo pipefail
+export LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+postinst=$root/packages/clayos-base/debian/postinst
+wrapper=$root/packages/clayos-learn-apps/usr/libexec/clayos-learn-apps/thonny-first-run
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/l4-a4-test.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+
+pass=0
+fail=0
+ok() { pass=$((pass + 1)); printf 'PASS  %-66s %s\n' "$1" "$2"; }
+no() { fail=$((fail + 1)); printf 'FAIL  %-66s %s\n' "$1" "$2"; }
+
+# --- the postinst seam: a copy with GENFILE in the temp dir and a stub locale-gen -----------
+mkdir -p "$tmp/bin"
+printf '#!/bin/sh\necho ran >> "%s/locale-gen.ran"\n' "$tmp" >"$tmp/bin/locale-gen"
+chmod 755 "$tmp/bin/locale-gen"
+sed "s|^GENFILE=/etc/locale.gen\$|GENFILE=$tmp/locale.gen|" "$postinst" >"$tmp/postinst"
+if ! grep -q "^GENFILE=$tmp/locale.gen\$" "$tmp/postinst"; then
+	no "the postinst seam (GENFILE=/etc/locale.gen is one line)" "the postinst no longer has that line; the test must follow it"
+fi
+run_postinst() { # file content -> runs configure, leaves the result in $tmp/locale.gen
+	printf '%s' "$1" >"$tmp/locale.gen"
+	rm -f "$tmp/locale-gen.ran"
+	PATH="$tmp/bin:$PATH" sh "$tmp/postinst" configure >"$tmp/postinst.out" 2>&1
+}
+enabled() { grep -cE '^[[:space:]]*ar_JO\.UTF-8[[:space:]]+UTF-8([[:space:]]*$|[[:space:]]+#)' "$tmp/locale.gen"; }
+
+run_postinst "# ar_JO.UTF-8 UTF-8 # enabled for Arabic users when needed
+"
+if [ "$(enabled)" = 1 ]; then
+	ok "P1 a commented declaration WITH a trailing note gets enabled" "$(grep ar_JO "$tmp/locale.gen" | head -1)"
+else
+	no "P1 a commented declaration WITH a trailing note gets enabled" "after configure: [$(tr '\n' '|' <"$tmp/locale.gen")] -- ar_JO is not generated"
+fi
+
+run_postinst "# ar_JO.UTF-8 UTF-8
+"
+[ "$(enabled)" = 1 ] && ok "P2 a plain commented declaration gets enabled" "$(grep ar_JO "$tmp/locale.gen")" ||
+	no "P2 a plain commented declaration gets enabled" "[$(tr '\n' '|' <"$tmp/locale.gen")]"
+
+run_postinst "en_US.UTF-8 UTF-8
+"
+[ "$(enabled)" = 1 ] && grep -qx 'en_US.UTF-8 UTF-8' "$tmp/locale.gen" &&
+	ok "P3 an absent declaration is appended; the admin's line stays" "$(tr '\n' '|' <"$tmp/locale.gen")" ||
+	no "P3 an absent declaration is appended; the admin's line stays" "[$(tr '\n' '|' <"$tmp/locale.gen")]"
+
+run_postinst "ar_JO.UTF-8 UTF-8
+# de_DE.UTF-8 UTF-8 # my note
+"
+before=$(cat "$tmp/locale.gen")
+PATH="$tmp/bin:$PATH" sh "$tmp/postinst" configure >/dev/null 2>&1
+[ "$(cat "$tmp/locale.gen")" = "$before" ] && [ "$(enabled)" = 1 ] &&
+	ok "P4 an enabled declaration: the file is unchanged on a 2nd run" "idempotent" ||
+	no "P4 an enabled declaration: the file is unchanged on a 2nd run" "[$(tr '\n' '|' <"$tmp/locale.gen")]"
+
+run_postinst "# ar_JO.UTF-8 UTF-8 # note
+# fr_FR.UTF-8 UTF-8 # another admin note
+"
+grep -qx '# fr_FR.UTF-8 UTF-8 # another admin note' "$tmp/locale.gen" &&
+	ok "P5 another commented line with a note is left exactly as it was" "the admin's own line untouched" ||
+	no "P5 another commented line with a note is left exactly as it was" "[$(tr '\n' '|' <"$tmp/locale.gen")]"
+
+run_postinst "# ar_JO.UTF-8 UTF-8 # note
+"
+[ -s "$tmp/locale-gen.ran" ] && ok "P6 locale-gen runs after the declaration is enabled" "the stub recorded a run" ||
+	no "P6 locale-gen runs after the declaration is enabled" "locale-gen did not run: $(tail -2 "$tmp/postinst.out" | tr '\n' ' ')"
+
+# --- W1: the wrapper and a dangling symlink ---------------------------------------------------
+sed 's|^exec /usr/bin/thonny "\$@"$|exit 0|' "$wrapper" >"$tmp/wrapper"
+if ! grep -qx 'exit 0' "$tmp/wrapper"; then
+	no "W1 the wrapper seam (its last line execs /usr/bin/thonny)" "the exec line changed; the test must follow it"
+fi
+mkdir -p "$tmp/home/.config/Thonny" "$tmp/elsewhere"
+ln -s "$tmp/elsewhere/target.ini" "$tmp/home/.config/Thonny/configuration.ini"
+env -u XDG_CONFIG_HOME -u THONNY_USER_DIR HOME="$tmp/home" LANGUAGE=ar sh "$tmp/wrapper" >/dev/null 2>&1
+if [ ! -e "$tmp/elsewhere/target.ini" ]; then
+	ok "W1 a dangling configuration.ini symlink is not followed" "the link's target was not created"
+else
+	no "W1 a dangling configuration.ini symlink is not followed" "the wrapper created the link's target: $(cat "$tmp/elsewhere/target.ini" | tr '\n' ' ')"
+fi
+
+# --- G1: the gate runs the two pre-boot proofs ---------------------------------------------
+for proof in l3-thonny-seed-proof.sh l3-no-recommends-proof.sh; do
+	if grep -v '^[[:space:]]*#' "$root/scripts/verify-l3.sh" | grep -q "scripts/$proof"; then
+		ok "G1 verify-l3.sh runs $proof" "called by the gate"
+	else
+		no "G1 verify-l3.sh runs $proof" "no gate calls it (it ran once by hand)"
+	fi
+done
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
