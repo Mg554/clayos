@@ -506,34 +506,50 @@ def nft_table_exists() -> bool:
 def app_executables(desktop_id: str) -> List[str]:
     """The executables of the app this desktop id names.
 
-    An app's executable is found in its desktop file, in the ``Exec``
-    key. The name in the key can be a bare program (and then it is
-    looked up in PATH) or a path. A desktop file that is not there, or
-    that has no Exec, gives an empty list: there is nothing to lock
-    down, and locking down nothing is not an error.
+    An app's executables are found in its desktop file, in the ``Exec``
+    key and in the ``TryExec`` key. Both count because an Exec can be a
+    WRAPPER: CLAYOS's Thonny entry runs
+    /usr/libexec/clayos-learn-apps/thonny-first-run, and the real program
+    is the one TryExec names, /usr/bin/thonny. Locking the wrapper alone
+    left the real program runnable for a blocked child (L4 mission A2).
+
+    Only the ``[Desktop Entry]`` group is read. A ``[Desktop Action ...]``
+    group has its own Exec, which can be anything (``sh -c ...``), and
+    locking THAT program would lock the shell for the child.
+
+    The name in a key can be a bare program (and then it is looked up in
+    PATH) or a path; a program that is not on the machine is skipped. A
+    desktop file that is not there gives an empty list: there is nothing
+    to lock down, and locking down nothing is not an error.
     """
     path = os.path.join("/usr/share/applications", desktop_id)
+    found: List[str] = []
+    group = None
     try:
         with open(path, "r", encoding="utf-8") as handle:
             for line in handle:
                 line = line.strip()
-                if not line.startswith("Exec="):
+                if line.startswith("[") and line.endswith("]"):
+                    group = line[1:-1]
                     continue
-                command = line[len("Exec="):].strip()
-                if not command:
-                    return []
-                # The first word of the command line is the program.
-                parts = command.split()
-                if not parts:
-                    return []
-                program = parts[0]
-                if program.startswith("/"):
-                    return [program] if os.path.exists(program) else []
-                found = shutil.which(program)
-                return [found] if found else []
+                if group != "Desktop Entry":
+                    continue
+                for key in ("Exec=", "TryExec="):
+                    if not line.startswith(key):
+                        continue
+                    # The first word of the command line is the program.
+                    words = line[len(key):].split()
+                    if not words:
+                        continue
+                    if words[0].startswith("/"):
+                        program = words[0] if os.path.exists(words[0]) else None
+                    else:
+                        program = shutil.which(words[0])
+                    if program and program not in found:
+                        found.append(program)
     except OSError:
         return []
-    return []
+    return found
 
 
 def installed_terminals() -> List[str]:
