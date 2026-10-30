@@ -55,7 +55,11 @@ wrapper_src=packages/clayos-learn-apps/usr/libexec/clayos-learn-apps/thonny-firs
 [ -f "$repo/$wrapper_src" ] || { printf 'no wrapper in %s\n' "$repo"; exit 1; }
 [ -d "$bench/build/rootfs/usr/bin" ] || { printf 'no staged rootfs under %s\n' "$bench"; exit 1; }
 mkdir -p "$bench/packages/clayos-learn-apps/usr/libexec/clayos-learn-apps"
-cp "$repo/$wrapper_src" "$bench/$wrapper_src" || exit 1
+# The gate passes its own clone as both (verify-l3: repo = bench); cp refuses to copy a file
+# onto itself, so the copy is made only when they are two trees.
+if [ ! "$repo/$wrapper_src" -ef "$bench/$wrapper_src" ]; then
+	cp "$repo/$wrapper_src" "$bench/$wrapper_src" || exit 1
+fi
 
 # The same build image the L3 build lines use, so the proof exercises the
 # container the product actually builds in (in-build-env's default is the older

@@ -19,7 +19,8 @@ gate_proof() {
 		report "$name" 0 "$(grep -E 'summary|passed, ' "$log" | tail -1)"
 	else
 		grep -E 'FAIL|summary' "$log" | tail -6
-		report "$name" 1 "$(grep -E 'FAIL|summary|failed' "$log" | head -1 | cut -c1-100)"
+		# A proof that stopped before its first check prints neither: its last line says why.
+		report "$name" 1 "$({ grep -E 'FAIL|summary|failed' "$log" || tail -1 "$log"; } | head -1 | cut -c1-100)"
 	fi
 	rm -f "$log"
 }
