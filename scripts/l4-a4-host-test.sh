@@ -110,6 +110,19 @@ grep -qx 'en_US.UTF-8 UTF-8' "$tmp/locale.gen" && [ "$(exact)" = 1 ] &&
 	ok "P9 no final newline: the admin's last line stays, ar_JO is its own line" "$(tr '\n' '|' <"$tmp/locale.gen")" ||
 	no "P9 no final newline: the admin's last line stays, ar_JO is its own line" "[$(tr '\n' '|' <"$tmp/locale.gen")]"
 
+# P10/P11 (the re-judge): trixie's locale-gen reads `while read -r locale charset`, which SKIPS a
+# last line without its newline -- so an enabled declaration must end with one, whichever branch
+# (rewrite in place, or already enabled) left it there.
+ends_nl() { [ -z "$(tail -c 1 "$tmp/locale.gen")" ]; }
+run_postinst "# ar_JO.UTF-8 UTF-8"
+[ "$(exact)" = 1 ] && ends_nl &&
+	ok "P10 a commented last line without a newline: enabled AND newline-ended" "$(od -An -c "$tmp/locale.gen" | tr -s ' ' | tail -1)" ||
+	no "P10 a commented last line without a newline: enabled AND newline-ended" "$(od -An -c "$tmp/locale.gen" | tr -s ' ' | tr '\n' ' ')"
+run_postinst "ar_JO.UTF-8 UTF-8"
+[ "$(exact)" = 1 ] && ends_nl &&
+	ok "P11 an enabled last line without a newline gets its newline" "$(od -An -c "$tmp/locale.gen" | tr -s ' ' | tail -1)" ||
+	no "P11 an enabled last line without a newline gets its newline" "$(od -An -c "$tmp/locale.gen" | tr -s ' ' | tr '\n' ' ')"
+
 # --- W1: the wrapper and a dangling symlink ---------------------------------------------------
 sed 's|^exec /usr/bin/thonny "\$@"$|exit 0|' "$wrapper" >"$tmp/wrapper"
 if ! grep -qx 'exit 0' "$tmp/wrapper"; then
@@ -132,6 +145,26 @@ for proof in l3-thonny-seed-proof.sh l3-no-recommends-proof.sh; do
 		no "G1 verify-l3.sh runs $proof" "no gate calls it (it ran once by hand)"
 	fi
 done
+
+# --- G2 (the re-judge): the gate's proof block, run with its runner MISSING, still fails by name.
+# verify-l3.sh has no `set -e`: a failed `.` left gate_proof undefined and the three checks simply
+# vanished from the report (pass=0 fail=0). The block is cut out of the gate's own text and run
+# with a stub report against a clone that has no scripts/l3-gate-proofs.sh.
+block=$(sed -n '/^rule "the pre-boot proofs"$/,/^# --- L3.9 safety/p' "$root/scripts/verify-l3.sh")
+mkdir -p "$tmp/gone/scripts"
+# shellcheck disable=SC2317,SC2034
+# reason: rule, report and clone are used by the gate's block, which runs through eval
+g2=$(
+	rule() { :; }
+	report() { printf '%s %s\n' "$([ "$2" -eq 0 ] && echo PASS || echo FAIL)" "$1"; }
+	clone=$tmp/gone
+	eval "$block" 2>/dev/null
+)
+if [ "$(printf '%s\n' "$g2" | grep -c '^FAIL ')" -ge 3 ] && ! printf '%s\n' "$g2" | grep -q '^PASS '; then
+	ok "G2 the gate's proof block with its runner missing: 3 checks FAIL by name" "$(printf '%s\n' "$g2" | grep -c '^FAIL ') FAIL lines"
+else
+	no "G2 the gate's proof block with its runner missing: 3 checks FAIL by name" "reported: [$(printf '%s' "$g2" | tr '\n' '|')]"
+fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
