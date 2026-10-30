@@ -16,7 +16,7 @@ removed, as the shell removes them) and keeps the parts the shell would RUN:
     it is quoted: "X" true, 'X' true, $'X' true, X""Y and \X run the tool;
   * any other quoted text is data -- a MENTION in a message (echo "...",
     printf '...', say "...") is not a call -- UNLESS it is handed to something
-    that runs it: the word before it is `arm`, `eval`, `trap`, or a flag
+    that runs it: the word before it (a `--` skipped) is `arm`, `eval`, `trap`, or a flag
     cluster holding `c` (-c, -ec, -euc, -xc) in a command that started a shell
     (bash, sh, dash, zsh, ksh, su); or it sits inside $(...) or `...`;
   * a tool word right after "," or "=" is a value (--include=apt,locales,X or
@@ -74,7 +74,7 @@ ALLOWANCES = (
      "runs INSIDE the build container against the staged rootfs (its header says so); in_chroot() is that chroot"),
     ("c2-make-rootfs.sh", "chroot", NOT_WORD + r'chroot\s+"\$work"(?=\s|$)', 'chroot "$work"',
      "runs INSIDE the build container: it chroots into the staging tree it is building"),
-    ("clayos-l2-selftest.sh", "pkexec", NOT_WORD + r"as_child\s+pkexec(?=\s)", 'as_child "$X" pkexec',
+    ("clayos-l2-selftest.sh", "pkexec", NOT_WORD + r"as_child\s+pkexec(?=\s)", 'as_child <one quoted argument> pkexec',
      "runs INSIDE the booted guest, as the child, to prove that pkexec REFUSES the child (L2 check)"),
 )
 
@@ -213,7 +213,10 @@ def _word(text, i, cur, state, newline):
         cur.append(" " + " ".join(t for t, _m in lex(v)) + " ")
     else:
         cur.append("".join(plain) + " " + " ".join(" ".join(t for t, _m in lex(s_)) for s_ in subs) + " ")
-    state["last"] = v
+    # `--` ends the options and is not the word before the code: trap -- 'X', eval -- 'X'
+    # and bash -c -- 'X' still run X.
+    if v != "--":
+        state["last"] = v
     state["seg"] = seg + [v]
     for _ in range(word_raw.count("\n")):
         newline()
