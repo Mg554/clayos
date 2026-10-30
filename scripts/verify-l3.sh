@@ -434,10 +434,18 @@ fi
 rule "the pre-boot proofs"
 # shellcheck source=scripts/l3-gate-proofs.sh disable=SC1091
 # reason: shellcheck runs on one file at a time in C0.4; the file is in this directory
-. "$clone/scripts/l3-gate-proofs.sh"
-gate_proof "l3-thonny-seed-proof.sh passes in this run's staged rootfs" "$clone/scripts/l3-thonny-seed-proof.sh" "$clone" "$clone"
-gate_proof "l3-no-recommends-proof.sh passes in this run's staged rootfs" "$clone/scripts/l3-no-recommends-proof.sh" "$clone" "$clone"
-gate_proof "l4-a4-host-test.sh passes on the host" "$clone/scripts/l4-a4-host-test.sh"
+# No `set -e` here: a runner that failed to load must FAIL the three checks, not drop them.
+if [ -f "$clone/scripts/l3-gate-proofs.sh" ] && . "$clone/scripts/l3-gate-proofs.sh" &&
+	declare -F gate_proof >/dev/null; then
+	gate_proof "l3-thonny-seed-proof.sh passes in this run's staged rootfs" "$clone/scripts/l3-thonny-seed-proof.sh" "$clone" "$clone"
+	gate_proof "l3-no-recommends-proof.sh passes in this run's staged rootfs" "$clone/scripts/l3-no-recommends-proof.sh" "$clone" "$clone"
+	gate_proof "l4-a4-host-test.sh passes on the host" "$clone/scripts/l4-a4-host-test.sh"
+else
+	for name in "l3-thonny-seed-proof.sh passes in this run's staged rootfs" \
+		"l3-no-recommends-proof.sh passes in this run's staged rootfs" "l4-a4-host-test.sh passes on the host"; do
+		report "$name" 1 "the gate's proof runner scripts/l3-gate-proofs.sh did not load"
+	done
+fi
 # Each of the three is seen to FAIL by name under a mutation: scripts/l4-gate-proof-mutation.sh.
 
 # --- L3.9 safety -------------------------------------------------------------------------

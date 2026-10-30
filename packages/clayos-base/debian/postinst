@@ -42,7 +42,8 @@ if [ "$1" = configure ]; then
 	fi
 	# Enable the declared line: uncomment it if the admin had it commented,
 	# append it if it never existed. NOTHING ELSE in the file is touched: a
-	# line the admin wrote or disabled for another locale stays as it is.
+	# line the admin wrote or disabled for another locale stays as it is (only a
+	# missing final newline is added: locale-gen would skip that last line).
 	# ENABLED means exactly two fields. trixie's locale-gen reads each line
 	# with `read -r locale charset`, so "ar_JO.UTF-8 UTF-8 # a note" gives the
 	# charset "UTF-8 # a note" and localedef fails SILENTLY (`|| :`). Such a
@@ -59,6 +60,11 @@ if [ "$1" = configure ]; then
 			echo >> "$GENFILE"
 		fi
 		printf '%s\n' "$LINE" >> "$GENFILE"
+	fi
+	# locale-gen's `while read -r locale charset` SKIPS a last line without its newline, so
+	# the declaration -- rewritten in place or already enabled -- must not be left as one.
+	if [ -s "$GENFILE" ] && [ -n "$(tail -c 1 "$GENFILE")" ]; then
+		echo >> "$GENFILE"
 	fi
 	# Generate. locale-gen is idempotent: an installed locale regenerates in
 	# place, so an upgrade of this package does not churn the locale set.
