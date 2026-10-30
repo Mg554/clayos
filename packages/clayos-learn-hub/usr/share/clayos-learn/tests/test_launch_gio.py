@@ -93,6 +93,8 @@ class RealLauncherTest(unittest.TestCase):
         self.addCleanup(modules.stop)
 
     def run_launch(self, language, hub_environment):
+        # Every hub environment carries HOME, as a desktop session does: the catalogue
+        # resolves ~/.local, and a build user without a passwd entry (C1) has no other home.
         def no_popen(*args, **_kwargs):
             raise AssertionError("the real launcher ran %r itself instead of handing the desktop file to Gio" % (args,))
 
@@ -102,7 +104,7 @@ class RealLauncherTest(unittest.TestCase):
         return hub_after
 
     def test_gio_launches_the_desktop_id_with_no_files(self):
-        self.run_launch("en", {"PATH": "/usr/bin", "LANG": "C.UTF-8"})
+        self.run_launch("en", {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": "/home/kid"})
         self.assertEqual(len(FakeAppInfo.launched), 1, "Gio.DesktopAppInfo.launch() was not called exactly once")
         desktop_id, files, _environment = FakeAppInfo.launched[0]
         self.assertEqual(desktop_id, "org.kde.kbruch.desktop")
@@ -119,7 +121,7 @@ class RealLauncherTest(unittest.TestCase):
         self.assertEqual(hub_after, hub, "the hub's own environment changed")
 
     def test_the_english_carrier_reaches_gio(self):
-        self.run_launch("en", {"PATH": "/usr/bin", "LC_ALL": "C.UTF-8", "LANGUAGE": "ar"})
+        self.run_launch("en", {"PATH": "/usr/bin", "LC_ALL": "C.UTF-8", "LANGUAGE": "ar", "HOME": "/home/kid"})
         _id, _files, child = FakeAppInfo.launched[0]
         self.assertNotIn("LC_ALL", child)
         self.assertEqual(child.get("LANGUAGE"), "en")
