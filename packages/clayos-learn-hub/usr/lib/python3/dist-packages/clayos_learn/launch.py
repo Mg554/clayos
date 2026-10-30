@@ -9,10 +9,18 @@ launched (its desktop file is not installed, or its TryExec program is
 not on this machine). ``launch`` builds the child's environment as a COPY
 of ``os.environ`` with the carrier applied, then calls
 ``launcher(entry.desktop_id, child_environment)`` exactly once.
-``launcher`` is a seam for the tests; the real one is
-``Gio.DesktopAppInfo``. ``applications_dir`` is the directory the desktop
-file is looked for in (the real default is the catalogue's own
-``/usr/share/applications``). The module does not touch ``os.environ``.
+``launcher`` is a seam for the tests. ``applications_dir`` is the
+directory the desktop file is looked for in (the real default is the
+catalogue's own ``/usr/share/applications``). The module does not touch
+``os.environ``.
+
+THE REAL LAUNCHER. It hands the desktop file itself to Gio:
+``Gio.DesktopAppInfo.new(desktop_id)`` (``LaunchError`` when Gio knows no
+such entry), then a ``Gio.AppLaunchContext`` whose environment is the
+child's — every name absent from the child is unset, every name whose
+value differs is set — and finally ``app_info.launch([], context)``. No
+subprocess is started and the Exec line is never split by hand: ``%c``
+and the other field codes are Gio's to expand (the desktop-entry spec).
 
 THE CARRIER. The child gets only its LANGUAGE and (for Arabic) its
 LC_MESSAGES; the hub's own environment and the system default are
@@ -30,8 +38,6 @@ launch path, not at module level.
 from __future__ import annotations
 
 import os
-import shlex
-import subprocess
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
@@ -93,8 +99,13 @@ _CARRIERS = {
 def _default_launcher(desktop_id: str, environment: Dict[str, str]) -> None:
     """The real launcher: Gio.DesktopAppInfo, with a child environment.
 
-    The Gio import is deferred to here so that the module imports without
-    python3-gi (the build container has none) — see the module docstring.
+    Gio expands the Exec line (``%c`` and the other field codes are the
+    desktop-entry spec's, not something to split by hand), and a
+    ``Gio.AppLaunchContext`` carries the child's environment: each name
+    the child does not have is unset, each name whose value differs is
+    set. The Gio import is deferred to here so that the module imports
+    without python3-gi (the build container has none) — see the module
+    docstring.
     """
     from gi.repository import Gio
 
@@ -103,14 +114,14 @@ def _default_launcher(desktop_id: str, environment: Dict[str, str]) -> None:
         raise LaunchError(
             "the desktop entry %s is not found by Gio" % desktop_id
         )
-    cmdline = app_info.get_commandline()
-    # Drop the desktop-entry field codes (e.g. %f, %u, %F, %U): they are
-    # placeholders for file/URL arguments that a launcher fills in, and
-    # none are owed to a learning app launched with no arguments.
-    args = [arg for arg in shlex.split(cmdline) if not arg.startswith("%")]
-    if not args:
-        raise LaunchError("no command to run from %s" % desktop_id)
-    subprocess.Popen(args, env=dict(environment), close_fds=True)
+    context = Gio.AppLaunchContext()
+    for name in os.environ:
+        if name not in environment:
+            context.unsetenv(name)
+    for name, value in environment.items():
+        if os.environ.get(name) != value:
+            context.setenv(name, value)
+    app_info.launch([], context)
 
 
 def launch(
