@@ -176,8 +176,13 @@ rule "C2.0"
 # x=1 X, if X, ! X), keeps su anchored, and catches a chroot with ANY target ("$ROOT", ${root},
 # ../etc). Allowances only delete: a /clayos target, and three per-file allowances, each scoped to
 # ONE tool with its reason (`scripts/clayos-host-privilege-rule.sh --allowances`).
+# The A3 rework (the judge's A3.4a-f): a data command's argument skip is per COMMAND, a quoted
+# command word is the command, -c may sit in a flag cluster, trap runs its argument, and an
+# allowance is the file's path under scripts/ plus ONE spelling of its clause.
 host_privilege=$("$project_root/scripts/clayos-host-privilege-rule.sh" --tree "$project_root" 2>&1)
-if [ -n "$host_privilege" ]; then
+host_privilege_rc=$?
+# rc 2 is "nothing could be checked" (no scripts/ under the tree): a failure, never a pass.
+if [ "$host_privilege_rc" -ne 0 ] || [ -n "$host_privilege" ]; then
 	printf '%s\n' "$host_privilege"
 	report "C2.0 no host privilege" 1 "a committed script escalates to host root or mounts on the host: $(printf '%s' "$host_privilege" | head -1 | cut -c1-90)"
 else
@@ -639,6 +644,12 @@ if rule_test_out=$("$project_root/scripts/clayos-host-privilege-rule-test.sh" 2>
 else
 	printf '%s\n' "$rule_test_out" | grep -v '^PASS'
 	report "C2.0 host-privilege rule catches every spelling" 1 "$(printf '%s' "$rule_test_out" | tail -1)"
+fi
+if rule_rework_out=$("$project_root/scripts/clayos-host-privilege-rule-rework-test.sh" 2>&1); then
+	report "C2.0 host-privilege rule: per-command data, quoted words, -c clusters, trap, exact allowances" 0 "$(printf '%s' "$rule_rework_out" | tail -1)"
+else
+	printf '%s\n' "$rule_rework_out" | grep -v '^PASS'
+	report "C2.0 host-privilege rule: per-command data, quoted words, -c clusters, trap, exact allowances" 1 "$(printf '%s' "$rule_rework_out" | tail -1)"
 fi
 
 # The test user's password must not be in the gate's own log, nor in a ps snapshot taken
