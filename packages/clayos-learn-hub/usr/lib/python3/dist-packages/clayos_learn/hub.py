@@ -42,6 +42,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 from . import catalog as catalogue_module  # noqa: E402
 from . import i18n  # noqa: E402
 from .dump import write_dump_file  # noqa: E402
+from .launch import LaunchError, launch  # noqa: E402
 from .progress import (  # noqa: E402
     GROUP_IDS,
     LANGUAGES,
@@ -370,6 +371,7 @@ class LearnHub(Gtk.Application):
         app_list = Gtk.ListBox()
         app_list.set_vexpand(True)
         self._app_list = app_list
+        app_list.connect("row-activated", self._on_row_activated)
         body.append(app_list)
 
         self._select_group(self._active_group)
@@ -477,6 +479,23 @@ class LearnHub(Gtk.Application):
             box.append(blurb)
             row.set_child(box)
             self._app_list.append(row)
+
+    def _on_row_activated(self, list_box, row) -> None:
+        """A row was activated (click, Enter, Space, AT-SPI do_action): launch it."""
+        if row is None:
+            return
+        index = row.get_index()
+        if 0 <= index < len(self._visible_entries):
+            entry = self._visible_entries[index]
+            try:
+                launch(entry, self._language)
+            except Exception as exc:
+                self._set_status(
+                    self._("Cannot start {app}: {error}").format(
+                        app=entry.text("title", self._language),
+                        error=str(exc),
+                    )
+                )
 
     # -- the language -----------------------------------------------------------
 

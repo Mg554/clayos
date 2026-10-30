@@ -60,3 +60,6 @@ msgstr "تعذّر فتح مخزن التقدّم: {error}"
 
 msgid "The hub could not restart in the chosen language: {error}"
 msgstr "تعذّر على المركز أن يعيد التشغيل باللغة المختارة: {error}"
+
+msgid "Cannot start {app}: {error}"
+msgstr "تعذّر بدء تشغيل {app}: {error}"
