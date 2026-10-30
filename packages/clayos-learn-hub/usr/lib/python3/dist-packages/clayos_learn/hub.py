@@ -477,7 +477,19 @@ class LearnHub(Gtk.Application):
             blurb.set_wrap(True)
             blurb.add_css_class("clayos-learn-blurb")
             box.append(blurb)
-            row.set_child(box)
+            # GTK 4.18 gives an AT-SPI action to a button, not to a
+            # Gtk.ListBoxRow: a child using assistive technology finds no
+            # action on the row and can never open the app. So the box goes
+            # inside a flat button (the row looks as it did), the button is
+            # the row's child, and the button's activation calls the row's
+            # own activate(), which emits the list's row activation: the one
+            # launch path stays the one launch path. The row is bound as a
+            # default argument, not read from the loop's last value.
+            button = Gtk.Button()
+            button.add_css_class("flat")
+            button.set_child(box)
+            button.connect("clicked", lambda _button, target=row: target.activate())
+            row.set_child(button)
             self._app_list.append(row)
 
     def _on_row_activated(self, list_box, row) -> None:
