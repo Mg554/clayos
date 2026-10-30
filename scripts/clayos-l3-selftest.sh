@@ -714,13 +714,23 @@ def role_of(node):
 
 
 def action_of(node):
+    # Atspi's Action interface: get_action_iface() is None for a node with no
+    # actions; get_n_actions/do_action are its methods (there is no
+    # get_action_count -- calling it raised, was caught, and nothing could ever
+    # be activated: verify-l3 at 553e3d1).
     try:
-        count = node.get_action_count()
+        iface = node.get_action_iface()
+    except Exception:
+        return None
+    if iface is None:
+        return None
+    try:
+        count = iface.get_n_actions()
     except Exception:
         return None
     for index in range(count):
         try:
-            if node.do_action(index):
+            if iface.do_action(index):
                 return index
         except Exception:
             pass
