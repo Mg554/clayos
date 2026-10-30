@@ -121,7 +121,8 @@ def _default_launcher(desktop_id: str, environment: Dict[str, str]) -> None:
     for name, value in environment.items():
         if os.environ.get(name) != value:
             context.setenv(name, value)
-    app_info.launch([], context)
+    if not app_info.launch([], context):
+        raise LaunchError("Gio could not start %s" % desktop_id)
 
 
 def launch(
