@@ -67,6 +67,8 @@ milestone lands, and nothing is served from a repository until C4.
 
 Every milestone has one gate command, listed in [docs/ROADMAP.md](docs/ROADMAP.md). A claim
 is only made in this README once its gate command has been run and passed on this host.
+Every pushed commit, grouped by milestone and named by its major change, is in
+[docs/HISTORY.md](docs/HISTORY.md); each milestone is a git tag (`c0` … `l4-phase-a`).
 
 ```sh
 git clone https://github.com/Mg554/clayos.git
