@@ -95,6 +95,11 @@ probe "c4 bash -c 'set -e; @@T@@ /x'" catch c.sh "bash -c 'set -e; @@T@@ /x'" "$
 # --- d: trap runs its first argument --------------------------------------------------------
 probe 'd1 trap "@@T@@ /mnt" EXIT' catch d.sh 'trap "@@T@@ /mnt" EXIT' "$S_umount"
 probe "d2 trap '@@T@@ true' INT" catch d.sh "trap '@@T@@ true' INT" "$S_sudo"
+probe "d4 trap -- '@@T@@ /mnt' EXIT (the re-judge)" catch d.sh "trap -- '@@T@@ /mnt' EXIT" "$S_umount"
+probe "d5 eval -- '@@T@@ true' (the re-judge)" catch d.sh "eval -- '@@T@@ true'" "$S_sudo"
+probe "d6 builtin eval -- '@@T@@ true'" catch d.sh "builtin eval -- '@@T@@ true'" "$S_sudo"
+probe "d7 bash -c -- '@@T@@ /x'" catch d.sh "bash -c -- '@@T@@ /x'" "$S_mount"
+probe 'd8 (still clean) echo -- "@@T@@ is required"' clean d.sh 'echo -- "@@T@@ is required"' "$S_sudo"
 probe 'd3 (still clean) trap with no tool' clean d.sh "trap 'rm -rf \"\$tmp\"' EXIT"
 
 # --- e: allowances are path-exact and spelling-exact -----------------------------------------
